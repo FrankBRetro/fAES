@@ -1,0 +1,58 @@
+# replaced_symbols.txt - the AES, BIOS, BDOS and VDI internals that the
+# ROM desktop uses directly, and that desk/deskext.c re-implements for the
+# standalone desktop using only documented interfaces.
+#
+# Copyright (C) 2026 The EmuTOS development team
+#
+# Authors:
+#  FCB   Francis C Bullen
+#
+# This file is distributed under the GPL, version 2 or at your
+# option any later version.  See doc/license.txt for details.
+#
+# check_boundary.py fails if deskext.o defines anything not listed here,
+# or if any other desktop object defines one of these names.
+#
+# symbol            replaces                    implemented with
+gl_width            aes/gemgraf.c               v_opnvwk() work_out
+gl_height           aes/gemgraf.c               v_opnvwk() work_out
+gl_wchar            aes/gemgraf.c               graf_handle(), vst_height()
+gl_hchar            aes/gemgraf.c               graf_handle(), vst_height()
+gl_wschar           aes/gemgraf.c               vst_height()
+gl_hschar           aes/gemgraf.c               vst_height()
+gl_wbox             aes/gemgraf.c               graf_handle()
+gl_hbox             aes/gemgraf.c               graf_handle()
+gl_clip             aes/gemgraf.c               own copy
+gl_nplanes          aes/gemgraf.c               vq_extnd()
+gl_handle           aes/gemgraf.c               v_opnvwk() handle
+gl_rscreen          aes/gemgraf.c               computed
+gl_rfull            aes/gemgraf.c               computed
+gl_src              aes/gemgraf.c               own MFDB
+gl_dst              aes/gemgraf.c               own MFDB
+contrl              aes/gemgraf.c               own VDI arrays
+intin               aes/gemgraf.c               own VDI arrays
+ptsin               aes/gemgraf.c               own VDI arrays
+gsx_sclip           aes/gemgraf.c               vs_clip()
+gsx_gclip           aes/gemgraf.c               own copy
+gsx_pline           aes/gemgraf.c               vsl_udsty(), v_pline()
+gsx_attr            aes/gemgraf.c               vswr_mode(), vst_color(), vsl_color()
+gsx_tblt            aes/gemgraf.c               vst_height(), v_gtext()
+gsx_trans           aes/gemgraf.c               vr_trnfm()
+bb_fill             aes/gemgraf.c               vsf_interior(), vsf_style(), vr_recfl()
+bb_screen           aes/gemgraf.c               vro_cpyfm(), graf_mouse()
+xlate_obj_array     aes/gemrslib.c              desktop's own translations
+cookie_get          util/cookie.c               Setexc(0x5a0/4, -1) cookie jar
+get_idt_cookie      util/cookie.c               _IDT cookie
+get_floppy_type     util/cookie.c               _FDC cookie
+has_videl           bios/machine.c              _VDO cookie
+has_tt_shifter      bios/machine.c              _VDO cookie
+has_alt_ram         bdos/umem.c                 Mxalloc(-1, 1)
+bootflags           bios/bios.c                 always 0 (boot keys are BIOS-private)
+rez_changeable      bios/screen.c               Getrez(), VgetMonitor()
+get_videl_mode      bios/videl.c                VsetMode(-1)
+can_shutdown        bios/bios.c                 __NF cookie, NF_SHUTDOWN
+cache_exists        bios/processor.S            _CPU cookie
+set_cache           bios/processor.S            movec cacr (via Supexec)
+desk_get_cacr       (new)                       movec cacr (via Supexec)
+desk_ext_init       (new)                       -
+desk_ext_term       (new)                       -

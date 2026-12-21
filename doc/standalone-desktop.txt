@@ -1,0 +1,296 @@
+EmuTOS: AES-only ROM and standalone desktop (EMUDESK.PRG)
+=========================================================
+
+This is the first step in splitting EmuTOS into separately loadable
+components: the desktop (EmuDesk) can be built as an ordinary GEM program,
+EMUDESK.PRG, and the ROM can be built with the AES but without the
+desktop.  The AES then loads EMUDESK.PRG from disk.
+
+EmuTOS, EmuDesk and everything described here are distributed under the
+GNU General Public License, version 2 or (at your option) any later
+version; see doc/license.txt.  EmuTOS is the work of the EmuTOS
+development team (see doc/authors.txt), based on GEM by Digital Research,
+Inc., Caldera Thin Clients, Inc. and Lineo, Inc.  The standalone desktop
+changes and the tests below were added by Francis C Bullen.
+
+
+Building
+--------
+
+    make clean
+    make 1024 WITH_DESK=0       (or any other ROM/PRG target)
+    make emudesk                -> EMUDESK.PRG
+
+"make clean" is needed when switching WITH_DESK, because the AES objects
+are compiled differently.  EMUDESK.PRG needs the MiNT toolchain
+(m68k-atari-mint-gcc), since it is linked as a TOS program.
+
+EMUDESK.PRG is built for one language, like the 192k-512k ROMs: the
+strings are translated when it is compiled and it carries no message
+tables, so it takes less RAM.  The language is the build's COUNTRY
+(default "us"); choose another with EMUDESK_COUNTRY:
+
+    make emudesk EMUDESK_COUNTRY=uk
+    make emudesk EMUDESK_COUNTRY=multi   all languages, chosen at run time
+                                         from the _AKP cookie (larger)
+
+"make all" builds the languages in EMUDESK_COUNTRIES (default: just
+EMUDESK_COUNTRY), each into split/emudesk-<country>/, and copies
+EMUDESK_COUNTRY's to split/EMUDESK.PRG, which is the one installed:
+
+    make all EMUDESK_COUNTRY=uk EMUDESK_COUNTRIES="uk de fr"
+
+Put EMUDESK.PRG in the root directory of the boot drive (or in the AES
+PATH).  The AES searches the same places as shel_find(): the application
+directory, the current directory, the root of the current drive, then the
+AES PATH.  If it cannot find EMUDESK.PRG it shows an alert with "Retry"
+(and "Console", if EmuCON is built in).
+
+With the default WITH_DESK=1 nothing changes: the desktop stays in ROM.
+
+To build every variant at once:
+
+    make all
+
+This builds, each from a clean tree, the AES-only 192 KB, 256 KB, 512 KB
+and 1024 KB ROMs, the RAM TOS (emutos.prg, to try it on a machine with
+Atari TOS in ROM) and the boot floppy, then EMUDESK.PRG (with the boundary
+check) and the test programs.  Everything is collected in split/:
+
+    split/aes-only/   etos192us.img etos256us.img etos512us.img
+                      etos1024k.img (+ .sym, .map) emutos.prg emutosus.st
+    split/EMUDESK.PRG (+ emudesk.map)  EMUDESK_COUNTRY's desktop
+    split/emudesk-<country>/           one per EMUDESK_COUNTRIES
+    split/tests/      AESCONF.PRG AES40.SPE DESKCHK.ACC AESBENCH.PRG
+
+Finally it installs the tests onto the test machines' C: drives (Hatari
+GEMDOS folders), if those folders exist:
+
+    ../ST-MTOS-XGDOS-test  Atari TOS + MultiTOS, the baseline:
+                           AESCONF.PRG AES40.SPE AESBENCH.PRG, AESCONF.ARG "40"
+    ../ST-EMUTOS-test      boot split/aes-only/etos1024k.img: the same,
+                           AESCONF.ARG "emutos", plus EMUDESK.PRG
+
+"make install" (or install-mtos / install-emutos) does just that step;
+MTOS_TEST_DIR and EMUTOS_TEST_DIR choose other folders.
+
+"make clean" leaves split/ alone; "make splitclean" removes it.  Plain
+"make" still shows the help.  For the boot floppy, copy EMUDESK.PRG onto
+the disk (or onto drive C:) yourself.
+
+
+The rule: public interfaces only
+--------------------------------
+
+EMUDESK.PRG talks to the system only through documented interfaces:
+trap #1 (GEMDOS), trap #2 (AES and VDI), trap #13 (BIOS), trap #14
+(XBIOS), the cookie jar and documented system variables (read via
+Supexec()).  It never calls into, or reads the variables of, the AES,
+VDI, BIOS or BDOS.
+
+The ROM desktop does use some internals.  desk/deskext.c re-implements
+each of them, with the same name, parameters and results, using public
+calls only; tests/emudesk/replaced_symbols.txt lists every one of them and
+what it is built on.  The most visible difference: the desktop now opens
+its own VDI virtual workstation instead of sharing the AES's.
+
+Differences from the ROM desktop:
+ - "Set background" changes the desktop at once, but the AES's own
+   background colour (shown while programs start) only follows after the
+   next AES restart, when the AES re-reads EMUDESK.INF; changing it
+   directly was an AES-internal shortcut.
+ - Keys held at boot to skip auto-run programs and accessories are BIOS
+   state; EMUDESK.PRG cannot see them.
+ - Re-enabling the 68030 cache from the desktop restores the CACR value
+   the OS was using; if the caches were off when the desktop started, a
+   safe instruction-cache-only value is used.
+
+
+Tests
+-----
+
+All of these follow the existing tests/*/ layout and run from "make test"
+(Hatari runs are skipped if Hatari is not installed).
+
+tests/emudesk/
+    check_boundary.py   proves the boundary from the object files: no
+                        unresolved symbol, no object built from aes/,
+                        bios/, bdos/ or vdi/, and every re-implemented
+                        internal is in replaced_symbols.txt.
+                        "make emudesk-check" runs it on the real objects.
+    hostcheck.sh        the same check with the host compiler, for
+                        machines without the cross toolchain.
+    hatari.sh           boots an AES-only ROM in Hatari: EMUDESK.PRG must
+                        be started and must open its window (checked by the
+                        DESKCHK.ACC accessory); without EMUDESK.PRG no
+                        desktop may appear.
+
+tests/aesconf/
+    aes40.spec          the documented AES functions and their int_in,
+                        int_out, addr_in and addr_out counts.
+    check_static.py     host-only: checks every AES call in the desktop's
+                        binding against the spec, and lists which spec
+                        functions the EmuTOS AES dispatches.
+    aesconf.c           AESCONF.PRG: calls every function that can run
+                        unattended with the documented counts, checks that
+                        nothing is written past the documented outputs,
+                        that inputs are not modified, and that results
+                        make sense; prints all outputs ("VAL" lines) so
+                        that runs on two AESs can be diffed.
+    hatari.sh           runs AESCONF.PRG in Hatari.
+
+shel_get()/shel_put() follow AES 4.0: shel_get(-1) returns the size of
+the shell buffer (4192 bytes) without copying, shel_get() returns the
+number of bytes copied, and neither ever copies more than the buffer
+holds (before, a length of -1, or over 4192, overran memory).
+
+Known gaps found so far (check_static.py):
+ - appl_search, rsrc_rcfix and appl_getinfo (AES 4.0) were missing; they
+   are now implemented (aes/gemaplib.c, aes/gemrslib.c):
+     appl_getinfo  types 0-3 as in AES 4.0 (fonts, resolution/colours/
+                   colour icons, language); other types return 0.  As
+                   MultiTOS (not the Compendium): resolution = Getrez()+2,
+                   language = TOS country code (3 = UK).
+     appl_search   first/next over the AES processes (screen manager =
+                   system 1, pid 0 = application 2, accessories 4; the
+                   desktop is 10 = application + shell, as in MultiTOS);
+                   mode 2 returns the desktop while it is running.
+     rsrc_rcfix    fixes up a resource already in memory, like rsrc_load
+                   after reading the file; always returns 1.
+   EmuTOS still reports AES version 3.40, so programs that check the
+   version before using AES 4.0 calls will not use them.
+ - every count in aes40.spec has been checked against The Atari
+   Compendium and Atari's "AES 4.0 For MultiTOS"; the desktop's binding
+   now matches it exactly (form_error and wind_new were corrected).
+
+
+Benchmark
+---------
+
+tests/aesbench/
+    aesbench.c          AESBENCH.PRG: times event, message, window, object,
+                        form and menu calls; writes AESBENCH.CSV.
+    hatari.sh           runs it in Hatari (real-time, not fast-forward).
+    compare.py          compares two result files (e.g. EmuTOS against
+                        TOS + MultiTOS) and marks tests that are slower.
+    profile.sh          runs it under the Hatari CPU profiler with EmuTOS
+                        symbols (the .sym file "make 1024" writes), to show which functions take
+                        the time: those are the candidates for assembler.
+
+Use the same Hatari machine options for every run you compare.  Drawing
+tests include VDI time, which differs between EmuTOS and Atari TOS; the
+"noclip" and non-drawing tests measure the AES on its own.
+
+
+Optimisations from the profile
+------------------------------
+
+The profile of AESBENCH (tests/aesbench/profile.sh) showed most of the
+time going on call overhead rather than on real work.  These changes keep
+every AES, VDI and BIOS call's inputs and outputs the same:
+
+ - AES keyboard polling (aes/gemgsxif.c): chkkbd() runs on every AES
+   dispatch and made three VDI calls each time (vq_key_s, vsin_mode,
+   vsm_string), about 85% of all VDI calls in the benchmark.  The shift
+   state now comes from Kbshift(-1) & 0x000f (which is what vq_key_s
+   returns), and vsin_mode/vsm_string are only called when Bconstat(2)
+   says a key is waiting.  Both are BIOS calls through trap #13, the
+   BIOS's public interface.  One side effect: when no key is waiting,
+   the AES no longer sets the VDI string input mode to "sample", so a
+   program that set "request" mode keeps it until a key arrives.
+ - VDI entry (vdi/vdi_asm.S): GSX_ENTRY saved and restored 14 registers;
+   it now saves the 6 that the C code may change (d1/a0-a4).  The caller
+   still gets every register except d0 back unchanged.
+ - VDI dispatcher (vdi/vdi_defs.h): get_vwk_by_handle() is inline.  The
+   Line-A mirror (CUR_FONT, WRT_MODE, CLIP, clip rectangle, CUR_WORK) is
+   still written after every call, as in Atari TOS.
+ - AES entry (aes/gemsuper.c): the binding arrays are copied with word
+   and long loops instead of byte-wise memcpy().
+ - memcpy() (util/memmove.S): copies under 12 bytes between even
+   addresses are done in words.
+ - Filled rectangles (vdi/vdi_line.c): in replace mode with one fill
+   pattern, the centre part of each line is written to all 2 or 4 planes
+   at once with move.l.  This is used by window backgrounds, v_bar,
+   vr_recfl and the AES's box fills.  The pixels written are the same.
+ - Dotted lines (aes/gemgraf.c): gsx_xline() only calls vsl_udsty()
+   when the style changes from one segment to the next.
+ - Text (vdi/vdi_textblit.c): for the 8-pixel system fonts on ST/STE
+   screens, each plane of a string is drawn in one loop with constant
+   row offsets (no row loop, operation chosen once per plane).
+ - Blitter lines and fills (vdi/vdi_line.c): a solid line style or fill
+   pattern uses the blitter's "all ones" mode instead of loading the 16
+   halftone registers each time.
+ - Mouse pointer (vdi/vdi_mouse.c): the pointer rows are shifted once per
+   draw instead of once per plane.
+
+
+Results (Hatari STE, cycle-exact, ST medium, blitter on, 2026-11-11)
+--------------------------------------------------------------------
+
+AESBENCH, microseconds per call.  "start" is EmuTOS before the changes
+above, "now" is after them, MultiTOS is TOS + MultiTOS 1.0 on the same
+machine.  The baselines are kept in SPECS/ next to the source tree.
+
+    test                 start      now   MultiTOS   now vs MultiTOS
+    evnt_timer_0         19961      651      11549   17.7x faster
+    evnt_multi_poll       2879     1319      10157    7.7x faster
+    message_self          3592     1989      25118   12.6x faster
+    graf_mkstate          1468      669       7339   11.0x faster
+    graf_mouse_offon      5117     3553      16890    4.8x faster
+    wind_update_pair      2967     1329      14922   11.2x faster
+    wind_calc             1595      765       7485    9.8x faster
+    wind_get_work         1566      742       7505   10.1x faster
+    wind_set_name_draw   31457    29094      60714    2.1x faster
+    wind_rectlist         4873     2400      29173   12.2x faster
+    wind_cycle_draw     170667   147000     965000    6.6x faster
+    objc_draw_21         94839    77581      83548    1.08x faster
+    objc_draw_21_noclip   9686     8902      18425    2.1x faster
+    objc_find             2678     1856      12412    6.7x faster
+    objc_offset           1720      902       7720    8.6x faster
+    objc_change_draw      5264     4286      15787    3.7x faster
+    form_center           1558      765       7221    9.4x faster
+    form_dial_pair       17205    13882     452143   32.6x faster
+    menu_bar_draw        16535    13824      14059    1.02x faster
+    menu_icheck           1688      874       7436    8.5x faster
+
+AESCONF: EmuTOS pass=58 fail=0 deviations=0; MultiTOS pass=61 fail=0
+deviations=4 (the deviations are extra output words Atari's AES writes,
+e.g. objc_offset).  The difference in passes was the AES 4.0 calls EmuTOS
+did not have then: appl_getinfo, appl_search, rsrc_rcfix (added since).
+
+
+Memory use
+----------
+
+"make memreport" (also run at the end of "make all") reads the link maps
+in split/ and prints text, data and bss per component, and the RAM each
+costs, into split/memreport.txt:
+
+    split/full/etos1024k.map      the standard 1024k ROM with the desktop
+    split/aes-only/etos1024k.map  the same ROM without the desktop
+    split/emudesk.map             EMUDESK.PRG
+
+A ROM costs RAM only for its data and bss; a program costs RAM for all of
+text, data and bss.  So the desktop as a program costs about its own size
+in RAM, which the ROM desktop does not.  A multi-language build spends
+most of that on message tables for every language, so EMUDESK.PRG is
+built for a single language by default (see Building), which has none.
+When a multi-language EMUDESK.PRG is built (EMUDESK_COUNTRY=multi), it
+gets only the messages the desktop uses (tools/nls_subset.py), about
+50 KB less than the full table.  The ROMs in split/full and the 1024k
+AES-only ROM are multi-language, so compare like with like.
+The desktop's run-time buffers (Malloc) are the same either way.
+
+    tests/memreport/memreport.py MAP...   the report on any map files
+
+
+Re-entrancy
+-----------
+
+The EmuTOS AES is not re-entrant: it keeps its state in globals and
+switches between its own processes internally.  That is fine on TOS and
+under MiNT with one GEM program at a time, but not for MultiTOS-style
+multitasking, where every GEM program is a separate MiNT process.  Making
+it re-entrant is a redesign of the AES process model (aes/gempd.c,
+gemdisp.c, gemasync.c, gemevlib.c, gemaplib.c, gemshlib.c), not a build
+option; it is the next major step, together with the MultiTOS work.

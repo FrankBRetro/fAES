@@ -1,0 +1,92 @@
+/*
+ * gemmint.h - MiNT support for the AES (see doc/mint-aes-plan.txt)
+ *
+ * Copyright (C) 2026 The EmuTOS development team
+ *
+ * Authors:
+ *  FCB   Francis C Bullen
+ *
+ * This file is distributed under the GPL, version 2 or at your
+ * option any later version.  See doc/license.txt for details.
+ */
+
+#ifndef GEMMINT_H
+#define GEMMINT_H
+
+#include "struct.h"
+#include "gemsuper.h"
+
+/*
+ * MiNT version from the 'MiNT' cookie (major << 8 | minor), or 0 when the
+ * AES is not running under MiNT.  Everything MiNT-specific in the AES is
+ * conditional on this, so without MiNT the AES behaves exactly as before.
+ */
+extern UWORD gl_mint;
+
+/*
+ * MiNT version needed by the AES in MiNT mode: Psemaphore() needs 0.92.
+ * The cookie holds the major version in the high byte and the minor
+ * version as a number in the low byte (1.04 is 0x0104, 0.92 is 0x005c).
+ * All MiNT versions shipped with MultiTOS (1.0x) are above this.
+ */
+#define MINT_MIN_VERSION    0x005c
+
+/*
+ * AESPDs reserved for other MiNT processes in MiNT mode (each is an
+ * AESPROCESS, about 8.5 KB with its stack)
+ */
+#ifndef MINT_NUM_PDS
+#define MINT_NUM_PDS        6
+#endif
+
+/* index of the first pool AESPD; equal to totpds without MiNT */
+extern WORD gl_poolfirst;
+
+/* UDA of the AES process calling dos_exec(), for gemstart.S */
+extern UDA *gl_execuda;
+
+void mint_init(void);
+void mint_exit(void);
+WORD mint_poolsize(void);
+
+/*
+ * The AES lock: in MiNT mode, held by the process executing AES code.
+ * Without MiNT these do nothing.  Calls may nest within one process.
+ */
+void aes_lock(void);
+void aes_unlock(void);
+
+/* the calling process's MiNT process id, or -1 without MiNT */
+WORD mint_getpid(void);
+
+/*
+ * Running AES calls from several MiNT processes (MiNT mode only, see
+ * gemmint.c): the trap entry and exit, the dispatcher's wait, and the
+ * points where an AES process leaves AES code.
+ */
+WORD mint_trap_enter(WORD opcode, AESPB *pb);   /* called from gemdosif.S */
+void mint_trap_exit(void);                      /* called from gemdosif.S */
+void mint_to_user(void);                        /* called from gemasm.S */
+void mint_claim(void);
+void mint_release(void);
+void mint_sleep(void);
+BOOL mint_reap(void);
+BOOL mint_children(WORD me);
+void mint_nap(void);
+BOOL mint_alive(WORD pid);
+WORD mint_poolcount(void);
+
+/*
+ * The screen manager process (gemmint.c): its memory block, the basepage
+ * and a stack; sm_start in gemstart.S puts its stack at the end of the
+ * block, so keep the two in step
+ */
+#define MINT_SM_BLOCK       (256 + 4096)
+void mint_sm_start(void);
+void mint_sm_main(void) NORETURN;   /* called from gemstart.S */
+void mint_sm_stop(void);
+extern void sm_start(void);         /* gemstart.S */
+WORD mint_launch(char *path, char *name, const char *tail, const char *env, const char *dir);
+BOOL mint_owns(AESPD *p, WORD pid);
+
+#endif /* GEMMINT_H */

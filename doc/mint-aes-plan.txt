@@ -1,0 +1,398 @@
+EmuTOS: plan for a MiNT-aware AES
+==================================
+
+Copyright 2026 The EmuTOS development team.  Authors: FCB Francis C Bullen.
+This file is distributed under the GPL, version 2 or at your option any
+later version.  See doc/license.txt for details.
+
+Status: plan written 2026-11-11 at the end of the standalone-desktop and
+speed-up work (see doc/standalone-desktop.txt).
+
+  Phase 0  done 2026-11-14: doc/aes-globals.txt, tools/list_globals.py.
+  Phase 1  done 2026-11-14 (not yet run in MiNT):
+           aes/gemmint.c/h: MiNT detection (gl_mint, from the 'MiNT'
+           cookie, MiNT 0.92+), the AES lock (aes_lock/aes_unlock on a
+           MiNT semaphore 'EAES', nesting-aware), mint_getpid();
+           mint_init() is called at AES start-up.  AESPD gained
+           p_mintpid (set by appl_init) and p_searchnext (the
+           appl_search position, was a static array).  Without MiNT
+           nothing changes.  The lock is not taken around AES calls yet:
+           while all AES processes still run inside one MiNT process
+           (the AES's own process switcher), a per-call lock would
+           never be released between calls; it is wired in together with
+           the caller-context changes of phase 2/3.
+  Phase 2  done 2026-11-14: the EmuTOS ROM AES runs as MiNT 1.04's GEM
+           process.  MiNT 1.04 has no GEM=ROM; without a GEM= line it
+           tries \MULTITOS\GEM.SYS, fails and exits ("leaving MiNT"),
+           so the first runs were plain EmuTOS.  tests/mint/GEMROM.PRG
+           does what GEM=ROM does in later kernels: it follows
+           _sysbase -> os_magic -> GEM_MUPB and jumps to gm_init.
+           MINT.CNF on the EmuTOS drive: GEM=C:\MULTITOS\GEMROM.PRG.
+           Confirmed resident: at _sh_main the GEMDOS/BIOS/XBIOS vectors
+           ($84/$B4/$B8) point into MiNT's RAM ($32E1A/$3301E/$32E2E).
+           AESCONF with 'emutos': pass=68 fail=0, the same as without
+           MiNT (only the mouse position differs);
+           saved as SPECS/AESCONF-EMUTOS-MINT.TXT.
+           MiNT leaves the screen at $DF7F00 (256 bytes below
+           EmuTOS's $DF8000).  The marks seen earlier came from
+           EmuTOS's BDOS using those 256 bytes after MiNT had exited;
+           with MiNT resident, MiNT owns the memory map.
+  Phase 3  done 2026-11-14: see "Phase 3 design" below.
+           Test: tests/aesmt (AESMT.PRG, run from the desktop under
+           MiNT 1.04, writes AESMT.TXT): pass=12 fail=0, saved as
+           SPECS/AESMT-EMUTOS-MINT.TXT.  Parent (the desktop's program,
+           apid 0, MiNT pid 4) and child (Pexec(100), apid 2 from the
+           pool, MiNT pid 5): 20 messages each way in order, each
+           window redrawn by its owner, wind_update() waited 240 ms for
+           the other process, 11 timer events for the parent while the
+           child computed for 1 s, clean appl_exit() and termination.
+           AESCONF still pass=68 fail=0.
+  Phase 4  split into steps, as it is large:
+           4a  done 2026-11-14: in MiNT mode the AES says it is 4.0
+               and multitasking (global[0] = 0x0400, global[1] = -1, as
+               MultiTOS); cleanup after a process that terminates
+               without appl_exit() (mint_reap(), ap_cleanup()).
+               AESMT pass=17 fail=0 (SPECS/AESMT-EMUTOS-MINT.TXT): the
+               dead child's window went, the parent got its redraw and
+               wind_update() at once, appl_search() no longer lists it.
+               AESCONF "40" under MiNT: pass=68 fail=0 deviations=0
+               (SPECS/AESCONF-EMUTOS-MINT40.TXT).  Against the MultiTOS
+               baseline (SPECS/AESCONF-MTOS.TXT, made 2026-11-11 with an
+               older AESCONF, before the stronger 18/115/130 tests) the
+               only differences are the ones already known without
+               MiNT: ids and window handles, mouse position and
+               double-click setting, MultiTOS returning the opcode from
+               graf_mkstate and shel_envrn, menu_register 1 vs 0,
+               MultiTOS's extra objc_offset outputs, no 3D in MultiTOS
+               (objc_sysvar), no scrap directory on that drive.
+           4b  done 2026-11-14 with 4c: AESMT pass=22 fail=0
+               (SPECS/AESMT-EMUTOS-MINT.TXT), run from EMUDESK, which
+               stayed (appl_search: EMUDESK type 10, AESMT apid 2):
+               shel_write(1) and (0) returned ids 3 and 4, both copies
+               ran with those ids, got the broadcast, and CH_EXIT came
+               with exit codes 7 and 8.  EdWord started from the desktop
+               ran alongside it, with its own menu bar; the desktop's
+               menus, windows and menu bar after quitting were fine.
+               shel_write() in MiNT mode (aes/gemshlib.c,
+               sh_mint_write()): modes 0 (by extension: GEMEXT, TOSEXT,
+               ACCEXT or MultiTOS's defaults) and 1 start the program
+               at once with Pexec(100), in its own directory, give it a
+               pool AESPD and return its AES id; extended mode (LONG[]
+               with directory and environment); TOS programs through
+               TOSRUN if set, otherwise run after the desktop exits as
+               before; CH_EXIT (id, exit code) to the caller when the
+               program ends (mint_children(): the AES runs in the
+               caller's process, so the program is the caller's child
+               and its exit code is collected with Pwaitpid() while the
+               caller waits in the AES); mode 7 broadcast; mode 9
+               (AP_TERM aware, AP_APTERM flag); mode 10 accepted.  Not
+               yet: mode 3 (accessory, 4d), mode 8 (environment), ARGV
+               (isover is ignored).  Messages from the AES itself go
+               through aq_post() (gemqueue.c), which never waits.
+               Menu bar: each process remembers the menu bar it set
+               (p_mntree); when the owner exits or dies, the bar of the
+               top window's owner, else the desktop's, is shown again
+               (mn_handover()).
+               Test: AESMT "launch", "bcast", "newmsg", "chexit".
+           4c  done with 4b: EMUDESK keeps running after starting a
+               GEM program when the AES is multitasking (global[1] =
+               -1; desk/deskpro.c); TOS programs and EmuCON still make
+               it exit, as before.
+           Fix after 4b: a program that removes its menu bar itself
+               (menu_bar(tree, 0), as EdWord does before appl_exit())
+               left its titles on screen; now another process's menu bar
+               (the top window's owner, else the desktop's) is shown, as
+               MultiTOS does (mn_showother()).
+           4d  done 2026-11-14 (AESMT pass=23 fail=0: SCRENMGR.003 in
+               U:\PROC; menus work while a program is busy; EdWord's exit
+               gives the desktop its menu bar back).  Open: once, a piece of a
+               box (about 318 x 4 pixels, medium resolution) was left in
+               the desktop window's info line when AESMT ended; a click
+               on the desktop redrew it.  Not seen again in a run with
+               AESMT's "slow" mode (AESMT.ARG): a timing-dependent missed
+               redraw, to be looked at again if it comes back.  The screen manager and the
+               accessories run in a MiNT process of their own
+               ("SCRENMGR", started by the AES with Pexec(5) + Pexec(104)
+               from sm_start in gemstart.S), switched by the AES's
+               dispatcher as before; the carrier then runs only the
+               shell process 0.  So menus, window frames and accessories
+               work while every program, the desktop included, is busy,
+               and the accessories' GEMDOS calls are no longer made in
+               whatever program happens to be running.  Each accessory
+               is not (yet) a MiNT process of its own: they share that
+               process.  wait_for_accs() lets the other processes run
+               (mint_nap()).  The process is killed when the AES ends.
+               Test: AESMT "screen" (U:\PROC\SCRENMGR.*); by hand, menus
+               while a program computes.
+           Fix with 4e: the menu bar follows the owner of the top
+               window (mn_followtop(), called when the top window
+               changes): before, with EdWord running, topping a desktop
+               window left EdWord's menu bar up, so the desktop's menus
+               could not be reached.  Not yet: clicking the desktop
+               background (no window) does not bring the desktop's
+               menu bar back.
+           Fix: after quitting EdWord, the desktop's windows and menus
+               no longer reacted.  Under TOS the AES cleans up the
+               windows between programs (wm_init() in sh_main()); in
+               MiNT mode the other programs carry on, so appl_exit() of
+               a pool process now undoes whatever it left (windows, menu
+               bar, mouse, BEG_UPDATE/BEG_MCTRL) with ap_cleanup(), as
+               for a process that dies.
+               NOT FIXED (2026-11-14, open): with that change the
+               desktop's menus still do not work after quitting EdWord
+               (topping a desktop window while EdWord runs does bring
+               the desktop's menu bar back, and a refused resolution
+               change leaves the desktop as it is).  Next: a Hatari
+               debugger script (as tests/mint/watchscreen.sh) to dump,
+               once the desktop is stuck, wind_spb (owner, count),
+               gl_mowner, gl_cowner, gl_mnppd, gl_mntree, gl_ctwait,
+               ml_ocnt, rlr and the lists, the lock owner, and the screen
+               manager process's state (is it waiting, and for what).
+               Suspects: the screen manager (ctlmgr) left waiting on a
+               menu rectangle of EdWord's tree, or the mouse/control
+               owner (gl_cowner) left on EdWord's freed AESPD.
+           4e  AESMT deny and tfail pass (26/26); resolution change by
+               hand still to be checked.  Written 2026-11-14: shutdown and resolution
+               change in MiNT mode (aes/gemshlib.c, sd_start(),
+               sh_sdcheck()), as in the AES 4.0 document: refused (0) if
+               an application other than the caller has not said it
+               understands AP_TERM (shel_write(9)); otherwise AP_TERM
+               (word 5 AP_TERM or AP_RESCHG) to the applications,
+               AC_CLOSE (and AP_TERM for a complete shutdown or a
+               resolution change) to the accessories; when the
+               applications have gone, SHUT_COMPLETED / RESCH_COMPLETED
+               with word 3 = 1 to the caller and the shutdown or
+               resolution change happens when the desktop exits;
+               AP_TFAIL (shel_write(10)) or 20 s: word 3 = 0, the id and
+               the error code, and nothing changes; shel_write(4, 0)
+               aborts.  sh_main() waits for the end of a shutdown before
+               starting the desktop again, and no longer clears the
+               windows and the screen while other programs are running.
+               EMUDESK (multitasking AES only): says it understands
+               AP_TERM, exits on AP_TERM, and after its own shutdown or
+               resolution change request waits for *_COMPLETED (exits
+               on success, stays on failure); shutdown now also passes
+               isgr = 2 (AES 4.0: complete shutdown).
+               Test: AESMT "deny" and "tfail" (non-destructive: the
+               shutdown is refused); by hand, a resolution change from
+               the desktop with and without other programs running.
+
+
+Goal
+----
+
+One AES source that, at start-up, checks whether MiNT is running (the
+"MiNT" cookie):
+
+ - without MiNT: exactly today's single-tasking EmuTOS AES;
+ - with MiNT (FreeMiNT, SpriNT, or Atari's MiNT 1.x): every GEM program
+   is its own MiNT process and they run at the same time, as under
+   MultiTOS; no GEM.SYS needs loading.
+
+The same source builds both ways described in doc/standalone-desktop.txt:
+in ROM (lowest RAM) and as a loadable component (for stock Atari TOS).
+This was Atari's intended direction before the platform was abandoned.
+
+Rules carried over from the earlier work:
+ - every AES/VDI/BIOS/GEMDOS/MiNT call keeps its documented inputs and
+   outputs; no shortcuts from one component to another (public traps
+   and the cookie jar only);
+ - AESCONF and AESBENCH (tests/) are the proof: run against MultiTOS 1.0
+   as the reference, in Hatari STE, cycle-exact;
+ - keep the EmuTOS licence and credits; new files carry the GPL header
+   with "Authors: FCB Francis C Bullen";
+ - never use the blitter from an interrupt handler.
+
+
+How the AES works today (the parts that change)
+-----------------------------------------------
+
+ - Process model: up to NUM_PDS AES processes (struct aespd, aes/struct.h):
+   pid 0 = the running program (desktop or application), pid 1 = the
+   screen manager (ctlmgr, aes/gemctrl.c), pid 2.. = desk accessories.
+   They are not GEMDOS processes: the AES switches between them itself,
+   each with its own UDA (supervisor stack) in D.g_int[]/D.g_acc[].
+ - Scheduling: every AES call ends in dsptch() (aes/gemasm.S) -> disp()
+   (aes/gemdisp.c), which polls the keyboard (chkkbd), runs the fork
+   queue (forkq/forker: events posted from interrupts) and switches to
+   the next ready process (rlr = ready list, drl = dispatch list,
+   nrl = not-ready list).
+ - Waiting: events are EVBs (aes/gemasync.c: iasync, mwait, apret,
+   acancel); a process waiting on an event is moved off the ready list
+   until an interrupt-level handler (gemflag.c tchange, geminput.c)
+   posts it.
+ - Mutual exclusion: wind_update is a SPB (wind_spb) taken with
+   tak_flag/amutex/unsync.
+ - Global state: one THEGLO D plus many globals (rlr, gl_mntree,
+   gl_mowner, ctl_pd, the window tree, the desk menu tables...), all
+   shared, protected only by "nobody else runs until dsptch()".
+ - Programs: sh_ldapp() (aes/gemshlib.c) runs one program at a time with
+   Pexec, in pid 0; accessories are loaded at boot into pids 2...
+
+
+Design
+------
+
+Option A - AES as a server process (XaAES style): a MiNT process owns all
+AES state; trap #2 from a client becomes a message to the server.  Clean,
+but every AES call costs two context switches, and it means rewriting the
+dispatcher, event and window code around messages.
+
+Option B - AES code runs in the caller's context (MultiTOS style), with
+the shared state protected by a lock.  Each MiNT process that calls
+appl_init gets an AESPD; the existing AES code runs as now inside the
+trap, holding one global lock (a MiNT semaphore, Psemaphore); waiting for
+an event releases the lock and blocks in MiNT instead of switching AES
+processes.
+
+Recommendation: Option B.  It keeps most of today's code and its proven
+behaviour (AESCONF), keeps calls cheap (the benchmark lead over MultiTOS
+comes from short call paths), and the single-tasking build is just the
+case "no MiNT: never release the lock, keep today's dispatcher".
+
+Key changes for option B:
+
+ 1. MiNT detection and a mode flag (gl_mint) at AES start-up; every
+    MiNT-specific path is under "if (gl_mint)" so the single-tasking
+    behaviour is unchanged.
+ 2. AESPD per MiNT process: allocate on appl_init (map MiNT pid ->
+    AESPD with Pgetpid), free on appl_exit or process termination
+    (MiNT signals/Pwaitpid from the screen manager).  NUM_PDS becomes a
+    pool size, not "1 + 1 + accessories".
+ 3. The big lock: entry to the AES trap takes the lock, the exit
+    releases it.  dsptch() under MiNT = release, Syield, re-take.
+ 4. Blocking: where today a process leaves the ready list (mwait), under
+    MiNT the process releases the lock and sleeps on a per-AESPD wakeup
+    (Psemaphore per AESPD, or Pmsg); the interrupt-level code that posts
+    events (forkq) is drained by whoever holds the lock next, or by the
+    screen manager, which wakes the target process.
+ 5. The screen manager (ctlmgr) and the keyboard/mouse polling become a
+    small MiNT process started by the AES (MiNT 1.0x has no kernel
+    threads).
+ 6. Programs and accessories: shel_write starts programs with Pexec
+    (mode 100, "launch") instead of the sh_ldapp loop; accessories are
+    loaded as ordinary processes; the desktop is just another program
+    (EMUDESK.PRG, type 10 in appl_search).  AP_TERM, CH_EXIT,
+    SHUT_COMPLETED etc. as in the AES 4.0 document.
+ 7. Per-process state that is global today: the menu bar owner, the
+    mouse form (graf_mouse 258-260 per application), the desk menu
+    entries (one per registered process), the resource globals, the
+    shel_get/shel_put buffer, the appl_search position (already per
+    caller).
+ 8. global[1] = -1 (multitasking) and AES version 0x0400 only in MiNT
+    mode; 0x0340 and global[1] = 1 otherwise.
+
+VDI: under MiNT every process opens its own virtual workstation; the VDI
+already keeps per-workstation state, but its globals (Line-A mirror,
+local_pb, the PTSIN copy) are shared.  Phase 1 serialises VDI calls with
+the same lock (or a VDI lock); making the VDI re-entrant is a later step.
+
+
+Phase 3 design (as implemented)
+------------------------------
+
+aes/gemmint.c, with small hooks in gemdosif.S (trap entry and exit),
+gemasm.S (dsptch, gotopgm), gemstart.S (dos_exec_raw), gemdisp.c (disp)
+and geminit.c.  Without MiNT none of it runs (gl_mint = 0), and the cost
+is a "tst.w _gl_mint" at the trap entry, the trap exit and in dsptch.
+
+ - The lock is held by whichever MiNT process is running AES code.  It
+   is taken by the trap entry (on the caller's own supervisor stack,
+   before anything else) and released by the trap exit, by gotopgm()
+   (an accessory starts) and around dos_exec() (the AES runs a program
+   with Pexec() and waits).  The process that starts the AES takes it in
+   mint_init().
+ - The "carrier" is the MiNT process that runs the AES's own processes
+   (shell process 0, the screen manager, the accessories), switched by
+   the AES's dispatcher as without MiNT.  It starts as the process that
+   started the AES; a program run by dos_exec() becomes the carrier at
+   its first AES call (it is a child of the carrier, Pgetppid()), and the
+   carrier is restored when Pexec() returns.  So the desktop and the
+   programs it runs behave exactly as in phase 2.
+ - Any other MiNT process that calls the AES (e.g. started with
+   Pexec(100)) gets an AESPD of its own from a pool (MINT_NUM_PDS = 6,
+   allocated with the accessories' AESPDs; p_mintpid = its pid; named
+   "MINTnnn" with its pid).  The pool AESPD is freed when the trap
+   returns after appl_exit().  appl_exit() of such a process does not
+   send AC_CLOSE to the accessories (that is for the end of the program
+   the AES runs).  appl_search() lists it as type 2.
+ - Each trap entry makes the caller's AESPD the head of rlr (the running
+   process); the trap exit remembers the carrier's current AESPD.
+ - disp() in MiNT mode only switches to AESPDs of the calling MiNT
+   process (mint_owns()).  When none is ready, the process releases the
+   lock and sleeps 10 ms (Fselect()), then runs the fork ring and the
+   keyboard poll again.  Whoever holds the lock delivers the events, so
+   a process waiting for a message sent by another wakes within a tick.
+   In MiNT mode dsptch() stays on the process's own stack instead of the
+   shared gemasm_stack, since several processes can wait at once.
+ - dos_exec_raw (gemstart.S) gets the caller's UDA from dos_exec()
+   instead of reading rlr, which another process may change while this
+   one waits in Pexec().
+
+Assumptions to check in the phase 3 runs:
+ - MiNT 1.0x does not preempt a process in supervisor mode, so a VDI
+   call (which never blocks) is not interrupted by another process: the
+   VDI is not locked.
+ - MINTNP.PRG (no memory protection): the AES copies messages and
+   redraw lists between processes' memory.
+
+Left for phase 4: the screen manager (menus, window frames) runs only
+when the carrier is in the AES; accessories still run inside the
+carrier; waiting is by polling (10 ms) rather than by wakeup.
+
+Phase 4a: a process with a pool AESPD that terminates without
+appl_exit() is found by mint_reap(), which a process waiting in disp()
+calls every 8 waits: Pkill(pid, SIGNULL) fails for a process that no
+longer exists (a zombie may count as existing until its parent collects
+it).  ap_cleanup() then runs with dispatching off and rlr set to the
+dead AESPD: it cancels its events, deletes its windows (others get
+their redraws), removes its menu bar and Desk menu entries, gives the
+mouse back to the screen manager, and releases BEG_MCTRL and
+BEG_UPDATE last, to whoever waits for the screen.  It is postponed
+while another process holds the screen.
+
+
+Phases (each ends with AESCONF and AESBENCH runs)
+-------------------------------------------------
+
+ 0. Inventory: list every global in aes/ and classify it (per process,
+    shared-under-lock, constant).  Output: doc/aes-globals.txt.
+ 1. MiNT detection, the lock, and the AESPD pool, with no change in
+    behaviour when MiNT is absent.  Test: single-tasking AESCONF and
+    AESBENCH unchanged (compare with SPECS/).
+ 2. One GEM program under MiNT: boot Hatari with the EmuTOS ROM and the
+    MiNT kernel from MultiTOS (MINT.PRG in AUTO) but without loading
+    Atari's AES (GEM.SYS), so that the EmuTOS ROM AES starts on top of
+    MiNT; run AESCONF.  Test: AESCONF passes.
+ 3. Two programs at once: AESCONF plus a second test program that opens
+    windows and exchanges messages (new tests/aesmt/).  Test: both pass,
+    no deadlock, window redraws correct.
+ 4. Desktop and accessories as processes; shel_write launch modes;
+    AP_TERM/shutdown.  Test: AESCONF with "40" against the MultiTOS
+    baseline; boot to EMUDESK, launch programs, close them.
+ 5. Benchmarks under MiNT against MultiTOS 1.0 (AESBENCH), and the
+    memory report (make memreport) for the extra per-process RAM.
+ 6. Loadable build of the same AES for stock TOS + MiNT (GEM.SYS style).
+
+
+Open questions (to settle in phase 0/1)
+----------------------------------------
+
+ - Which MiNT: decided - MiNT 1.0x, the kernel shipped with MultiTOS, which is
+   older and simpler than FreeMiNT and already on the MultiTOS test drive
+   (../ST-MTOS-XGDOS-test).  The MiNT/MultiTOS material in reference/
+   (The Atari Compendium, "AES 4.0 For MultiTOS") describes MultiTOS 1.0,
+   the only official release, so it is the reference for the kernel calls
+   too.  Target that release only, not the developer beta (MTOSBETA on
+   the test drive), which was never stable.  The Compendium documents all those the plan needs: Psemaphore,
+   Pexec mode 100 (PE_CLOADGO, "load, go, don't wait"), Pgetpid, Syield,
+   Pmsg, Psignal, Pwaitpid, Fselect.  Anything that works there should
+   also work on FreeMiNT and SpriNT.
+ - How to boot it: settled in phase 2 - MINT.CNF needs a GEM= line
+   (MiNT 1.04 exits without a GEM to run); GEM=...\GEMROM.PRG starts
+   the ROM AES (tests/mint/gemrom.S).
+ - Where the screen manager runs: a separate MiNT process.
+ - How much of the VDI needs a lock vs. per-process copies.
+ - Whether the desktop should stay a separate program under MiNT (yes,
+   for the component goal) and how NEWDESK.INF-style settings map to
+   EMUDESK.INF.

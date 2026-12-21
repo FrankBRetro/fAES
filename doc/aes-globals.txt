@@ -1,0 +1,340 @@
+EmuTOS AES: inventory of global state (phase 0 of doc/mint-aes-plan.txt)
+=========================================================================
+
+Copyright 2026 The EmuTOS development team.  Authors: FCB Francis C Bullen.
+This file is distributed under the GPL, version 2 or at your option any
+later version.  See doc/license.txt for details.
+
+Every writable variable of the AES (aes/), with what it holds and what
+must happen to it when the AES runs in the caller's context under MiNT
+1.0x (MultiTOS), as planned in doc/mint-aes-plan.txt (option B: one AES
+lock; a caller that waits for an event releases it).
+
+How the list was made: tools/list_globals.py aes (host gcc -m32 after
+removing the m68k inline assembler, then nm), the .bss labels of the
+assembler files, and aes/gem_rsc.c by hand.  Sizes are from that host
+build (int is 4 bytes there, 2 in the real -mshort build) and agree with
+split/aes-only/etos1024k.map to within a few bytes: about 23.9 KB of AES
+bss in total, of which THEGLO D is 15.5 KB.  Rerun the script after
+changes to aes/ and update this file.
+
+Classes
+-------
+
+  P   per process: must move into the per-process record (the AESPD pool)
+      or be indexed by the calling process
+  S   shared system state (screen, windows, menus, settings): stays global,
+      only touched with the AES lock held
+  W   shared, but held across a wait inside one AES call (modal dialogs,
+      the file selector, alerts): protected today by wind_update/the
+      single-tasking dispatcher; under MiNT it needs wind_update
+      (BEG_UPDATE/BEG_MCTRL) to be really held by the caller, or a copy
+      per process
+  T   scratch for the duration of one AES call: fine under the lock as
+      long as the call does not wait while the data is live
+  I   used by interrupt handlers (mouse, keyboard, timer, the fork queue):
+      not under the AES lock; needs interrupt masking as today
+  C   set once at start-up (or on a resolution change), read-only after
+  X   the AES's own process switcher: replaced by MiNT in MiNT mode, kept
+      unchanged for single-tasking
+
+Variables marked "!" need a decision or a closer look in phase 1.
+
+
+THEGLO D (aes/gemlib.h, 15.5 KB)
+--------------------------------
+
+  g_int[2]      P/X  AESPROCESS (UDA stack, AESPD, CDA, EVBs) for pid 0
+                     (the program) and pid 1 (screen manager).  Becomes
+                     part of the AESPD pool; under MiNT the UDA supervisor
+                     stacks are not needed (MiNT gives each process its
+                     own), but AESPD, CDA (keyboard queue) and the EVBs are.
+  g_acc         P/X  pointer to the AESPROCESS array for accessories:
+                     replaced by the pool.
+  g_scrap       S    scrap (clipboard) directory: system-wide by design.
+  s_cdir        S    desktop current directory (shell state).
+  s_cmd         T !  program name being launched (sh_ldapp, shel_write):
+                     under MiNT several launches can overlap; make it
+                     local to the launch.
+  g_work        T    general work area (paths, strings).
+  g_dta         T    the AES's DTA.  The AES calls Fsetdta(&D.g_dta) in
+                     the caller's context, which under MiNT is the
+                     calling process's own DTA; both users (gemshlib.c,
+                     gemfslib.c) save the caller's DTA and restore it
+                     before returning, so this is safe under the lock.
+  g_fpdx[]      I    fork ring (events posted from interrupts).
+  g_olist[]     S    pool of window rectangle-list entries.
+  g_shelbuf     S    shel_get/shel_put buffer: one per system (AES 4.0).
+  g_rawstr, g_tmpstr, g_fmtstr
+                T    string scratch (objects, alerts).
+  g_valstr      T !  also used by ap_exit()/mn_cleanup to flush a message
+                     queue: check it is not live across a wait.
+  w_win[]       S    the window table.
+  g_accreg, g_acctitle[]
+                S    Desk menu registrations (menu_register); entries are
+                     per process (desk_ppd[] in gemmnlib.c records the
+                     owner).
+
+
+aes/geminit.c
+-------------
+
+  rlr           X/P! "the running process" - used everywhere as "the
+                     caller".  Under MiNT: set at AES entry to the
+                     caller's AESPD (looked up from Pgetpid) while the
+                     lock is held.  This is the key change of phase 1.
+  drl, nrl      X    dispatcher process lists.
+  eul, dlr, zlr X    event block lists (free/ delayed/ zombie).
+  indisp        X    "inside the dispatcher" flag.
+  fpt, fph, fpcnt
+                I    fork queue tail/head/count.
+  curpid, totpds, num_accs
+                X/C  pid allocation / number of processes: becomes the
+                     pool size and allocator.
+  wind_spb      S !  the wind_update semaphore (owner + count + waiters):
+                     waiting must block in MiNT, not in the AES switcher.
+  gl_mouse, gl_prevmouse
+                S    current/previous AES mouse form (there is also a
+                     per-process copy, AESPD.p_mouse, for graf_mouse
+                     258-260).
+  mouse_cursor[] C   pointers to the built-in mouse forms.
+  ad_envrn      C    the AES environment string.
+  acc, bg, bgfound, desktop_inf, infbuf
+                C    used only while booting (accessory loading,
+                     EMUDESK.INF/DESKTOP.INF parsing).
+
+
+aes/geminput.c (mouse/keyboard input)
+--------------------------------------
+
+  button, kstate, mclick, mtrans, xrat, yrat,
+  pr_button, pr_mclick, pr_xrat, pr_yrat
+                I    input state updated from the mouse/keyboard
+                     interrupt hooks.
+  gl_bclick, gl_bdely, gl_bdesired, gl_btrue, gl_bpend
+                I    button click detection state.
+  gl_mowner, gl_cowner
+                S    process that owns the mouse / the control rectangle
+                     (which window owner gets input).
+  ctl_pd        C    the screen manager's AESPD.
+  ctrl          S    control rectangle.
+
+
+aes/gemctrl.c (screen manager)
+-------------------------------
+
+  appl_msg      T    message buffer the screen manager sends from.
+  gl_ctmown, gl_ctwait, gl_tmpmoff
+                S    screen manager mouse ownership/wait rectangle.  In
+                     MiNT mode the screen manager is a separate process
+                     (plan step 5); these stay global under the lock.
+
+
+aes/gemdisp.c, gemasync.c, gemflag.c, gemqueue.c, aes/gemasm.S
+--------------------------------------------------------------
+
+  (no file-scope variables in the C files besides those in geminit.c)
+  gemasm.S: savesr0, savesr2, gemasm_stack (0x280 bytes)
+                X    process switch and dispatcher stack.
+
+
+aes/gemdosif.S (trap, interrupt and critical-error glue)
+---------------------------------------------------------
+
+  savetrap2, save_etv_critic, savesr
+                C    saved vectors / status register.
+  _drwaddr      I    mouse draw routine pointer.
+  gstksave, tstksave, gstack, tstack
+                I    stacks for the mouse (gsx) and timer interrupt code.
+  _tiksav, _NUM_TICK, _CMP_TICK
+                I    timer tick bookkeeping for evnt_timer.
+  _enable_ceh   S    GUI critical error handler on/off.
+  save_spsuper, save_spcriterr, criterr_stack (1.5 KB)
+                S !  the critical error handler runs on one private stack
+                     in the caller's context: under MiNT two processes can
+                     hit a disk error at once; serialise with the AES lock
+                     (or a separate lock) or give it a per-process stack.
+
+
+aes/gemstart.S
+--------------
+
+  old_gem_ssp, gemusp (256-byte stack), save_ad_envrn
+                C    AES start-up / restart.
+
+
+aes/gemgraf.c (the AES's VDI workstation)
+------------------------------------------
+
+  gl_handle, gl_ws, gl_nplanes, gl_width, gl_height, gl_wchar, gl_hchar,
+  gl_wschar, gl_hschar, gl_wbox, gl_hbox, gl_wptschar, gl_hptschar,
+  gl_wsptschar, gl_hsptschar, gl_rscreen, gl_rfull, gl_rzero,
+  gl_rcenter, gl_rmenu
+                C    workstation handle, screen and font metrics (change
+                     only on a resolution change, which restarts the AES).
+  gl_clip       S    the AES's current clip rectangle.
+  gl_font, gl_mode, gl_tcolor, gl_lcolor, gl_fis, gl_patt
+                S    cached text/line/fill attributes of the AES
+                     workstation (gsx_attr): valid because only the AES
+                     draws on gl_handle; keep under the lock.
+  contrl, intin, ptsin
+                T    VDI binding arrays for the AES's own VDI calls.
+  gl_src, gl_dst T   MFDBs for blits.
+
+
+aes/gemgsxif.c
+--------------
+
+  intout, ptsout, gl_tmp
+                T    VDI binding outputs / temp MFDB.
+  gl_moff       S    mouse hide count (gsx_moff/gsx_mon).
+  gl_graphic, gl_mlen
+                C    screen save buffer (menus, alerts) and its size.
+  old_bcode, old_mcode
+                C    saved VDI button/motion vectors.
+
+
+aes/gemwmlib.c, aes/gemwrect.c (windows)
+-----------------------------------------
+
+  W_TREE, W_ACTIVE, gl_wtree, gl_awind, gl_wtop, gl_aname, gl_ainfo
+                S    window object trees, active/top window, title and
+                     info objects.
+  gl_wtcolor, gl_wbcolor
+                S    window element colours (WF_DCOLOR).
+  gl_newdesk, gl_newroot
+                S !  desktop background tree set by wind_set(WF_NEWDESK):
+                     under MultiTOS it belongs to the process that set it
+                     (the desktop) and must be dropped when that process
+                     ends.
+  adj_wbox, adj_hbox
+                C    gadget sizes.
+  wind_msg      T    message buffer.
+  rul, gl_mkrect
+                S    rectangle list free pool and work rectangle.
+
+
+aes/gemmnlib.c, aes/gemmnext.c (menus)
+---------------------------------------
+
+  gl_mntree, gl_mnppd
+                S    the menu bar being shown and its owner process.
+  gl_dafirst, desk_ppd[], acc_display[]
+                S    Desk menu: first accessory item, owner of each
+                     registration, display order.
+  gl_submenu, gl_submenu_hwm
+                P !  submenu attachments (menu_attach): one table today,
+                     freed in mn_cleanup when the program exits; under
+                     MiNT each process needs its own.
+  settings      S    menu_settings values (system-wide).
+  blitsave, keystate
+                W    state of a menu being tracked (held while the user
+                     drags through a menu).
+
+
+aes/gemfmlib.c (forms and alerts)
+----------------------------------
+
+  ml_ocnt, ml_mnhold, ml_ctrl, ml_pmown
+                W    "take control of mouse and keyboard" state for
+                     form_do/alerts (fm_own): saved owner, menu tree and
+                     control rectangle while a dialog is active.
+  alert_str     T    alert text being formatted.
+
+
+aes/gemfslib.c (file selector)
+-------------------------------
+
+  ad_fsnames, g_fslist, nm_files, gl_rfs
+                W !  the file selector's name buffer, list and count; live
+                     for the whole fsel_input call (which waits for the
+                     user).  Two processes in fsel_input at once would
+                     share them: rely on wind_update, or allocate per call.
+
+
+aes/gemobed.c, aes/gemoblib.c (objects)
+----------------------------------------
+
+  edblk         T    objc_edit state for one call.
+  backgrcol, actbutcol, indbutcol, actcolchange, indcolchange,
+  acttxtmove, indtxtmove
+                S    3D object settings (objc_sysvar), system-wide.
+
+
+aes/gemrslib.c (resources)
+---------------------------
+
+  rs_global, rs_hdr
+                T    the global array / resource being worked on in the
+                     current rsrc_* call (each rsrc_* call sets them).
+  tmprsfname    T    resource file name for rsrc_load.
+  (each process's resource is already per process: global[5..10] in the
+  caller's own global array.)
+
+
+aes/gemshlib.c (shell, program launching)
+------------------------------------------
+
+  sh            X !  the SHELL record: the next program to run, its
+                     arguments, whether it is GEM, the desktop name.  In
+                     MiNT mode shel_write launches with Pexec mode 100 and
+                     this "next program" loop is not used.
+  ad_stail      T    command tail of the program being launched.
+  sh_apdir      T    application directory being set.
+  gl_shgem      S    "running a GEM program" flag.
+  gl_nextrez, gl_changerez
+                S    pending resolution change.
+  gl_shell_running
+                S    the desktop is the running program (appl_search).
+
+
+aes/gemaplib.c, aes/gemevlib.c, aes/gemsuper.c, aes/gsx2.c
+-----------------------------------------------------------
+
+  gl_play, gl_rbuf, gl_rlen, gl_recd
+                S    appl_trecord / appl_tplay state (system-wide input
+                     recording).
+  (search_next[], the appl_search position, is now AESPD.p_searchnext.)
+  gl_dclick, gl_dcindex
+                S    double-click speed (evnt_dclick), system-wide.
+  gl_ticktime   C    milliseconds per timer tick.
+  ad_rso        T !  rsrc_gaddr result passed from crysbind() back to
+                     xif(): must not be overwritten between the two
+                     (it is not: no wait in between).
+  vdipb         T    the AES's VDI parameter block.
+
+
+aes/gem_rsc.c, aes/mforms.c
+----------------------------
+
+  rs_obj, rs_tedinfo (about 2.4 KB)
+                W    RAM copy of the AES's own resource (alert and file
+                     selector dialogs).  Modified while a dialog is shown:
+                     same rule as the file selector.
+  mform_rs_data C    built-in mouse forms.
+
+
+Summary for phase 1
+-------------------
+
+Per-process (P), to move into the AESPD pool:
+  AESPROCESS (AESPD, CDA, EVBs; UDA only in single-tasking mode),
+  gl_submenu/gl_submenu_hwm (search_next: done in phase 1).  The caller's identity (rlr)
+  becomes "the AESPD of Pgetpid()" for the duration of a call.
+
+Must change for MiNT (marked !):
+  1. rlr: set on entry from the calling MiNT process.
+  2. wind_spb: wind_update waits in MiNT.
+  3. D.s_cmd, sh: launching is per call (Pexec 100), not the
+     "next program" loop.
+  4. critical error handler stack: serialise or per process.
+  5. gl_newdesk: drop it when the owning process ends.
+  6. W (dialogs, file selector, menu tracking, gem_rsc copies): decide
+     between "wind_update must be held" (as Atari documents for modal
+     dialogs) and per-call copies.  Start with wind_update, and make
+     form_do/fsel_input/menu tracking take it if the caller has not.
+
+Everything else (S, T, C, I) can stay as it is, provided every AES call
+holds the AES lock from entry to exit, releases it only where it waits
+for an event (ev_* / mwait), and re-takes it before touching shared
+state again.  Interrupt-level state (I) keeps its interrupt masking.
