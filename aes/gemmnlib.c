@@ -42,6 +42,7 @@
 #include "gemmint.h"
 #include "gemqueue.h"
 #include "string.h"
+#include "intmath.h"
 #include "gemmnext.h"
 #include "geminit.h"
 
@@ -70,6 +71,29 @@ static WORD     acc_display[NUM_ACCS];
 
 GLOBAL WORD     gl_dafirst;     /* object # of first DA entry */
 
+/*
+ * MiNT mode: as in MultiTOS, the Desk menu also lists the running
+ * applications, before the accessories, and grows as needed.  Programs
+ * leave room for NUM_ACCS entries in their menu tree only, so the menu that
+ * is pulled down is a tree of our own, desk_tree: the box, the program's
+ * "About..." line, the separator line and the entries (see desk_menu()).
+ * desk_app[n] is the application in entry n.
+ *
+ * Without CONF_WITH_MENU_EXTENSION (small ROMs) the program's tree is used
+ * as always, and what does not fit is left out.
+ */
+#define MAX_APPS    (MINT_MAX_PDS+1)        /* the pool, and process 0 */
+#if CONF_WITH_MENU_EXTENSION
+# define APP_SLOTS  MAX_APPS
+static OBJECT   desk_tree[3+MAX_APPS+NUM_ACCS];
+#else
+# define APP_SLOTS  (NUM_ACCS-D.g_accreg)
+#endif
+
+static AESPD    *desk_app[MAX_APPS];
+static char     desk_text[MAX_APPS][DESK_TITLELEN];
+static WORD     desk_napps;
+
 
 static WORD menu_sub(OBJECT *tree, WORD ititle)
 {
@@ -89,10 +113,109 @@ static WORD menu_sub(OBJECT *tree, WORD ititle)
 }
 
 
+/* TRUE if p is a running application (not the screen manager or an accessory) */
+static BOOL is_app(AESPD *p)
+{
+    if (!(p->p_flags & AP_OPEN))
+        return FALSE;
+
+    return (p == pd_index(0)) || ((p->p_pid >= gl_poolfirst) && (p->p_mintpid >= 0));
+}
+
+
+/*
+ * MiNT mode: make the list of applications for the Desk menu; the names
+ * are cut to 'width' characters.  If there are more than 'room', the one
+ * whose menu bar is shown is left out first.
+ */
+static void list_apps(WORD width, WORD room)
+{
+    AESPD   *p;
+    char    *d, *s;
+    WORD    i, n, len, count;
+
+    if (width > DESK_TITLELEN-1)
+        width = DESK_TITLELEN-1;
+
+    for (i = 0, count = 0; i < totpds; i++)
+        if (is_app(pd_index(i)))
+            count++;
+
+    for (i = 0, n = 0; (i < totpds) && (n < room); i++)
+    {
+        p = pd_index(i);
+        if (!is_app(p) || ((count > room) && (p == gl_mnppd)))
+            continue;
+
+        d = desk_text[n];
+        len = 0;
+        if (p->p_title[0])
+        {
+            for (s = p->p_title; *s && (len < width); len++)
+                *d++ = *s++;
+        }
+        else
+        {
+            *d++ = ' ';
+            *d++ = ' ';
+            for (s = p->p_name, len = 2; (s < p->p_name+AP_NAMELEN) && (*s != ' ')
+                                        && *s && (len < width); len++)
+                *d++ = *s++;
+        }
+        *d = '\0';
+        desk_app[n++] = p;
+    }
+    desk_napps = n;
+}
+
+
+/*
+ * MiNT mode: the application shown in slot 'item' of the Desk menu, or
+ * NULL if that slot is an accessory's (*item is then its number among
+ * the accessories) or the application has ended since
+ */
+AESPD *mn_deskapp(WORD *item, BOOL *isapp)
+{
+    AESPD *p;
+
+    *isapp = FALSE;
+    if (!gl_mint)
+        return NULL;
+    if (*item >= desk_napps)
+    {
+        *item -= desk_napps;
+        return NULL;
+    }
+    *isapp = TRUE;
+    p = desk_app[*item];
+
+    return is_app(p) ? p : NULL;
+}
+
+
+/*
+ * MiNT mode: an application was chosen in the Desk menu: show its menu
+ * bar (at once: it may have no window, or be busy).  Its window is topped
+ * by the caller, hctl_rect(), with a message.
+ */
+void mn_switchto(AESPD *p)
+{
+    AESPD *save;
+
+    if (!p->p_mntree || ((p == gl_mnppd) && (gl_mntree == p->p_mntree)))
+        return;
+
+    save = rlr;
+    rlr = p;
+    mn_bar(p->p_mntree, TRUE);
+    rlr = save;
+}
+
+
 static void menu_fixup(void)
 {
     WORD    themenus, dabox, ob;
-    WORD    i, cnt, st, height;
+    WORD    i, cnt, st, height, napps;
     OBJECT  *tree;
 
     if ((tree=gl_mntree) == NULL)
@@ -106,14 +229,29 @@ static void menu_fixup(void)
     tree[dabox].ob_head = tree[dabox].ob_tail = NIL;
     gl_dafirst = dabox + 3;
 
-    cnt = (D.g_accreg) ? (2 + D.g_accreg) : 1;
+    napps = 0;
+#if !CONF_WITH_MENU_EXTENSION
+    if (gl_mint)
+    {
+        list_apps(tree[dabox].ob_width / gl_wchar, APP_SLOTS);
+        napps = desk_napps;
+    }
+#endif
+    cnt = (napps + D.g_accreg) ? (2 + napps + D.g_accreg) : 1;
 
     for (i = 1, st = 0, height = 0; i <= cnt; i++)
     {
         ob = dabox + i;
         ob_add(tree, dabox, ob);
-        if (i > 2)      /* the DAs come after the accessory separator line */
+        if ((i > 2) && (i <= 2 + napps))        /* applications: MiNT mode only */
         {
+            tree[ob].ob_spec = (LONG)desk_text[i-3];
+            tree[ob].ob_state = (desk_app[i-3] == gl_mnppd) ? CHECKED : NORMAL;
+        }
+        else if (i > 2) /* the DAs come after the accessory separator line */
+        {
+            if (gl_mint)                /* the slot may have been an application's */
+                tree[ob].ob_state &= ~CHECKED;
             for ( ; st < NUM_ACCS; st++)
                 if (D.g_acctitle[st])
                     break;
@@ -249,9 +387,114 @@ static WORD menu_down(OBJECT *tree, WORD ititle)
 
 
 #if CONF_WITH_MENU_EXTENSION
+/* set up entry n of desk_tree, 'text' or a copy of object *from */
+static void desk_entry(WORD n, OBJECT *from, char *text, UWORD state)
+{
+    OBJECT *obj = desk_tree + n;
+
+    if (from)
+        *obj = *from;
+    else
+    {
+        obj->ob_type = G_STRING;
+        obj->ob_flags = NONE;
+        obj->ob_state = state;
+        obj->ob_spec = (LONG)text;
+    }
+    obj->ob_next = obj->ob_head = obj->ob_tail = NIL;
+    obj->ob_flags &= ~LASTOB;
+    obj->ob_state &= ~SELECTED;
+    obj->ob_x = 0;
+    obj->ob_y = (n - 1) * gl_hchar;
+    obj->ob_width = desk_tree[ROOT].ob_width;
+    obj->ob_height = gl_hchar;
+    ob_add(desk_tree, ROOT, n);
+}
+
+
+/*
+ * MiNT mode: build the Desk menu in desk_tree, for the menu bar 'tree'
+ *
+ * It is as wide as the program's, or wider if a name needs it, and as high
+ * as necessary, up to what the screen and the buffer for the background
+ * allow.
+ */
+static void desk_menu(OBJECT *tree)
+{
+    OBJECT  *root = desk_tree;
+    GRECT   t;
+    LONG    addr, buflen, linelen;
+    WORD    themenus, dabox, i, n, len, width, lines;
+
+    themenus = tree[THESCREEN].ob_tail;
+    dabox = tree[themenus].ob_head;
+    ob_actxywh(tree, dabox, &t);
+
+    list_apps(DESK_TITLELEN-1, MAX_APPS);
+
+    width = t.g_w / gl_wchar;
+    for (i = 0; i < desk_napps; i++)
+    {
+        len = strlen(desk_text[i]) + 1;
+        width = max(width, len);
+    }
+
+    *root = tree[dabox];
+    root->ob_next = root->ob_head = root->ob_tail = NIL;
+    root->ob_flags &= ~LASTOB;
+    root->ob_x = t.g_x;
+    root->ob_y = t.g_y;
+    root->ob_width = width * gl_wchar;
+
+    /* how many lines fit: on the screen, and in the buffer (see bb_set()) */
+    lines = (gl_height - t.g_y - MENU_THICKNESS) / gl_hchar;
+    gsx_mret(&addr, &buflen);
+    linelen = (LONG)((root->ob_width + 2*MENU_THICKNESS + 30) / 16) * 2 * gl_nplanes * gl_hchar;
+    lines = min(lines, buflen / linelen - 1);
+
+    n = 1;
+    desk_entry(n++, &tree[dabox+1], NULL, NORMAL);
+    if (desk_napps + D.g_accreg)
+        desk_entry(n++, &tree[dabox+2], NULL, NORMAL);
+
+    desk_napps = min(desk_napps, lines - 2 - D.g_accreg);
+    for (i = 0; i < desk_napps; i++)
+        desk_entry(n++, NULL, desk_text[i], (desk_app[i] == gl_mnppd) ? CHECKED : NORMAL);
+    for (i = 0; i < NUM_ACCS; i++)
+        if (D.g_acctitle[i])
+            desk_entry(n++, NULL, D.g_acctitle[i], NORMAL);
+
+    desk_tree[n-1].ob_flags |= LASTOB;
+    root->ob_height = (n - 1) * gl_hchar;
+}
+
+
+/*
+ * pull down the menu of title 'ititle'; returns the menu's root object and,
+ * in *pmtree, the tree it is in: desk_tree for the Desk menu in MiNT mode
+ */
+static WORD menu_pulldown(OBJECT *tree, WORD ititle, OBJECT **pmtree)
+{
+    *pmtree = tree;
+    if (!gl_mint || (ititle != THEACTIVE+1))
+        return menu_down(tree, ititle);
+
+    desk_menu(tree);
+    *pmtree = desk_tree;
+    if (do_chg(tree, ititle, SELECTED, TRUE, TRUE, TRUE))
+    {
+        menu_sr(TRUE, desk_tree, ROOT);
+        ob_draw(desk_tree, ROOT, MAX_DEPTH);
+    }
+
+    return ROOT;
+}
+
+
 WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
 {
     OBJECT  *tree, *p1tree, *smtree;
+    OBJECT  *mtree;         /* the tree that cur_menu and cur_item are in */
     LONG    buparm;
     WORD    mnu_flags, done, main_rect;
     WORD    cur_menu, cur_item, last_item;
@@ -274,7 +517,7 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
     done = FALSE;
     buparm = 0x00010101L;
     cur_title = cur_menu = cur_item = cur_submenu = smparent = NIL;
-    tree = gl_mntree;
+    tree = mtree = gl_mntree;
     smtree = NULL;
 
     ct_mouse(TRUE);
@@ -296,7 +539,7 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
         case OUTSIDE_STATE:
             /* secondary wait for mouse to enter cur_menu */
             mnu_flags |= MU_M2;
-            rect_change(tree, &p2mor, cur_menu, FALSE);
+            rect_change(mtree, &p2mor, cur_menu, FALSE);
             /* tertiary wait for mouse to enter submenu (if present) */
             if (smtree)
             {
@@ -313,6 +556,7 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
                 mnu_flags |= MU_M3;
                 rect_change(smtree, &p3mor, smroot, FALSE);
             }
+            p1tree = mtree;
             main_rect = cur_item;
             buparm = (button & 0x0001) ? 0x00010100L : 0x00010101L;
             leave_flag = TRUE;
@@ -422,7 +666,7 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
                 continue;
             }
 
-            cur_item = ob_find(tree, cur_menu, 1, rets[0], rets[1]);
+            cur_item = ob_find(mtree, cur_menu, 1, rets[0], rets[1]);
             if (cur_item != NIL)
             {
                 menu_state = INITEM_STATE;
@@ -455,25 +699,25 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
         {
             if (smtree)
             {
-                undisplay_submenu(tree, smparent);
+                undisplay_submenu(mtree, smparent);
                 smtree = NULL;
                 smparent = NIL;
             }
-            menu_select(tree, last_item, cur_item, FALSE);
+            menu_select(mtree, last_item, cur_item, FALSE);
         }
 
         /* unhilite old title & pull up old menu */
         if (menu_select(tree, last_title, cur_title, FALSE))
-            menu_sr(FALSE, tree, cur_menu);
+            menu_sr(FALSE, mtree, cur_menu);
 
         /* hilite new title & pull down new menu */
         if (menu_select(tree, cur_title, last_title, TRUE))
-            cur_menu = menu_down(tree, cur_title);
+            cur_menu = menu_pulldown(tree, cur_title, &mtree);
 
         /* hilite new item & display new submenu if appropriate */
-        if (menu_select(tree, cur_item, last_item, TRUE))
+        if (menu_select(mtree, cur_item, last_item, TRUE))
         {
-            smtree = display_submenu(tree, cur_item, &smroot);
+            smtree = display_submenu(mtree, cur_item, &smroot);
             if (smtree)
                 smparent = cur_item;
         }
@@ -490,10 +734,10 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
         if (smtree)
         {
             do_chg(smtree, cur_submenu, SELECTED, FALSE, FALSE, TRUE);
-            undisplay_submenu(tree, smparent);
+            undisplay_submenu(mtree, smparent);
         }
-        menu_sr(FALSE, tree, cur_menu);
-        if ((cur_item != NIL) && do_chg(tree, cur_item, SELECTED, FALSE, FALSE, TRUE))
+        menu_sr(FALSE, mtree, cur_menu);
+        if ((cur_item != NIL) && do_chg(mtree, cur_item, SELECTED, FALSE, FALSE, TRUE))
         {
             /* only return TRUE when item is enabled and is not NIL */
             *ptitle = cur_title;
@@ -505,6 +749,8 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
             else
             {
                 *pitem = cur_item;
+                if (mtree != tree)      /* desk_tree: its objects 1, 2, 3... are */
+                    *pitem += gl_dafirst - 3;   /* the program's box + 1, 2, 3... */
                 *ptree = gl_mntree;
             }
             done = TRUE;
@@ -543,6 +789,10 @@ WORD mn_do(WORD *ptitle, WORD *pitem)
     buparm = 0x00010101L;
     cur_title = cur_menu = cur_item = NIL;
     tree = gl_mntree;
+
+    /* programs may have started or ended since the menu bar was set */
+    if (gl_mint)
+        menu_fixup();
 
     ct_mouse(TRUE);
 
@@ -730,9 +980,11 @@ void mn_bar(OBJECT *tree, WORD showit)
         rlr->p_mntree = NULL;
         /*
          * MiNT mode: when the owner removes its menu bar (as programs do
-         * before appl_exit()), show another process's menu bar instead
+         * before appl_exit()), show another process's menu bar instead.
+         * If another process's is shown already, leave it alone: that is so
+         * when the program closed its windows first (mn_followtop()).
          */
-        if (gl_mint && (gl_mnppd == rlr) && mn_showother(rlr))
+        if (gl_mint && ((gl_mnppd != rlr) || mn_showother(rlr)))
             return;
         gl_mntree = NULL;
         rc_copy(&gl_rmenu, &gl_ctwait.m_gr);
@@ -758,6 +1010,7 @@ BOOL mn_showother(AESPD *gone)
     AESPD *p, *save;
     WORD i;
 
+    wm_wake();
     p = NULL;
     if (gl_wtop != NIL)
         p = D.w_win[gl_wtop].w_owner;
@@ -788,6 +1041,27 @@ BOOL mn_showother(AESPD *gone)
 
     return TRUE;
 }
+
+/*
+ *  MiNT mode: the current process sets its menu bar while another
+ *  program is the active one: as in MultiTOS, it is only remembered, and shown
+ *  when the user switches to the program.  Not if this is its first one
+ *  (it has just been started), or if its window is on top.
+ */
+BOOL mn_background(OBJECT *tree)
+{
+    BOOL first = !(rlr->p_flags & AP_HADMENU);
+
+    rlr->p_flags |= AP_HADMENU;
+    if (first || !gl_mntree || (gl_mnppd == rlr))
+        return FALSE;
+    if ((gl_wtop != NIL) && (D.w_win[gl_wtop].w_owner == rlr))
+        return FALSE;
+    rlr->p_mntree = tree;
+
+    return TRUE;
+}
+
 
 /*
  *  MiNT mode: a new window is on top; if its owner has a menu bar that
@@ -896,6 +1170,7 @@ void mn_unregister(void)
 
     if ((rlr->p_pid == 0) || (rlr->p_pid >= gl_poolfirst))
     {
+        rlr->p_title[0] = '\0';
         BOOL changed = FALSE;
 
         for (i = 0; i < NUM_ACCS; i++)
@@ -949,6 +1224,25 @@ static void build_menuid_lookup(void)
 WORD mn_register(WORD pid, char *pstr)
 {
     WORD    openda;
+
+    if (gl_mint)
+    {
+        /* AES 4.0: REG_NEWNAME (-1) changes the name of the process */
+        if (pid == -1)
+        {
+            p_nameit(rlr, pstr);
+            return rlr->p_pid;
+        }
+        /*
+         * an application changes its name in the Desk menu, where it is
+         * already; copied, as it is shown while other programs run
+         */
+        if ((rlr->p_pid == 0) || (rlr->p_pid >= gl_poolfirst))
+        {
+            strlcpy(rlr->p_title, pstr, DESK_TITLELEN);
+            return rlr->p_pid;
+        }
+    }
 
     /* add desk accessory if room */
     if ((pid >= 0) && (D.g_accreg < NUM_ACCS))

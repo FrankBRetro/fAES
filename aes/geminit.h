@@ -22,6 +22,7 @@ extern MFORM    gl_prevmouse;
 #endif
 
 extern WORD     totpds;
+void ev_init(EVB evblist[], WORD cnt);
 extern WORD     num_accs;
 
 extern THEGLO   D;

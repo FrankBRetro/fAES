@@ -2110,9 +2110,15 @@ BOOL deskmain(void)
     desk_busy_off();
     wind_update(END_UPDATE);
 
-    /* multitasking AES: we understand AP_TERM (shutdown, resolution change) */
+    /*
+     * multitasking AES: we understand AP_TERM (shutdown, resolution
+     * change), and our name in the Desk menu, which lists the programs
+     */
     if (multitasking())
+    {
         shel_write(9, 1, 0, NULL, NULL);
+        menu_register(gl_apid, "  Desktop");
+    }
 
     /* get ready for main loop */
     flags = MU_BUTTON | MU_MESAG | MU_KEYBD;

@@ -78,6 +78,8 @@ static void disp_act(AESPD *p)
     /* process is ready, so put him on RLR */
     p->p_stat &= ~WAITIN;
     insert_process(p, &rlr);
+    if (gl_sprint)
+        mint_ready(p);
 }
 
 
@@ -232,6 +234,7 @@ void mint_dispatch(WORD me)
 {
     AESPD *p, **pp;
     WORD naps = 0;
+    BOOL housekeeping = FALSE;
 
     for (;;)
     {
@@ -258,15 +261,20 @@ void mint_dispatch(WORD me)
             }
         }
 
-        /* every few waits, clean up after processes that died */
-        if (++naps >= 8)
+        /*
+         * every few waits, or when the kernel says so (SpriNT), clean up
+         * after processes that died
+         */
+        if (housekeeping || (!gl_sprint && (++naps >= 8)))
         {
             naps = 0;
+            housekeeping = FALSE;
             if (mint_reap() | mint_children(me) | sh_sdcheck())
                 continue;
         }
 
-        mint_sleep();
+        mint_grow(me);
+        housekeeping = mint_sleep(me);
     }
 }
 

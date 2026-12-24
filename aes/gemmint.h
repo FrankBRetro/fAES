@@ -22,6 +22,7 @@
  * conditional on this, so without MiNT the AES behaves exactly as before.
  */
 extern UWORD gl_mint;
+extern BOOL gl_sprint;
 
 /*
  * MiNT version needed by the AES in MiNT mode: Psemaphore() needs 0.92.
@@ -32,11 +33,15 @@ extern UWORD gl_mint;
 #define MINT_MIN_VERSION    0x005c
 
 /*
- * AESPDs reserved for other MiNT processes in MiNT mode (each is an
- * AESPROCESS, about 8.5 KB with its stack)
+ * AESPDs for other MiNT processes in MiNT mode (each is an AESPROCESS,
+ * about 8.5 KB with its stack): MINT_NUM_PDS are allocated when the AES
+ * starts, and more when needed, up to MINT_MAX_PDS (see mint_grow())
  */
 #ifndef MINT_NUM_PDS
-#define MINT_NUM_PDS        6
+#define MINT_NUM_PDS        2
+#endif
+#ifndef MINT_MAX_PDS
+#define MINT_MAX_PDS        30
 #endif
 
 /* index of the first pool AESPD; equal to totpds without MiNT */
@@ -48,6 +53,8 @@ extern UDA *gl_execuda;
 void mint_init(void);
 void mint_exit(void);
 WORD mint_poolsize(void);
+AESPD *mint_extpd(WORD i);
+void mint_grow(WORD me);
 
 /*
  * The AES lock: in MiNT mode, held by the process executing AES code.
@@ -69,7 +76,8 @@ void mint_trap_exit(void);                      /* called from gemdosif.S */
 void mint_to_user(void);                        /* called from gemasm.S */
 void mint_claim(void);
 void mint_release(void);
-void mint_sleep(void);
+BOOL mint_sleep(WORD me);
+void mint_ready(AESPD *p);
 BOOL mint_reap(void);
 BOOL mint_children(WORD me);
 void mint_nap(void);

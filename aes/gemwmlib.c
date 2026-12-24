@@ -51,6 +51,14 @@
 #define DROP_SHADOW_SIZE    2   /* size of drop shadow on windows */
 
 GLOBAL WORD     gl_wtop;
+
+/*
+ * MiNT mode, as in MultiTOS: the active program (the one whose menu bar is
+ * shown) may have no window open while others do.  The highest window is
+ * then not active: gl_wtop is NIL, and that window is in w_idle.  Else
+ * w_idle is NIL.
+ */
+static WORD     w_idle;
 GLOBAL OBJECT   *gl_awind;
 
 static OBJECT *gl_newdesk;      /* current desktop background pattern */
@@ -330,6 +338,12 @@ void w_setactive(void)
     w_getsize(WS_WORK, wh, &d);
     ppd = D.w_win[wh].w_owner;
 
+    if (w_idle != NIL)      /* the keyboard is the active program's, */
+    {                       /* the mouse whoever's it is over        */
+        rc_copy(&gl_rzero, &d);
+        ppd = gl_mnppd;
+    }
+
     /* BUGFIX 2.1: don't chg own if null */
     if (ppd != NULL)
         ct_chgown(ppd, &d);
@@ -365,6 +379,9 @@ void w_drawdesk(GRECT *pc)
 static void w_cpwalk(WORD wh, WORD obj, WORD depth, BOOL usetrue)
 {
     GRECT   c;
+
+    if (wh == NIL)          /* no window is active */
+        return;
 
     /* start with window's true size as clip */
     if (usetrue)
@@ -1051,6 +1068,55 @@ void w_update(WORD bottom, GRECT *pt, WORD top, BOOL moved)
 
 
 /*
+ * the highest open window of process p, or NIL
+ */
+WORD wm_highest(AESPD *p)
+{
+    WORD wh, best = NIL;
+
+    for (wh = W_TREE[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = W_TREE[wh].ob_next)
+        if (D.w_win[wh].w_owner == p)
+            best = wh;
+
+    return best;
+}
+
+
+/*
+ * MiNT mode: the active program has changed, and has no window: the
+ * highest window is not active any more.  Returns its handle if it was,
+ * else NIL.
+ */
+WORD wm_sleep(void)
+{
+    WORD wh = gl_wtop;
+
+    if (wh != NIL)
+    {
+        gl_wtop = NIL;
+        w_idle = wh;
+        w_cpwalk(wh, 0, MAX_DEPTH, TRUE);
+    }
+    w_setactive();
+
+    return wh;
+}
+
+
+/* MiNT mode: make the highest window the active one again */
+void wm_wake(void)
+{
+    if (w_idle == NIL)
+        return;
+
+    gl_wtop = w_idle;
+    w_idle = NIL;
+    w_setactive();
+    w_cpwalk(gl_wtop, 0, MAX_DEPTH, TRUE);
+}
+
+
+/*
  *  Draw the tree of windows given a major change in some window.  It
  *  may have been sized, moved, fulled, topped, or closed.  An attempt
  *  should be made to minimize the amount of redrawing of other windows
@@ -1093,6 +1159,10 @@ static void draw_change(WORD w_handle, GRECT *pt)
     /* remember oldtop & set new one */
     oldtop = gl_wtop;
     gl_wtop = W_TREE[ROOT].ob_tail;
+    if (gl_wtop == w_idle)
+        gl_wtop = NIL;
+    else
+        w_idle = NIL;
 
     /* MiNT mode: the menu bar follows the owner of the top window */
     if (gl_mint && (gl_wtop != oldtop))
@@ -1301,6 +1371,7 @@ void wm_init(void)
 
     /* init global variables */
     gl_wtop = NIL;
+    w_idle = NIL;
     gl_wtree = W_TREE;
     gl_awind = W_ACTIVE;
     gl_newdesk = NULL;
@@ -1438,12 +1509,41 @@ BOOL wm_open(WORD w_handle, GRECT *pt)
 }
 
 
+/* does window 'wh' belong to another program than p, one with a menu bar? */
+static BOOL other_app(WORD wh, AESPD *p)
+{
+    AESPD *q;
+
+    if (wh == NIL)
+        return FALSE;
+    q = D.w_win[wh].w_owner;
+
+    return q && (q != p) && q->p_mntree;
+}
+
+
+/* the open window below window 'wh': the desktop (0) if it is the lowest */
+static WORD window_below(WORD wh)
+{
+    WORD i, prev = DESKWH;
+
+    if (wh == DESKWH)
+        return NIL;
+    for (i = W_TREE[ROOT].ob_head; (i != NIL) && (i != ROOT); prev = i, i = W_TREE[i].ob_next)
+        if (i == wh)
+            return prev;
+
+    return NIL;
+}
+
+
 /*
  *  Closes a window from an open state
  */
 BOOL wm_close(WORD w_handle)
 {
     WINDOW *pwin;
+    WORD    next;
     GRECT   t;
 
     pwin = get_pwin(w_handle);
@@ -1456,6 +1556,28 @@ BOOL wm_close(WORD w_handle)
     wm_update(BEG_UPDATE);
 
     ob_delete(gl_wtree, w_handle);
+
+    /*
+     * MiNT mode, as in MultiTOS: the program stays the active one if the
+     * window below belongs to another program with a menu bar.  Its own
+     * next window comes to the front instead; if it has no more windows,
+     * no window is active.  (A program without a menu bar just gets the
+     * active window, like an accessory.)
+     */
+    if (gl_mint)
+    {
+        if (w_handle == w_idle)
+            w_idle = W_TREE[ROOT].ob_tail;
+        else if ((w_handle == gl_wtop) && other_app(W_TREE[ROOT].ob_tail, pwin->w_owner))
+        {
+            next = wm_highest(pwin->w_owner);
+            if (next != NIL)
+                ob_order(gl_wtree, next, NIL);
+            else if (pwin->w_owner && (pwin->w_owner == gl_mnppd) && gl_mnppd->p_mntree)
+                w_idle = W_TREE[ROOT].ob_tail;
+        }
+    }
+
     draw_change(w_handle, &t);
     pwin->w_flags &= ~VF_ISOPEN;
 
@@ -1558,6 +1680,13 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
         break;
     case WF_TOP:
         poutwds[0] = w_top();
+#if AES_VERSION >= 0x330
+        if (gl_mint)    /* AES 4.0: and its owner, and the window below */
+        {
+            poutwds[1] = D.w_win[poutwds[0]].w_owner->p_pid;
+            poutwds[2] = (w_idle != NIL) ? w_idle : window_below(poutwds[0]);
+        }
+#endif
         break;
     case WF_FIRSTXYWH:
     case WF_NEXTXYWH:
@@ -1612,6 +1741,7 @@ static void wm_mktop(WORD w_handle)
 {
     GRECT   t, p;
 
+    w_idle = NIL;
     ob_order(gl_wtree, w_handle, NIL);
     w_getsize(WS_PREV, w_handle, &p);
     w_getsize(WS_CURR, w_handle, &t);

@@ -18,14 +18,23 @@ later (`doc/license.txt`). New files: FCB Francis C Bullen.
   from several MiNT processes; see `doc/mint-aes-plan.txt` for the design,
   the phases and their test results, and `doc/aes-globals.txt` for the
   inventory of the AES's globals. Without MiNT nothing changes.
+- **AES loaded from disk**: `make -f loadaes.mk UNIQUE=uk GEMAES.SYS` makes the
+  same AES as a program for `GEM=` in MINT.CNF or SPRINT.CNF. It runs on an
+  Atari TOS (tested with 2.06) and takes 133 KB of memory.
+- **Several programs at once**: menu bars and windows follow MultiTOS; with
+  the [SpriNT](https://github.com/FrankBRetro/sprint) kernel the AES needs no
+  polling.
 - **AES 4.0 calls**: appl_getinfo, appl_search, rsrc_rcfix, and in MiNT mode
   shel_write's AES 4.0 modes, CH_EXIT, AP_TERM / shutdown.
 - **Tests** (`tests/`): AESCONF (conformance against the AES specification),
-  AESBENCH (speed), AESMT (several programs at once under MiNT),
+  AESBENCH (speed), AESMT (several programs at once under MiNT), AESUI (the
+  interactive functions, played with appl_tplay()),
   `tests/mint/gemrom.S` (GEMROM.PRG: starts the ROM AES as MiNT's GEM).
 
 ## Status
 
-See the status section of `doc/mint-aes-plan.txt`. Open: after quitting a
-program started from the desktop under MiNT (seen with EdWord), the desktop's
-menus no longer respond.
+See the status section of `doc/mint-aes-plan.txt`. On 23 December 2026, in
+Hatari (STE, 4 MB): AESUI 39, AESMT 26 and AESCONF 68 passed, none failed, in
+the ROM and loaded on TOS 2.06, with SpriNT; the ROM version also with MiNT 1.04.
+Not tried yet: the loaded AES on a TT, a Falcon or real hardware, and changing
+the resolution with it.

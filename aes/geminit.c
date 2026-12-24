@@ -52,6 +52,7 @@
 #include "gemoblib.h"
 #include "geminit.h"
 #include "gemmint.h"
+#include "aesprg.h"
 #include "optimize.h"
 #include "aesdefs.h"
 #include "aesext.h"
@@ -203,7 +204,7 @@ void set_mouse_to_hourglass(void)
 }
 
 
-static void ev_init(EVB evblist[], WORD cnt)
+void ev_init(EVB evblist[], WORD cnt)
 {
     WORD    i;
 
@@ -804,6 +805,9 @@ void gem_main(void)
      * noticeable on a floppy-only system with no diskettes loaded.
      */
     dos_conws("\033f\033E");    /* cursor off, clear screen */
+#if CONF_AES_LOADABLE
+    aesprg_init();              /* what the ROM's BIOS knows already */
+#endif
 
     /* read in first part of emudesk.inf */
     if (bootflags & BOOTFLAG_SKIP_AUTO_ACC)
@@ -953,6 +957,7 @@ void gem_main(void)
         rlr->p_mintpid = -1;
         rlr->p_searchnext = 0;
         rlr->p_mntree = NULL;
+        rlr->p_title[0] = '\0';
     }
     curpid = 0;
     rlr->p_pid = curpid++;

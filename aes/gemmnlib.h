@@ -34,8 +34,11 @@ void mn_unregister(void);
 void mn_acclose(BOOL apterm, WORD reason);
 void mn_handover(AESPD *gone);
 void mn_followtop(void);
+BOOL mn_background(OBJECT *tree);
 BOOL mn_showother(AESPD *gone);
 void mn_init(void);
+AESPD *mn_deskapp(WORD *item, BOOL *isapp);
+void mn_switchto(AESPD *p);
 WORD mn_register(WORD pid, char *pstr);
 void mn_getownid(AESPD **owner,WORD *id,WORD item);
 

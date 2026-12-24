@@ -44,6 +44,7 @@
 #include "intmath.h"
 #include "gemdisp.h"
 #include "gemasm.h"
+#include "geminput.h"
 #include "gemmint.h"
 #include "string.h"
 
@@ -58,7 +59,12 @@
 
 #define SLEEP_MS        10              /* poll interval of a waiting process */
 
+#define COOKIE_SPRINT   0x53707254L     /* 'SprT': the SpriNT kernel */
+#define SPR_SLEEP_MS    1000            /* longest wait there, to be safe */
+#define SPR_EV_EXIT     8               /* spr_sleep(): a process has ended */
+
 UWORD gl_mint;                  /* MiNT version, or 0 */
+BOOL  gl_sprint;                /* the kernel is SpriNT, with spr_sleep() */
 WORD  gl_poolfirst;             /* index of the first pool AESPD (= totpds without MiNT) */
 
 UDA   *gl_execuda;              /* UDA of the process calling dos_exec() */
@@ -89,7 +95,7 @@ typedef struct {
     WORD  apid;                 /* AES id given to the program */
 } CHILD;
 
-#define NUM_CHILDREN    16
+#define NUM_CHILDREN    MINT_MAX_PDS
 static CHILD children[NUM_CHILDREN];
 
 /*
@@ -106,6 +112,17 @@ static AESPD *sm_cur;           /* its current AESPD */
 static WORD  carrier;           /* MiNT pid of the carrier */
 static WORD  carrier_parent;    /* pid whose child may become carrier, or -1 */
 static AESPD *carrier_cur;      /* the carrier's current AESPD */
+
+static WORD  sm_wake, carrier_wake;     /* see wake_flag() */
+
+/*
+ * the pool's AESPDs after the first MINT_NUM_PDS, allocated by the screen
+ * manager process, which lives as long as the AES (see mint_grow())
+ */
+#define MINT_SPARE_PDS  2               /* keep this many free ones ready */
+static AESPROCESS *pool_ext[MINT_MAX_PDS-MINT_NUM_PDS];
+static WORD  num_ext;
+static BOOL  pool_low;                  /* time to look whether to add one */
 
 
 /*
@@ -234,6 +251,45 @@ static __inline__ void Fselect_sleep(UWORD ms)
 
 
 /*
+ * SpriNT, 0x1f0: sleep until *own or *shared is not 0, a key is waiting or
+ * the shift state is not 'keys' (-1: never mind), a process has ended, or
+ * 'ms' milliseconds are over.  Returns which (bits), 0 if none.
+ */
+static __inline__ LONG spr_sleep(WORD *own, WORD *shared, WORD keys, UWORD ms)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.w  %4,-(sp)\n\t"
+        "move.w  %3,-(sp)\n\t"
+        "move.l  %2,-(sp)\n\t"
+        "move.l  %1,-(sp)\n\t"
+        "move.w  #0x1f0,-(sp)\n\t"
+        "trap    #1\n\t"
+        "lea     14(sp),sp"
+         : "=r"(retval)
+         : "r"(own), "r"(shared), "r"(keys), "r"(ms)
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
+/* SpriNT, 0x1f1: set *own and wake the process sleeping on it */
+static __inline__ void spr_wake(WORD *own)
+{
+    __asm__ volatile (
+        "move.l  %0,-(sp)\n\t"
+        "move.w  #0x1f1,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #6,sp"
+         :
+         : "r"(own)
+         : "d0", "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+}
+
+
+/*
  * look up a cookie through the public interface
  */
 static BOOL mint_cookie(ULONG tag, ULONG *pvalue)
@@ -268,7 +324,10 @@ void mint_init(void)
     ULONG version;
 
     gl_mint = 0;
+    gl_sprint = FALSE;
     lock_depth = 0;
+    num_ext = 0;
+    pool_low = FALSE;
     bzero(children, sizeof(children));
     sm_pid = -1;
     sm_cur = NULL;
@@ -293,6 +352,11 @@ void mint_init(void)
 
     carrier = Pgetpid();
     gl_mint = (UWORD)version;
+
+    /* an older SpriNT does not know the call: EINVFN */
+    sm_wake = carrier_wake = 1;
+    if (mint_cookie(COOKIE_SPRINT, &version) && (spr_sleep(NULL, NULL, -1, 0) >= 0))
+        gl_sprint = TRUE;
 }
 
 
@@ -450,6 +514,70 @@ static void make_current(AESPD *p)
 }
 
 
+/* the AESPD with index i, one of those added by mint_grow() */
+AESPD *mint_extpd(WORD i)
+{
+    return &pool_ext[i-gl_poolfirst-MINT_NUM_PDS]->a_pd;
+}
+
+
+static WORD pool_free(void)
+{
+    WORD i, n = 0;
+
+    for (i = gl_poolfirst; i < totpds; i++)
+        if (pd_index(i)->p_mintpid == -1)
+            n++;
+
+    return n;
+}
+
+
+/*
+ * called by the dispatcher before MiNT process 'me' sleeps: if it is the
+ * screen manager's and few AESPDs are free, add some to the pool
+ */
+void mint_grow(WORD me)
+{
+    AESPROCESS *a;
+    AESPD *p;
+    WORD n;
+
+    if (!pool_low || (me != sm_pid))
+        return;
+    pool_low = FALSE;
+
+    for (n = pool_free(); (n < MINT_SPARE_PDS) && (num_ext < MINT_MAX_PDS-MINT_NUM_PDS); n++)
+    {
+        a = dos_alloc_anyram(sizeof(AESPROCESS));
+        if (!a)
+            break;
+        bzero(a, sizeof(AESPROCESS));
+        ev_init(a->a_evb, EVBS_PER_PD);
+        p = &a->a_pd;
+        p->p_uda = &a->a_uda;
+        p->p_cda = &a->a_cda;
+        p->p_pid = 0x7fff;              /* as in mint_trap_exit() */
+        p->p_mintpid = -1;
+        p->p_wake = 1;
+        pool_ext[num_ext++] = a;
+        totpds++;
+    }
+}
+
+
+/*
+ * an AESPD was taken from the pool, or none was free: have the screen
+ * manager process look after it
+ */
+static void pool_check(void)
+{
+    pool_low = TRUE;
+    if (gl_sprint && (sm_pid >= 0) && !sm_wake)
+        spr_wake(&sm_wake);
+}
+
+
 /*
  * give a free pool AESPD to MiNT process 'pid'; NULL if none is free
  */
@@ -464,6 +592,7 @@ static AESPD *pool_alloc(WORD pid)
         if (p->p_mintpid == -1)
             break;
     }
+    pool_check();
     if (i >= totpds)
         return NULL;
 
@@ -481,7 +610,9 @@ static AESPD *pool_alloc(WORD pid)
     p->p_qindex = 0;
     p->p_appdir[0] = '\0';
     p->p_searchnext = 0;
+    p->p_wake = 1;
     p->p_mntree = NULL;
+    p->p_title[0] = '\0';
     p->p_uda->u_spsuper = &p->p_uda->u_supstk;
 
     /* name: "MINT" and the pid, until the program names itself */
@@ -498,6 +629,27 @@ static AESPD *pool_alloc(WORD pid)
 
 
 /*
+ * name a process that the AES did not start itself: MiNT lists it in
+ * U:\PROC as NAME.pid.  It keeps the name from pool_alloc() if that fails.
+ */
+static void mint_name(AESPD *p, WORD pid)
+{
+    char spec[] = "U:\\PROC\\*.000";
+    DTA dta, *old;
+
+    spec[10] += (pid / 100) % 10;
+    spec[11] += (pid / 10) % 10;
+    spec[12] += pid % 10;
+
+    old = dos_gdta();
+    dos_sdta(&dta);
+    if ((dos_sfirst(spec, 0x17) == 0) && (dta.d_fname[0] != '.'))
+        p_nameit(p, dta.d_fname);
+    dos_sdta(old);
+}
+
+
+/*
  * entry to the AES trap in MiNT mode, called by gemdosif.S on the
  * caller's own supervisor stack before anything else
  *
@@ -509,7 +661,7 @@ static AESPD *pool_alloc(WORD pid)
 WORD mint_trap_enter(WORD opcode, AESPB *pb)
 {
     WORD pid, i;
-    AESPD *p;
+    AESPD *p = NULL;
 
     aes_lock();
 
@@ -538,8 +690,16 @@ WORD mint_trap_enter(WORD opcode, AESPB *pb)
         }
         else if (!p)
         {
-            p = pool_alloc(pid);
-            if (!p)
+            /* none free: the screen manager is adding one, wait 1 s at most */
+            for (i = 0; ((p = pool_alloc(pid)) == NULL) && (i < 100) && (sm_pid >= 0); i++)
+            {
+                aes_unlock();
+                Fselect_sleep(SLEEP_MS);
+                aes_lock();
+            }
+            if (p)
+                mint_name(p, pid);
+            else
             {
                 pb->intout[0] = (opcode == 200 && pb->control[0] == 10) ? -1 : 0;
                 aes_unlock();
@@ -742,10 +902,12 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
     for (slot = 0; slot < NUM_CHILDREN; slot++)
         if (!children[slot].pid)
             break;
-    for (i = gl_poolfirst; i < totpds; i++)
-        if (pd_index(i)->p_mintpid == -1)
-            break;
-    if ((slot >= NUM_CHILDREN) || (i >= totpds))
+    for (i = 0; (pool_free() == 0) && (i < 100); i++)
+    {
+        pool_check();
+        mint_nap();
+    }
+    if ((slot >= NUM_CHILDREN) || (pool_free() == 0))
         return 0;
 
     if (dir && dir[0])
@@ -882,18 +1044,90 @@ void mint_sm_stop(void)
 
 
 /*
+ * SpriNT: the word that says whether the MiNT process that runs AESPD p is
+ * awake (not 0) or waits in mint_sleep() (0)
+ */
+static WORD *wake_flag(AESPD *p)
+{
+    if (in_sm(p))
+        return &sm_wake;
+    if (p->p_pid < gl_poolfirst)
+        return &carrier_wake;
+
+    return &p->p_wake;
+}
+
+
+/* ... and the one of MiNT process 'me' */
+static WORD *my_wake_flag(WORD me)
+{
+    WORD i;
+
+    if (me == sm_pid)
+        return &sm_wake;
+    for (i = gl_poolfirst; i < totpds; i++)
+        if (pd_index(i)->p_mintpid == me)
+            return &pd_index(i)->p_wake;
+
+    return &carrier_wake;
+}
+
+
+/*
+ * SpriNT: AESPD p has just become ready (called by the dispatcher, with the
+ * lock): if its process sleeps, wake it
+ */
+void mint_ready(AESPD *p)
+{
+    WORD *flag = wake_flag(p);
+
+    if (*flag == 0)
+        spr_wake(flag);
+}
+
+
+/*
  * a process waiting in the dispatcher (disp()) with nothing of its own
  * to run: let the other MiNT processes use the AES for a while
+ *
+ * MiNT has nothing to wait for all the things that can happen, so we look
+ * again after 10 ms.  SpriNT does: we sleep until somebody makes our AESPD
+ * ready (mint_ready()), or until there is something to do that any of the
+ * waiting processes can do: an event from an interrupt (fpcnt), the
+ * keyboard, a process that has ended.  Of those it wakes one.
+ *
+ * Returns TRUE if it is time to look for processes that have ended.
  */
-void mint_sleep(void)
+BOOL mint_sleep(WORD me)
 {
-    WORD depth;
+    WORD depth, keys, *flag;
+    LONG why;
 
     indisp = 0;
+    if (!gl_sprint)
+    {
+        depth = unlock_all();
+        Fselect_sleep(SLEEP_MS);
+        relock(depth);
+        indisp = 1;
+        return FALSE;
+    }
+
+    /* chkkbd() leaves the keys alone in these cases */
+    if (gl_play || (gl_mowner->p_cda->c_q.c_cnt >= KBD_SIZE))
+        keys = -1;
+    else
+        keys = kstate & 0x000f;
+
+    flag = my_wake_flag(me);
+    *flag = 0;                  /* still with the lock: nothing gets lost */
     depth = unlock_all();
-    Fselect_sleep(SLEEP_MS);
+    why = spr_sleep(flag, (WORD *)&fpcnt, keys, SPR_SLEEP_MS);
+    *flag = 1;
     relock(depth);
     indisp = 1;
+
+    return (why == 0) || (why & SPR_EV_EXIT);
 }
 
 
@@ -917,7 +1151,8 @@ LONG dos_exec(WORD mode, const char *pcspec, const char *pcmdln, const char *seg
     {
         ret = dos_exec_raw(mode, pcspec, pcmdln, segenv);
         p->p_mntree = NULL;     /* the program's menu bar has gone with it */
-        p->p_flags &= ~AP_APTERM;   /* and what it told us */
+        p->p_title[0] = '\0';
+        p->p_flags &= ~(AP_APTERM|AP_HADMENU);  /* and what it told us */
         return ret;
     }
 
@@ -934,7 +1169,8 @@ LONG dos_exec(WORD mode, const char *pcspec, const char *pcmdln, const char *seg
     carrier_cur = p;
     make_current(p);
     p->p_mntree = NULL;         /* the program's menu bar has gone with it */
-    p->p_flags &= ~AP_APTERM;   /* and what it told us */
+    p->p_title[0] = '\0';
+    p->p_flags &= ~(AP_APTERM|AP_HADMENU);  /* and what it told us */
 
     return ret;
 }

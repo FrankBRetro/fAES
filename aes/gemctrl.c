@@ -37,6 +37,7 @@
 #include "gemasm.h"
 #include "rectfunc.h"
 #include "gemctrl.h"
+#include "gemmint.h"
 
 
 #define THEDESK 3       /* MUST be the same value as DESKMENU in desk/desk_rsc.h */
@@ -76,6 +77,22 @@ static const WORD gl_wa[] =
 
 
 /*
+ * Let the others run while the mouse button is down
+ *
+ * In MiNT mode the applications are other MiNT processes, which can only
+ * run when this one waits: dsptch() alone would come straight back, and
+ * with a scroll arrow held down the application would never get to scroll.
+ */
+static void ct_wait(void)
+{
+    if (gl_mint)
+        ev_timer(10L);
+    else
+        dsptch();
+}
+
+
+/*
  * Send message and wait for the mouse button to come up
  */
 static void ct_msgup(WORD message, AESPD *owner, WORD wh, WORD m1, WORD m2, WORD m3, WORD m4)
@@ -98,7 +115,7 @@ static void ct_msgup(WORD message, AESPD *owner, WORD wh, WORD m1, WORD m2, WORD
      * otherwise, wait for the button to come up
      */
     while(button & 0x0001)
-        dsptch();
+        ct_wait();
 }
 
 
@@ -132,7 +149,7 @@ static void handle_arrow_msg(WORD w_handle, WORD gadget)
                 p->p_msg.wh = w_handle;
             }
         }
-        dsptch();
+        ct_wait();
     } while(button & 0x0001);
 
     wm_update(BEG_UPDATE);      /* take back the screen */
@@ -146,6 +163,9 @@ static void handle_arrow_msg(WORD w_handle, WORD gadget)
 static void perform_untop(WORD wh)
 {
     WORD i;
+
+    if (wh == NIL)          /* no window is active */
+        return;
 
     /* send msg, wait for button up */
     ct_msgup(WM_UNTOPPED, D.w_win[wh].w_owner, wh, 0, 0, 0, 0);
@@ -336,7 +356,28 @@ static void hctl_rect(void)
             /* check system menu:   */
             if ((title == THEDESK) && (item >= gl_dafirst))
             {
+                BOOL isapp;
+
                 item -= gl_dafirst;
+                owner = mn_deskapp(&item, &isapp);
+                if (isapp)
+                {
+                    /* MiNT mode, a running application: switch to it */
+                    do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
+                    if (owner)
+                    {
+                        mn_switchto(owner);
+                        item = wm_highest(owner);
+                        if (item == NIL)
+                        {
+                            if (owner == gl_mnppd)
+                                perform_untop(wm_sleep());
+                        }
+                        else        /* MultiTOS: even if it is on top */
+                            ct_msgup(WM_TOPPED, owner, item, 0, 0, 0, 0);
+                    }
+                    return;
+                }
                 mn_getownid(&owner,&item,item); /* get accessory owner & menu id */
                 do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
 

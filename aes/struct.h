@@ -116,6 +116,9 @@ struct evb                  /* event block */
 #define AP_MESAG    0x0002      /* application has waited for a message */
 #define AP_ACCLOSE  0x0004      /* application has seen an AC_CLOSE message */
 #define AP_APTERM   0x0008      /* MiNT mode: understands AP_TERM (shel_write(9)) */
+#define AP_HADMENU  0x0010      /* MiNT mode: has shown a menu bar (mn_background()) */
+
+#define DESK_TITLELEN 24        /* longest name in the Desk menu, with the null */
 
 struct aespd                /* process descriptor */
 {
@@ -156,8 +159,11 @@ struct aespd                /* process descriptor */
 
         /* per-process state added for the MiNT-aware AES (doc/aes-globals.txt) */
         WORD    p_mintpid;      /* MiNT mode: owner of a pool AESPD, else -1 */
+        WORD    p_wake;         /* SpriNT: 0 while its process sleeps, see mint_sleep() */
         WORD    p_searchnext;   /* appl_search() position for this process */
         OBJECT  *p_mntree;      /* menu bar set by this process (menu_bar()), or NULL */
+        char    p_title[DESK_TITLELEN]; /* MiNT mode: its name in the Desk menu, set */
+                                /* with menu_register(), or empty: use p_name */
 };
 
 

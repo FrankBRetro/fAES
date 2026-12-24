@@ -79,6 +79,10 @@ WORD ap_rdwr(WORD code, AESPD *p, WORD length, WORD *pbuff)
 {
     QPB     m;
 
+    /* no such process, e.g. it has terminated: appl_write() returns 0 */
+    if (!p)
+        return 0;
+
     /*
      * do quick version if it is standard 16-byte read and the
      * pipe has only 16 bytes inside it

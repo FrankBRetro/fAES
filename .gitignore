@@ -63,3 +63,6 @@
 /tests/mint/*.txt
 /tests/mint/emutos.sym
 .DS_Store
+/GEMAES.SYS
+/gemaes.map
+/tests/aesui/AESUI.PRG

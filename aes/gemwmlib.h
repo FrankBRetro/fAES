@@ -41,6 +41,9 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds);
 
 WORD wm_find(WORD x, WORD y);
 void wm_update(WORD beg_update);
+WORD wm_highest(AESPD *p);
+WORD wm_sleep(void);
+void wm_wake(void);
 void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
              WORD *px, WORD *py, WORD *pw, WORD *ph);
 void wm_new(void);

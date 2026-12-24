@@ -138,7 +138,11 @@ speed-up work (see doc/standalone-desktop.txt).
                a pool process now undoes whatever it left (windows, menu
                bar, mouse, BEG_UPDATE/BEG_MCTRL) with ap_cleanup(), as
                for a process that dies.
-               NOT FIXED (2026-11-14, open): with that change the
+               FIXED 2026-12-23: menu_bar(tree, 0) of a program whose
+               menu bar is no longer shown removed the one that is: when
+               it closes its windows first, the desktop's is up already
+               (mn_followtop()).  mn_bar() now checks whose it is.
+               History: (2026-11-14) with that change the
                desktop's menus still do not work after quitting EdWord
                (topping a desktop window while EdWord runs does bring
                the desktop's menu bar back, and a refused resolution
@@ -151,6 +155,32 @@ speed-up work (see doc/standalone-desktop.txt).
                Suspects: the screen manager (ctlmgr) left waiting on a
                menu rectangle of EdWord's tree, or the mouse/control
                owner (gl_cowner) left on EdWord's freed AESPD.
+           4f  done 2026-12-23: in MiNT mode the Desk menu lists the running
+               applications before the accessories, as MultiTOS does, the
+               one whose menu bar is shown with a check mark
+               (menu_fixup(), list_apps() in gemmnlib.c; rebuilt when
+               the menu opens).  Choosing one shows its menu bar
+               and sends WM_TOPPED for its highest window (hctl_rect(),
+               mn_switchto(), wm_highest()).  menu_register() of an
+               application sets its name there (copied, p_title), and
+               with -1 its process name; EMUDESK is "Desktop".  A process
+               the AES did not start gets its name from U:\PROC
+               (mint_name()).  The menu grows as needed: what is
+               pulled down is a tree of the AES's own (desk_menu(),
+               desk_tree), since programs leave room for 6 entries only.
+           4g  done 2026-12-23: the pool of AESPDs grows: 2 at start-up,
+               then the screen manager process keeps 2 spare ones, up to
+               MINT_MAX_PDS (mint_grow()); about 8.5 KB each, never
+               given back.
+           4h  done 2026-12-23: no polling under SpriNT.  A waiting
+               process sleeps (GEMDOS 0x1f0, spr_sleep()) until its AESPD
+               becomes ready (mint_ready(), 0x1f1), there is an event
+               from an interrupt or the keyboard, or a process has ended.
+               Found by the 'SprT' cookie and a trial call; under MiNT the
+               10 ms polling stays.  AESCONF on an 8 MHz STE: 44 s,
+               with polling 55 s, MiNT 1.04 39 s.
+           Fix: appl_write() to a process that does not exist returns 0
+               (it used a NULL AESPD).
            4e  AESMT deny and tfail pass (26/26); resolution change by
                hand still to be checked.  Written 2026-11-14: shutdown and resolution
                change in MiNT mode (aes/gemshlib.c, sd_start(),
@@ -350,6 +380,59 @@ their redraws), removes its menu bar and Desk menu entries, gives the
 mouse back to the screen manager, and releases BEG_MCTRL and
 BEG_UPDATE last, to whoever waits for the screen.  It is postponed
 while another process holds the screen.
+
+
+Phase 4i (23 December 2026): menu bars and windows of several programs as
+in MultiTOS, compared by driving the real one (MiNT 1.04, GEM.SYS, TOS 2.06,
+in Hatari) and this AES with the same mouse moves, and with tests/aesui:
+ - A program that is chosen in the Desk menu, or closes a window, brings only
+   its highest window to the front, not all of them.  WM_TOPPED is sent
+   even if the window is on top already.
+ - When a program closes the active window and the one below belongs to
+   another program with a menu bar, its own next window comes to the front
+   instead.  If it has none left, no window is active (w_idle in gemwmlib.c:
+   gl_wtop is NIL although windows are open) and its menu bar stays.
+   MultiTOS puts a hidden window of the screen manager on top for this;
+   wind_get(WF_TOP) then gives 1 there, 0 (the desktop) here.
+ - If the program below has no menu bar, its window simply becomes active.
+ - wind_get(WF_TOP) also returns the owner and the window below.
+ - menu_bar() from a program in the background is remembered, not shown,
+   unless it is the program's first (mn_background()).  menu_bar(-1)
+   returns the id of the program whose menu bar is shown.
+   Not copied: in MultiTOS menu_bar(0) from a program in the background
+   removes the menu bar of the active one.
+ - menu_tnormal() draws only if that menu bar is the one shown (a black box
+   appeared in EdWord's menu bar where TaskMan's title was).
+ - A menu larger than the save buffer borrows memory while it is down (the
+   end of a long font menu was left on the screen).
+ - While a mouse button is held in a window border or after a menu choice,
+   the screen manager now really waits (ct_wait()).  It looped with the AES
+   lock held: no other program could run, a scroll arrow held down sent
+   one message, and appl_tplay() from another program never ended.
+
+tests/aesui (AESUI.PRG) tests the interactive functions without a user: a
+second copy of the program plays the mouse and the keys with appl_tplay().
+39 tests pass on SpriNT and on MiNT 1.04.  On MultiTOS use an AESUI.ARG with
+"wmkrfn": there appl_tplay() does not move the mouse that graf_mkstate()
+and form_do() see, so tests with a click in them would hang.
+Same as MultiTOS and left alone: shel_read() in a program that was started
+with Pexec(), not by the AES, gives the parent's path.
+Still to do: shel_read() gives the program that was started last, not each
+program its own; menu_attach()/menu_istart() are not tested; the title
+of an inactive window is grey here and black in MultiTOS.
+
+
+Phase 6, first version (23 December 2026): the AES as a program, GEMAES.SYS.
+Build: make -f loadaes.mk UNIQUE=uk GEMAES.SYS.  Start: GEM=C:\GEM\GEMAES.SYS in
+SPRINT.CNF or MINT.CNF.  The same sources as the ROM's AES, plus aes/aesext.c
+(CONF_AES_LOADABLE), which makes the few BIOS and VDI things the AES took
+from the ROM out of documented calls.  107 KB file, 133 KB in memory.
+Runs on TOS 2.06 (STE, 4 MB, Hatari) with SpriNT, EMUDESK.PRG and XGDOS, and
+on the EmuTOS ROM: AESUI 39, AESMT 26, AESCONF 68, no failures.
+To do: other TOS versions, TT, Falcon (check_moderez() ignores Falcon modes,
+aes_palette() for colour icons on 16-bit screens is untested), changing the
+resolution, MiNT 1.04, real machines.  Memory: the resource is there
+twice (constant and working copy).
 
 
 Phases (each ends with AESCONF and AESBENCH runs)

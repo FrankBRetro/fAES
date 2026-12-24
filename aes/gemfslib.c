@@ -9,6 +9,8 @@
  */
 
 #include "emutos.h"
+#include "aesprg.h"
+#include "biosbind.h"
 #include "struct.h"
 #include "obdefs.h"
 #include "tosvars.h"
@@ -696,7 +698,11 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     obj = tree + DRIVE_OFFSET;
     for (drive = 0, bitmask = 1; drive < NM_DRIVES; drive++, bitmask <<= 1, obj++)
     {
+#if CONF_AES_LOADABLE
+        if (Drvmap() & bitmask)
+#else
         if (drvbits & bitmask)
+#endif
             obj->ob_state &= ~DISABLED;
         else
             obj->ob_state |= DISABLED;

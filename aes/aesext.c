@@ -1,0 +1,166 @@
+/*
+ * aesext.c - what the loadable AES needs from elsewhere
+ *
+ * Copyright (C) 2026 The EmuTOS development team
+ *
+ * Authors:
+ *  FCB   Francis C Bullen
+ *
+ * This file is distributed under the GPL, version 2 or at your
+ * option any later version.  See doc/license.txt for details.
+ *
+ * Only part of the AES that is loaded from disk (loadaes.mk,
+ * CONF_AES_LOADABLE=1).  The AES in the ROM calls a few BIOS and VDI
+ * routines and looks at a few of their variables directly.  Here are
+ * the same names, made of documented calls only, so that the AES runs on
+ * any TOS.
+ */
+
+/* #define ENABLE_KDEBUG */
+
+#include "emutos.h"
+#include "obdefs.h"
+#include "aesext.h"
+#include "aesdefs.h"
+#include "biosdefs.h"
+#include "biosext.h"
+#include "biosbind.h"
+#include "xbiosbind.h"
+#include "bdosbind.h"
+#include "cookie.h"
+#include "has.h"
+#include "aesprg.h"
+#include "gsx2.h"
+#include "gsxdefs.h"
+#include "gemgsxif.h"
+
+#if CONF_AES_LOADABLE
+
+UBYTE bootflags;                /* 0: nothing is to be skipped */
+int has_blitter;
+WORD bootdev;
+int has_videl;
+
+/* the cookie jar, or NULL */
+static struct cookie *jar;
+
+static BOOL get_cookie(ULONG tag, ULONG *value)
+{
+    struct cookie *c;
+
+    if (jar)
+        for (c = jar; c->tag; c++)
+            if (c->tag == tag)
+            {
+                *value = c->value;
+                return TRUE;
+            }
+
+    return FALSE;
+}
+
+
+/* called from gem_main() */
+void aesprg_init(void)
+{
+    ULONG vdo = 0;
+
+    bootdev = *(volatile WORD *)0x446;     /* _bootdev; supervisor mode */
+    jar = (struct cookie *)Setexc(0x5a0/4, (LONG)-1);
+    get_cookie(COOKIE_VDO, &vdo);
+    has_videl = (vdo >> 16) == 3;
+    /* TOS before 1.02 has no Blitmode(): it returns the opcode or 0 */
+    has_blitter = (Blitmode(-1) & 2) ? 1 : 0;
+}
+
+
+BOOL nvdi_cookie_present(void)
+{
+    ULONG dummy;
+
+    return get_cookie(COOKIE_NVDI, &dummy);
+}
+
+
+/*
+ * is this address part of the ROM?  No: this keeps gsx_init() from calling
+ * vex_wheelv(), which only EmuTOS's VDI knows
+ */
+BOOL is_text_pointer(const void *p)
+{
+    return FALSE;
+}
+
+
+/* only emulators can be switched off by software: leave that to the kernel */
+BOOL can_shutdown(void)
+{
+    return FALSE;
+}
+
+
+void set_cache(WORD enable)
+{
+}
+
+
+/*
+ * the resolution wished for in EMUDESK.INF: 0 if it is the present one or not
+ * possible, else the value to use (0xffXX: Setscreen() value XX)
+ */
+WORD check_moderez(WORD moderez)
+{
+    WORD rez, now = Getrez();
+
+    if (has_videl)
+        return 0;               /* TODO: Falcon modes */
+    if (moderez > 0)            /* that is a Falcon mode */
+        return 0;
+    rez = moderez & 0x00ff;
+    if ((now == 2) || (now == 6) || (rez == 2) || (rez == 6))
+        return 0;               /* a high resolution monitor */
+
+    return (rez == now) ? 0 : (0xff00 | rez);
+}
+
+
+/* Setscreen() of a TOS in ROM keeps the palette: nothing to do */
+void initialise_palette_registers(WORD rez, WORD mode)
+{
+}
+
+
+/*
+ * colour icons on a 16-bit screen: the RGB565 value of VDI pen 'pen'
+ * (Not tried on a Falcon yet.)
+ */
+UWORD aes_palette(WORD pen)
+{
+    contrl[0] = 26;             /* vq_color() */
+    contrl[1] = 0;
+    contrl[3] = 2;
+    contrl[6] = gl_handle;
+    intin[0] = pen;
+    intin[1] = 1;               /* the colour really shown */
+    gsx2();
+
+    return ((intout[1] * 31L / 1000) << 11) | ((intout[2] * 63L / 1000) << 5)
+            | (intout[3] * 31L / 1000);
+}
+
+
+/* the AES prints nothing on a debugger's console here */
+int kprintf(const char *fmt, ...)
+{
+    return 0;
+}
+
+
+void panic(const char *fmt, ...)
+{
+    (void)Cconws("AES: internal error\r\n");
+    for (;;)
+        ;
+}
+
+#endif /* CONF_AES_LOADABLE */

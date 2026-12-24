@@ -336,14 +336,12 @@ WORD menu_text(OBJECT *tree, WORD inum, const char *ptext)
 */
 
 
-/* unused
 WORD menu_register(WORD pid, const char *pstr)
 {
     MM_PID = pid;
     MM_PSTR = (LONG)pstr;
     return gem_if(AES_CTRL_CODE(MENU_REGISTER, 1, 1, 1));
 }
-*/
 
 
 /*

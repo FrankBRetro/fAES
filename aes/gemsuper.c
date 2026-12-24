@@ -174,6 +174,14 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
 
     /* Menu Manager */
     case MENU_BAR:
+        /* MiNT mode, AES 4.0: whose menu bar is shown? */
+        if (gl_mint && (SHOW_IT == -1))
+        {
+            ret = gl_mntree ? gl_mnppd->p_pid : -1;
+            break;
+        }
+        if (gl_mint && SHOW_IT && mn_background((OBJECT *)MM_ITREE))
+            break;
         mn_bar((OBJECT *)MM_ITREE, SHOW_IT);
         break;
     case MENU_ICHECK:
@@ -184,7 +192,9 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
                 !ENABLE_IT, ((ITEM_NUM & 0x8000) != 0x0), FALSE);
         break;
     case MENU_TNORMAL:
-        ret = do_chg((OBJECT *)MM_ITREE, TITLE_NUM, SELECTED, !NORMAL_IT, TRUE, TRUE);
+        /* MiNT mode: draw only if this program's menu bar is the one shown */
+        ret = do_chg((OBJECT *)MM_ITREE, TITLE_NUM, SELECTED, !NORMAL_IT,
+                     !gl_mint || ((OBJECT *)MM_ITREE == gl_mntree), TRUE);
         break;
     case MENU_TEXT:
         tree = (OBJECT *)MM_ITREE;

@@ -21,6 +21,7 @@
 #include "funcdef.h"
 
 #include "gemdos.h"
+#include "gemmint.h"
 #include "geminput.h"
 #include "gemdosif.h"
 #include "gsx2.h"
@@ -83,6 +84,7 @@ static PFVOID old_mcode;
 static PFVOID old_bcode;
 static LONG  gl_mlen;
 static BOOL  gl_graphic;
+static void  *gl_bigbuf;     /* for a menu too large for the buffer, or NULL */
 
 
 /* Some local Prototypes: */
@@ -324,6 +326,7 @@ static void bb_set(BOOL save, GRECT *r)
     WORD pxyarray[8], *pts1, *pts2;
     WORD sx, sy, sw, sh, oldsx;
     LONG            size;
+    void            *oldaddr;
 
     /* extract x/y/w/h from GRECT */
     r_get(r, &sx, &sy, &sw, &sh);
@@ -334,7 +337,14 @@ static void bb_set(BOOL save, GRECT *r)
     sw = ( ((oldsx - sx) + (sw + 15)) / 16 ) * 16;
     size = memsize(sw/16,sh,gl_tmp.fd_nplanes);
 
-    if (size > gl_mlen) {       /* buffer too small */
+    /*
+     * MiNT mode: a menu can be larger than the buffer (a list of fonts):
+     * borrow memory for as long as it is down
+     */
+    if (save)
+        gl_bigbuf = (gl_mint && (size > gl_mlen)) ? dos_alloc_anyram(size) : NULL;
+
+    if ((size > gl_mlen) && !gl_bigbuf) {   /* buffer too small */
         /* adjust height to fit buffer: this will leave droppings! */
         sh = (ULONG)gl_mlen * sh / size;
 
@@ -345,6 +355,9 @@ static void bb_set(BOOL save, GRECT *r)
 
     gsx_fix_screen(&gl_src);
     /* gl_tmp.fd_addr was set by gsx_malloc() */
+    oldaddr = gl_tmp.fd_addr;
+    if (gl_bigbuf)
+        gl_tmp.fd_addr = gl_bigbuf;
     gl_tmp.fd_stand = TRUE;
     gl_tmp.fd_wdwidth = sw / 16;
     gl_tmp.fd_w = sw;
@@ -377,6 +390,13 @@ static void bb_set(BOOL save, GRECT *r)
 
     vro_cpyfm(S_ONLY, pxyarray, psrc, pdst);
     gsx_mon();
+
+    gl_tmp.fd_addr = oldaddr;
+    if (!save && gl_bigbuf)
+    {
+        dos_free(gl_bigbuf);
+        gl_bigbuf = NULL;
+    }
 }
 
 

@@ -33,6 +33,7 @@
 #include "string.h"
 #include "nls.h"
 #include "../vdi/vdi_defs.h"    /* for phys_work stuff */
+#include "aesprg.h"
 
 
 #if CONF_WITH_VDI_16BIT
@@ -389,7 +390,11 @@ static void transform_cicon(WORD *src, WORD *dest, WORD w, WORD h, WORD planes)
                 n |= 0x0040;
             if (*p&0x0100)
                 n |= 0x0080;
+#if CONF_AES_LOADABLE
+            *p = aes_palette(n);
+#else
             *p = phys_work.ext->palette[n];
+#endif
         }
     }
 #endif
