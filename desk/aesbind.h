@@ -19,6 +19,7 @@
  */
 WORD appl_init(void);
 WORD appl_exit(void);
+WORD appl_search(WORD mode, char *pname, WORD *ptype, WORD *pid);
 /*
 WORD appl_write(WORD rwid, WORD length, const void *pbuff);
 WORD appl_read(WORD rwid, WORD length, void *pbuff);

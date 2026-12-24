@@ -417,6 +417,17 @@ second copy of the program plays the mouse and the keys with appl_tplay().
 and form_do() see, so tests with a click in them would hang.
 Same as MultiTOS and left alone: shel_read() in a program that was started
 with Pexec(), not by the AES, gives the parent's path.
+Change of resolution from the running desktop (24 December 2026): checked in
+Hatari on STE, TT and Falcon (planes, true colour, there and back, with the
+control panel open).  Fixed: the basepage and stack of the screen manager
+process were not freed (Pexec(104) shares them) and the process not waited
+for, 5 KB for each change.  New: the desktop says which programs are in the
+way if shel_write(4/5) is refused (one that has not said with shel_write(9)
+that it understands AP_TERM), or if one has not quit; nothing seemed to
+happen before.
+Still to do: a click on the desktop gives it the keyboard, but the menu bar
+of the other program stays.
+
 Still to do: shel_read() gives the program that was started last, not each
 program its own; menu_attach()/menu_istart() are not tested; the title
 of an inactive window is grey here and black in MultiTOS.

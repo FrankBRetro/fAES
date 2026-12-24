@@ -1058,6 +1058,8 @@ void mint_nap(void)
  * mode and calls mint_sm_main().  We wait (with the lock released) until
  * it has taken over the screen manager and the accessories.
  */
+static PD *sm_bp;                       /* its basepage and stack: shared with us */
+
 void mint_sm_start(void)
 {
     PD *bp;
@@ -1082,6 +1084,7 @@ void mint_sm_start(void)
         dos_free(bp);
         return;
     }
+    sm_bp = bp;
 
     for (n = 0; (n < 200) && (sm_pid < 0); n++)  /* 2 s at most */
     {
@@ -1135,8 +1138,21 @@ void mint_sm_stop(void)
         return;
 
     Pkill(sm_pid, 9);           /* SIGKILL */
+    for (n = 0; (n < 50) && (Pwaitpid_nohang(sm_pid) == 0); n++)
+        Fselect_sleep(SLEEP_MS);
     sm_pid = -1;
     sm_cur = NULL;
+
+    /* Pexec(104) has left the memory to us, too */
+    if (sm_bp)
+    {
+        void *env = sm_bp->p_env;
+
+        if (env)
+            dos_free(env);
+        dos_free(sm_bp);
+        sm_bp = NULL;
+    }
 }
 
 

@@ -372,6 +372,49 @@ static BOOL multitasking(void)
 #endif
 
 
+#define MAXBUSY 6               /* names in the alert below */
+
+/*
+ * multitasking AES: a shutdown or a change of resolution has been refused,
+ * because of a program that does not understand AP_TERM (then we do not know
+ * which one, so give the names of all that are running), or because the
+ * program 'id' has not terminated: tell the user, or nothing seems to happen
+ */
+static void still_running(WORD id)
+{
+    char name[9], *p;
+    WORD type, apid, more, i, n = 0;
+
+    /* let the others redraw what was under our dialog */
+    wind_update(END_UPDATE);
+    evnt_timer(800, 0);
+    wind_update(BEG_UPDATE);
+
+    strcpy(G.g_work, (id < 0) ?
+        gettext("[1][Please quit these programs|first, they cannot be|asked to do so:") :
+        gettext("[1][This program is still running,|so nothing has been changed:"));
+    p = G.g_work + strlen(G.g_work);
+
+    for (more = appl_search(0, name, &type, &apid); more;
+            more = appl_search(1, name, &type, &apid))
+    {
+        if ((id < 0) ? (type != 2) : (apid != id))      /* 2: application */
+            continue;
+        if (apid == gl_apid)
+            continue;
+        name[8] = '\0';
+        for (i = 7; (i >= 0) && (name[i] == ' '); i--)
+            name[i] = '\0';
+        if (!name[0] || (n >= MAXBUSY))
+            continue;
+        p += sprintf(p, "%s%s", (n == 0 || n == 3) ? "|" : ", ", name);
+        n++;
+    }
+    strcpy(p, "][  OK  ]");
+    form_alert(1, G.g_work);
+}
+
+
 #if CONF_WITH_EASTER_EGG
 /* array used by play_sound() routine */
 static UBYTE snddat[16];        /* read later by interrupt handler */
@@ -665,7 +708,7 @@ static WORD do_deskmenu(WORD item)
 
 static WORD do_filemenu(WORD item)
 {
-    WORD done;
+    WORD done, ret;
     WORD curr;
     WNODE *pw;
 
@@ -793,8 +836,10 @@ static WORD do_filemenu(WORD item)
          * the other programs are asked first: we exit when SHUT_COMPLETED
          * says they have gone (see hndl_msg())
          */
-        shel_write(SHW_SHUTDOWN, 2, 2, NULL, NULL);
+        ret = shel_write(SHW_SHUTDOWN, 2, 2, NULL, NULL);
         done = !multitasking();
+        if (!done && !ret)
+            still_running(-1);
         break;
 #endif
     }
@@ -855,7 +900,7 @@ static WORD do_viewmenu(WORD item)
 
 static WORD do_optnmenu(WORD item)
 {
-    WORD done, rebld, curr;
+    WORD done, rebld, curr, ret = 0;
     WORD newres, newmode;
 
     done = FALSE;
@@ -927,13 +972,15 @@ static WORD do_optnmenu(WORD item)
                 }
 #if CONF_WITH_VIDEL || defined(MACHINE_AMIGA)
             else if (newres == FALCON_REZ)
-                shel_write(SHW_RESCHNG,newmode,1,NULL,NULL);
+                ret = shel_write(SHW_RESCHNG,newmode,1,NULL,NULL);
 #endif
 #if CONF_WITH_ATARI_VIDEO
-            else shel_write(SHW_RESCHNG,newres+2,0,NULL,NULL);
+            else ret = shel_write(SHW_RESCHNG,newres+2,0,NULL,NULL);
 #endif
             /* multitasking AES: wait for RESCH_COMPLETED (see hndl_msg()) */
             done = !multitasking();
+            if (!done && !ret)
+                still_running(-1);
         }
         break;
 #if CONF_WITH_READ_INF
@@ -1300,6 +1347,8 @@ WORD hndl_msg(void)
     case SHUT_COMPLETED:
     case RESCH_COMPLETED:
         done = (G.g_rmsg[3] != 0);
+        if (!done)
+            still_running(G.g_rmsg[4]);
         break;
     case MN_SELECTED:
         desk_verify(G.g_wlastsel, FALSE);

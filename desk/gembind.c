@@ -154,6 +154,20 @@ WORD appl_find(const char *pname)
 }
 */
 
+/* AES 4.0: the first (mode 0) or next (1) program; pname has room for 9 */
+WORD appl_search(WORD mode, char *pname, WORD *ptype, WORD *pid)
+{
+    WORD ret;
+
+    int_in[0] = mode;
+    addr_in[0] = (LONG)pname;
+    ret = gem_if(AES_CTRL_CODE(APPL_SEARCH, 1, 3, 1));
+    *ptype = int_out[1];
+    *pid = int_out[2];
+    return ret;
+}
+
+
 /* unused
 WORD appl_tplay(const EVNTREC *tbuffer, WORD tlength, WORD tscale)
 {
