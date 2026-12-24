@@ -425,8 +425,15 @@ for, 5 KB for each change.  New: the desktop says which programs are in the
 way if shel_write(4/5) is refused (one that has not said with shel_write(9)
 that it understands AP_TERM), or if one has not quit; nothing seemed to
 happen before.
-Still to do: a click on the desktop gives it the keyboard, but the menu bar
-of the other program stays.
+A click on the desktop makes its owner the active program (hctl_desktop()),
+as in MultiTOS.  A click on the only window of a program that had been
+switched away from did nothing: ob_order() of an only child emptied the list.
+
+Colour icons (24 December 2026, tests/cicon): a file whose last CICON says
+that more follow crashed rsrc_load(); Truecolor had the wrong colours (the
+values are the hardware's, not VDI pens) and tinted icons with a coloured
+background.  Compared with the AES of TOS 4.04, on its VDI: 256 colours are
+identical, Truecolor but for the lowest bit of green in white.
 
 Still to do: shel_read() gives the program that was started last, not each
 program its own; menu_attach()/menu_istart() are not tested; the title

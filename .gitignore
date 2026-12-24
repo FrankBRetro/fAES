@@ -57,6 +57,7 @@
 /split/
 /_to_delete/
 /tests/*/*.PRG
+/tests/cicon/CICON.RSC
 /tests/*/*.TXT
 /tests/*/*.CSV
 /tests/*/*.SPE

@@ -209,9 +209,11 @@ static CICONBLK *fixup_colour_icons(LONG num_cicons, LONG mono_words, CICON *sta
             p->sel_mask = q;
             q += mono_words;                /* mask is one plane */
         }
-        if (p->next_res == (CICON *)1L)     /* more CICONs follow */
-            p->next_res = (CICON *)q;
-        else p->next_res = NULL;
+        /*
+         * like Atari TOS, go by the count: files exist where the last one
+         * says that more CICONs follow, too
+         */
+        p->next_res = (i < num_cicons-1) ? (CICON *)q : NULL;
         p = (CICON *)q;
     }
 
@@ -343,10 +345,35 @@ static void expand_cicondata(WORD *src, WORD *dst, WORD *mask, WORD w, WORD h, W
     }
 }
 
+#if CONF_WITH_VDI_16BIT
+/*
+ * the 16-bit colour for the pixel value 'n' (0-255) of an icon.  As in the
+ * modes with planes, the values are those of the hardware's palette, not
+ * the VDI's pen numbers.
+ */
+static UWORD icon_colour(WORD n)
+{
+    static const UBYTE pen[16] = { 0, 2, 3, 6, 4, 7, 5, 8, 9, 10, 11, 14, 12, 15, 13, 255 };
+
+    if (n < 16)
+        n = pen[n];
+    else if (n == 255)
+        n = 1;
+
+#if CONF_AES_LOADABLE
+    return aes_palette(n);
+#else
+    return phys_work.ext->palette[n];
+#endif
+}
+#endif
+
 /*
  * transform a colour icon from device-independent to device-dependent form
+ *
+ * for Truecolor, 'colours' has the 256 colours, or it is NULL
  */
-static void transform_cicon(WORD *src, WORD *dest, WORD w, WORD h, WORD planes)
+static void transform_cicon(WORD *src, WORD *dest, WORD w, WORD h, WORD planes, UWORD *colours)
 {
     gsx_fix(&gl_src, src, w/8, h);
     gl_src.fd_stand = TRUE;
@@ -359,42 +386,21 @@ static void transform_cicon(WORD *src, WORD *dest, WORD w, WORD h, WORD planes)
 
 #if CONF_WITH_VDI_16BIT
     /*
-     * for Truecolor, we now have the VDI colour code (0-255) in each
+     * for Truecolor, we now have the colour code (0-255) in each
      * word/pixel.  however, the value is reversed: the least significant
      * bit is bit 15 and the most significant is bit 8.  we reverse it
-     * manually, then use the value of 0-255 to look up the corresponding
-     * pixel value in the palette associated with the physical workstation.
-     *
-     * NOTE: it might be faster to reverse the value by using a lookup
-     * table, but we leave this as a possible future optimisation.
+     * manually, then look up the corresponding pixel value.
      */
     if (planes > 8)
     {
-        WORD *p, i, n;
+        WORD *p, i, j, n;
+        UWORD v;
+
         for (i = w*h, p = dest; i > 0; i--, p++)
         {
-            n = 0;              /* index into palette array */
-            if (*p&0x8000)
-                n |= 0x0001;
-            if (*p&0x4000)
-                n |= 0x0002;
-            if (*p&0x2000)
-                n |= 0x0004;
-            if (*p&0x1000)
-                n |= 0x0008;
-            if (*p&0x0800)
-                n |= 0x0010;
-            if (*p&0x0400)
-                n |= 0x0020;
-            if (*p&0x0200)
-                n |= 0x0040;
-            if (*p&0x0100)
-                n |= 0x0080;
-#if CONF_AES_LOADABLE
-            *p = aes_palette(n);
-#else
-            *p = phys_work.ext->palette[n];
-#endif
+            for (j = 0, n = 0, v = *p; j < 8; j++, v <<= 1)
+                n = (n >> 1) | ((v & 0x8000) ? 0x80 : 0);
+            *p = colours ? colours[n] : icon_colour(n);
         }
     }
 #endif
@@ -413,6 +419,17 @@ static void transform_all_cicons(LONG num_cicons, CICONBLK **ciconblkptr)
     LONG data_size, n;
     BOOL expand;
     WORD i, w, h;
+    UWORD *colours = NULL;
+
+#if CONF_WITH_VDI_16BIT
+    if (gl_nplanes > 8)
+    {
+        colours = dos_alloc_anyram(256*sizeof(UWORD));
+        if (colours)
+            for (i = 0; i < 256; i++)
+                colours[i] = icon_colour(i);
+    }
+#endif
 
     for (i = 0; i < num_cicons; i++)
     {
@@ -456,7 +473,7 @@ static void transform_all_cicons(LONG num_cicons, CICONBLK **ciconblkptr)
             expand_cicondata(src, expandbuf, cicon->col_mask, w, h, cicon->num_planes, gl_nplanes);
             src = expandbuf;
         }
-        transform_cicon(src, colbuf, w, h, gl_nplanes);
+        transform_cicon(src, colbuf, w, h, gl_nplanes, colours);
         cicon->col_data = colbuf;
 
         /* handle 'selected' icon (if present) */
@@ -469,7 +486,7 @@ static void transform_all_cicons(LONG num_cicons, CICONBLK **ciconblkptr)
                 expand_cicondata(src, expandbuf, cicon->sel_mask, w, h, cicon->num_planes, gl_nplanes);
                 src = expandbuf;
             }
-            transform_cicon(src, selbuf, w, h, gl_nplanes);
+            transform_cicon(src, selbuf, w, h, gl_nplanes, colours);
             cicon->sel_data = selbuf;
         }
 
@@ -479,6 +496,9 @@ static void transform_all_cicons(LONG num_cicons, CICONBLK **ciconblkptr)
         if (expandbuf)
             dos_free(expandbuf);
     }
+
+    if (colours)
+        dos_free(colours);
 }
 
 /*

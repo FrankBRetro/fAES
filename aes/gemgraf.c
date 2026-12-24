@@ -776,8 +776,13 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
     /* do mask & text background unless WHITEBAK is set & the icon's background is white */
     if ( !((state & WHITEBAK) && (bgcol == WHITE)) )
     {
-        /* NOTE: this may need to be modified for 16-bit colour */
-        gr_gblt(pmask, pi, bgcol, fgcol);
+#if CONF_WITH_COLOUR_ICONS && CONF_WITH_VDI_16BIT
+        /* a colour icon is ANDed with the screen in Truecolor: white first */
+        if (cicon && (cicon->num_planes > 8))
+            gr_gblt(pmask, pi, WHITE, fgcol);
+        else
+#endif
+            gr_gblt(pmask, pi, bgcol, fgcol);
         /* do not draw background rectangle for icon text if the string is empty */
         if (ib->ib_ptext[0])
         {

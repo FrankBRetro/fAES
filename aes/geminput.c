@@ -347,6 +347,12 @@ void bchange(LONG fdata)
     mclick = clicks;
     post_button(gl_mowner, button, clicks);
 
+    /* MiNT mode: a click on the desktop changes the menu bar (hctl_desktop()) */
+    if (gl_mint && !gl_ctmown && (new == MB_DOWN) && !pr_button
+     && (gl_mowner == D.w_win[0].w_owner) && (gl_mowner != gl_mnppd)
+     && (chk_ctrl(xrat, yrat) == 0))
+        post_button(ctl_pd, button, clicks);
+
     /*
      * MiNT mode: tell the others who wait for the button to come up, too.
      * A program may call graf_rubbox() etc. for a click when the button is

@@ -460,6 +460,23 @@ void ct_mouse(WORD grabit)
 
 
 /*
+ * MiNT mode: the desktop has been clicked on (bchange() tells us, too): its
+ * owner becomes the active program, as in MultiTOS.  The windows stay where
+ * they are, but one of another program is not active any more.
+ */
+static void hctl_desktop(void)
+{
+    AESPD *owner = D.w_win[0].w_owner;
+
+    if (!owner || !owner->p_mntree)
+        return;
+    mn_switchto(owner);
+    if ((owner == gl_mnppd) && (gl_wtop != NIL) && (D.w_win[gl_wtop].w_owner != owner))
+        perform_untop(wm_sleep());
+}
+
+
+/*
  * Internal process context used to control the screen for use by
  * the menu manager, and the window manager.
  * This process never terminates and forms an integral part of
@@ -511,6 +528,8 @@ void ctlmgr(void)
             wh = wm_find(rets[0], rets[1]);
             if (wh > 0)
                 hctl_window( wh, rets[0], rets[1] );
+            else if (gl_mint && (wh == 0))
+                hctl_desktop();
         }
                                         /* mouse over menu bar  */
         if (ev_which & MU_M1)

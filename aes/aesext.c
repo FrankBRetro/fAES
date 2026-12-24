@@ -159,7 +159,6 @@ void initialise_palette_registers(WORD rez, WORD mode)
 
 /*
  * colour icons on a 16-bit screen: the RGB565 value of VDI pen 'pen'
- * (Not tried on a Falcon yet.)
  */
 UWORD aes_palette(WORD pen)
 {
@@ -171,8 +170,8 @@ UWORD aes_palette(WORD pen)
     intin[1] = 1;               /* the colour really shown */
     gsx2();
 
-    return ((intout[1] * 31L / 1000) << 11) | ((intout[2] * 63L / 1000) << 5)
-            | (intout[3] * 31L / 1000);
+    return (((intout[1] * 31L + 500) / 1000) << 11) | (((intout[2] * 63L + 500) / 1000) << 5)
+            | ((intout[3] * 31L + 500) / 1000);
 }
 
 

@@ -1212,6 +1212,10 @@ BOOL ob_order(OBJECT *tree, WORD mov_obj, WORD new_pos)
     parentptr = treeptr + parent;
     movptr = treeptr + mov_obj;
 
+    /* the only child: ob_delete() would leave nothing to put it after */
+    if ((parentptr->ob_head == mov_obj) && (parentptr->ob_tail == mov_obj))
+        return TRUE;
+
     ob_delete(tree, mov_obj);
     chg_obj = parentptr->ob_head;
     if (new_pos == 0)
