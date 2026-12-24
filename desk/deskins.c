@@ -614,7 +614,7 @@ static WORD ins_one_app(WORD curr, FNODE *pf)
     WNODE *pw;
     BOOL installed, isapp;
     char *pfname, *p, *q;
-    char pathname[MAXPATHLEN];
+    char pathname[LEN_DPATH];
 
 #if CONF_WITH_DESKTOP_SHORTCUTS
     /*
@@ -997,7 +997,7 @@ BOOL is_executable(const char *filename)
     filename += n - EXT_LENGTH;     /* point to start of extension */
 
     for (i = 0; i < ARRAY_SIZE(exec_ext); i++)
-        if (strcmp(filename,exec_ext[i]) == 0)
+        if (name_match(exec_ext[i], filename))
             return TRUE;
 
     return FALSE;
@@ -1066,7 +1066,7 @@ static WORD install_window_icon(FNODE *pf)
     WORD change = 0;
     OBJECT *tree;
     ANODE *pa;
-    char curr_name[LEN_ZFNAME], new_name[LEN_ZFNAME], temp[LEN_ZFNAME];
+    char curr_name[LEN_DNAME], new_name[LEN_DNAME], temp[LEN_ZFNAME];
 
     /*
      * deselect all objects
@@ -1145,6 +1145,10 @@ static WORD install_window_icon(FNODE *pf)
         case IW_REMV:           /* remove an icon */
             inf_sget(tree, IW_NAME, temp);
             unfmt_str(temp, new_name);
+#if CONF_DESK_LONGNAMES
+            if (pf)                     /* the name is not editable */
+                strcpy(new_name, curr_name);
+#endif
             if (new_name[0] == '\0')    /* treat as skip */
                 break;
 
@@ -1340,7 +1344,7 @@ WORD rmv_icon(WORD sobj)
  */
 void ins_shortcut(WORD wh, WORD mx, WORD my)
 {
-    char pathname[MAXPATHLEN], *p, *q;
+    char pathname[LEN_DPATH], *p, *q;
     WORD sobj, x, y;
     BOOL dummy;
     ANODE *pa, *newpa;
@@ -1387,7 +1391,12 @@ void ins_shortcut(WORD wh, WORD mx, WORD my)
         newpa->a_type = pa->a_type;
         newpa->a_obid = 0;          /* filled in by app_blddesk() */
         scan_str(pathname, &newpa->a_pappl);    /* store full path */
+#if CONF_DESK_LONGNAMES
+        make_label(pathname, pf->f_name, LEN_LABEL);
+        scan_str(pathname,&newpa->a_pdata);     /* store name */
+#else
         scan_str(pf->f_name,&newpa->a_pdata);   /* store name */
+#endif
         newpa->a_pargs = "";
         newpa->a_aicon = pa->a_aicon;
         newpa->a_dicon = pa->a_dicon;

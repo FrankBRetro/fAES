@@ -31,6 +31,12 @@
 #include "desksupp.h"
 #include "deskpro.h"
 #include "gembind.h"
+#include "desklong.h"
+
+#if CONF_DESK_LONGNAMES
+/* where in the command tail the file name is, for pro_run(); else NULL */
+char *tail_name;
+#endif
 
 
 static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
@@ -39,7 +45,15 @@ static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
 
     desk_busy_on();
 
+#if CONF_DESK_LONGNAMES
+    if (tail_name && isgraf && ((WORD)global[1] == -1) && strchr(tail_name, ' '))
+        ret = run_with_name(isgraf, pcmd, ptail, tail_name);
+    else
+#endif
     ret = shel_write(SHW_EXEC, isgraf, isover, pcmd, ptail);
+#if CONF_DESK_LONGNAMES
+    tail_name = NULL;
+#endif
     if (!ret)
         desk_busy_off();
     else if (isgraf && ((WORD)global[1] == -1))

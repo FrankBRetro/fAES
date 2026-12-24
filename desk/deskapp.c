@@ -138,7 +138,7 @@
 /*
  * the maximum size of an EMUDESK.INF line (see app_save())
  */
-#define MAX_SIZE_INF_LINE   (MAXPATHLEN+100)    /* conservative */
+#define MAX_SIZE_INF_LINE   (LEN_DPATH+100)    /* conservative */
 
 
 static WORD     inf_rev_level;  /* revision level of current EMUDESK.INF */
@@ -1578,7 +1578,7 @@ ANODE *app_afind_by_name(WORD atype, WORD ignore, char *pspec, char *pname, BOOL
 {
     ANODE *pa;
     WORD match;
-    char pathname[MAXPATHLEN];
+    char pathname[LEN_DPATH];
 
     strcpy(pathname,pspec);                 /* build full pathname */
     strcpy(filename_start(pathname),pname);
@@ -1589,13 +1589,13 @@ ANODE *app_afind_by_name(WORD atype, WORD ignore, char *pspec, char *pname, BOOL
             continue;
         if (pa->a_type == atype)
         {
-            if (wildcmp(pa->a_pdata, pname))
+            if (name_match(pa->a_pdata, pname))
             {
                 *pisapp = FALSE;
                 return pa;
             }
             if ((pa->a_pappl[0] == '*') || (pa->a_pappl[0] == '?'))
-                match = wildcmp(pa->a_pappl, pname);
+                match = name_match(pa->a_pappl, pname);
             else match = !strcmp(pa->a_pappl, pathname);
             if (match)
             {
@@ -1635,7 +1635,7 @@ BOOL app_read_inf(void)
     WORD button;
     BOOL ret = FALSE;
     char *p, *buf;
-    char path[MAXPATHLEN], fname[LEN_ZFNAME];
+    char path[LEN_DPATH], fname[LEN_ZFNAME];
 
     /* prompt for filename */
     strcpy(path, INF_FILE_WILD);

@@ -18,6 +18,9 @@
 #define _DESKFPD_H
 #include "deskconf.h"
 #include "desk_rsc.h"           /* for ICONITEM, NAMEITEM etc */
+#include "bdosdefs.h"
+#include "desklong.h"
+#include "string.h"
 
 #define OP_COUNT 0
 #define OP_DELETE 1
@@ -54,11 +57,11 @@ struct _filenode
     FNODE *f_next;
     char  f_selected;       /* if TRUE, file/folder has been selected */
                             /* note: we arrange to align f_attr on an odd boundary */
-    char  f_attr;               /* NOTE: f_attr thru f_name[]  */
-    UWORD f_time;               /*  MUST be the same size & in */
-    UWORD f_date;               /*   the same sequence as the  */
-    LONG  f_size;               /*    corresponding items in   */
-    char  f_name[LEN_ZFNAME];   /*     the DTA structure!      */
+    char  f_attr;
+    UWORD f_time;
+    UWORD f_date;
+    LONG  f_size;
+    char  *f_name;          /* the name; after a long one comes its label */
     WORD  f_seq;            /* sequence within directory */
     WORD  f_obid;           /* index into G.g_screen[] for this object */
     ANODE *f_pa;            /* ANODE to get icon# from */
@@ -74,11 +77,23 @@ struct _pathnode
     FNODE *p_fbase;         /* start of malloc'd fnodes */
     FNODE *p_flist;         /* linked list of fnodes */
     WORD  p_count;          /* number of items (fnodes) */
+    WORD  p_longest;        /* length of the longest name */
     LONG  p_size;           /* total size of items */
 };
 
 
 typedef struct _windnode WNODE; /* see deskwin.h */
+
+
+/*
+ * the name that is shown under an icon
+ */
+static __inline__ char *fnode_label(FNODE *fn)
+{
+    WORD len = strlen(fn->f_name);
+
+    return (len > LEN_LABEL) ? fn->f_name+len+1 : fn->f_name;
+}
 
 
 /* Prototypes: */

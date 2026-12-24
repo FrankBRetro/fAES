@@ -206,14 +206,14 @@ void fun_rebld(char *ptst)
 BOOL add_one_level(char *pathname,char *folder)
 {
     WORD plen, flen;
-    char filename[LEN_ZFNAME+1], *p;
+    char filename[LEN_DNAME+1], *p;
 
     flen = strlen(folder);
     if (flen == 0)
         return TRUE;
 
     plen = strlen(pathname);
-    if (plen+flen+1 >= MAXPATHLEN)
+    if (plen+flen+1 >= LEN_DPATH)
         return FALSE;
 
     p = filename_start(pathname);
@@ -364,7 +364,7 @@ static BOOL mark_matching_fnodes(WNODE *pw, char *searchwild)
      */
     for (pf = pw->w_pnode.p_flist, n = 0; pf; pf = pf->f_next, n++)
     {
-        if (wildcmp(searchwild, pf->f_name))
+        if (name_match(searchwild, pf->f_name))
         {
             pf->f_selected = TRUE;
             fnodes_found++;
@@ -440,35 +440,40 @@ static BOOL search_display(WORD curr, char *pathname, char *searchwild)
  */
 static BOOL search_recursive(WORD curr, char *pathname, char *searchwild)
 {
-    DTA dta, *save_dta;
+    DIRSCAN *ds;
     char *p;
     WORD ret;
     BOOL ok = TRUE;
 
-    /*
-     * we must use a local DTA to manage the recursive search
-     */
-    save_dta = dos_gdta();
-    dos_sdta(&dta);
+    ds = dos_alloc_anyram(sizeof(DIRSCAN));
+    if (!ds)
+    {
+        malloc_fail_alert();
+        return FALSE;
+    }
 
     /*
      * check if there is a filename match; if so, display the folder
      */
     p = filename_start(pathname);
     strcpy(p, searchwild);
-    ret = dos_sfirst(pathname, DISPATTR);
+    ret = dir_first(ds, pathname, DISPATTR);
+    dir_close(ds);
     set_all_files(p);
-    dos_sdta(save_dta); /* in case we must return */
 
     switch(ret) {
     case 0:             /* file found, display folder */
         if (!search_display(curr, pathname, searchwild))
+        {
+            dos_free(ds);
             return FALSE;   /* user cancelled */
+        }
         FALLTHROUGH;
     case ENMFIL:        /* nothing found, continue processing */
     case EFILNF:
         break;
     default:            /* some strange kind of error, ignore silently */
+        dos_free(ds);
         return TRUE;
     }
 
@@ -477,16 +482,14 @@ static BOOL search_recursive(WORD curr, char *pathname, char *searchwild)
      * some but the user wants to continue.  we do an fsfirst/fsnext loop
      * and call ourselves for every folder found.
      */
-    dos_sdta(&dta);     /* original DTA is already saved */
-
-    for (ret = dos_sfirst(pathname, DISPATTR), ok = TRUE; ret==0; ret = dos_snext())
+    for (ret = dir_first(ds, pathname, DISPATTR), ok = TRUE; ret==0; ret = dir_next(ds))
     {
-        if (dta.d_fname[0] == '.')  /* ignore . and .. */
+        if (ds->dta.d_attrib & FA_LINK) /* might lead back to where we are */
             continue;
 
-        if (dta.d_attrib & FA_SUBDIR)
+        if (ds->dta.d_attrib & FA_SUBDIR)
         {
-            if (!add_one_level(pathname, dta.d_fname))
+            if (!add_one_level(pathname, ds->name))
                 continue;   /* pathname is too long, silently ignore: FIXME */
             ok = search_recursive(0, pathname, searchwild);
             remove_one_level(pathname);
@@ -495,7 +498,8 @@ static BOOL search_recursive(WORD curr, char *pathname, char *searchwild)
         }
     }
 
-    dos_sdta(save_dta);
+    dir_close(ds);
+    dos_free(ds);
 
     /*
      * by design, errors from fsfirst/fsnext are ignored
@@ -513,7 +517,7 @@ static BOOL search_icon(WORD win, WORD curr, char *searchwild)
 {
     ANODE *pa;
     FNODE *pf;
-    char pathname[LEN_ZPATH];
+    char pathname[LEN_DPATH];
     char *p;
 
     pa = i_find(win, curr, &pf, NULL);
@@ -682,25 +686,24 @@ WORD fun_mkdir(WNODE *pw_node)
     PNODE *pp_node;
     OBJECT *tree;
     WORD  len, rc;
-    char  fnew_name[LEN_ZFNAME], unew_name[LEN_ZFNAME], *ptmp;
-    char  path[MAXPATHLEN];
+    char  unew_name[LEN_DNAME], *ptmp;
+    char  path[LEN_DPATH];
 
     tree = desk_rs_trees[ADMKDBOX];
     pp_node = &pw_node->w_pnode;
     ptmp = path;
     strcpy(ptmp, pp_node->p_spec);
+    name_begin(tree, MKNAME, 0, path);
 
     while(1)
     {
-        fnew_name[0] = '\0';
-        inf_sset(tree, MKNAME, fnew_name);
+        name_put(tree, MKNAME, "");
         start_dialog(tree);
         form_do(tree, 0);
         if (inf_what(tree, MKOK) == 0)
             break;
 
-        inf_sget(tree, MKNAME, fnew_name);
-        unfmt_str(fnew_name, unew_name);
+        name_get(tree, MKNAME, unew_name);
 
         if (unew_name[0] == '\0')
             break;
@@ -732,6 +735,7 @@ WORD fun_mkdir(WNODE *pw_node)
     }
 
     end_dialog(tree);
+    name_end();
     return TRUE;
 }
 
@@ -748,7 +752,7 @@ static BOOL fun_print(WORD sobj, LONG bufsize, char *iobuf)
     ANODE *pa;
     FNODE *pf;
     WNODE *pw;
-    char path[MAXPATHLEN];
+    char path[LEN_DPATH];
 
     pa = i_find(G.g_cwin, sobj, &pf, NULL);
 
@@ -861,7 +865,7 @@ static void fun_full_close(WNODE *pw)
  */
 void fun_close(WNODE *pw, WORD closetype)
 {
-    char pathname[MAXPATHLEN];
+    char pathname[LEN_DPATH];
     char *fname;
 
     desk_busy_on();
@@ -945,7 +949,7 @@ static void fun_win2win(WORD src_wh, WORD dst_wh, WORD dst_ob, WORD keystate)
     WNODE *psw, *pdw;
     ANODE *pda;
     FNODE *pdf;
-    char  destpath[MAXPATHLEN];
+    char  destpath[LEN_DPATH];
 
     op = (keystate&MODE_CTRL) ? OP_MOVE : OP_COPY;
     psw = win_find(src_wh);
@@ -1004,7 +1008,7 @@ static void fun_win2win(WORD src_wh, WORD dst_wh, WORD dst_ob, WORD keystate)
 static WORD fun_file2desk(PNODE *pn_src, WORD icontype_src, ANODE *an_dest, WORD dobj, WORD keystate)
 {
     ICONBLK *dicon;
-    char pathname[MAXPATHLEN];
+    char pathname[LEN_DPATH];
     WORD operation, ret;
 
     pathname[1] = DRIVESEP; /* set up everything except drive letter */
@@ -1016,7 +1020,7 @@ static WORD fun_file2desk(PNODE *pn_src, WORD icontype_src, ANODE *an_dest, WORD
         switch(an_dest->a_type)
         {
 #if CONF_WITH_DESKTOP_SHORTCUTS
-        char tail[MAXPATHLEN];
+        char tail[LEN_DPATH];
 
         case AT_ISFILE:     /* dropping something onto a file */
             if (an_dest->a_aicon < 0)       /* is target a program? */
@@ -1094,7 +1098,7 @@ static WORD fun_file2desk(PNODE *pn_src, WORD icontype_src, ANODE *an_dest, WORD
 static WORD fun_file2win(PNODE *pn_src, char  *spec, ANODE *an_dest, FNODE *fn_dest)
 {
     char *p;
-    char pathname[MAXPATHLEN];
+    char pathname[LEN_DPATH];
 
     strcpy(pathname, spec);
 
@@ -1140,7 +1144,7 @@ static WORD fun_file2any(WORD sobj, WNODE *wn_dest, ANODE *an_dest, FNODE *fn_de
     ICONBLK * ib_src;
     PNODE *pn_src;
     ANODE *an_src;
-    char path[MAXPATHLEN];
+    char path[LEN_DPATH];
 
     an_src = app_afind_by_id(sobj);
     if (!an_src)   /* "can't happen" */
@@ -1375,7 +1379,7 @@ static WORD delete_ffd(char *path, WORD icontype)
  */
 void fun_del(WNODE *pw, WORD sobj)
 {
-    char path[MAXPATHLEN];
+    char path[LEN_DPATH];
     ANODE *pa;
     WORD item_found = 0;
 

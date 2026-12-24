@@ -43,4 +43,22 @@
  */
 #define MAX_LEVEL   12              /* max number of directory levels */
 
+/*
+ * long file names, on the drives of MiNT that have them (see desklong.c):
+ * only for the desktop as a program.  LEN_DNAME is the room for a name and
+ * LEN_DPATH for a path with a name at its end; the path of a folder itself
+ * never has more than LEN_ZPATH characters.
+ */
+#ifndef CONF_DESK_STANDALONE
+# define CONF_DESK_STANDALONE 0
+#endif
+#define CONF_DESK_LONGNAMES CONF_DESK_STANDALONE
+
+#if CONF_DESK_LONGNAMES
+# define LEN_DNAME  128
+#else
+# define LEN_DNAME  LEN_ZFNAME
+#endif
+#define LEN_DPATH   (LEN_ZPATH+LEN_DNAME+1)
+
 #endif  /* _DESKCONF_H */

@@ -42,6 +42,7 @@
 #include "deskdir.h"
 #include "deskins.h"
 #include "gemerror.h"
+#include "desklong.h"
 
 
 #define MAX_CLUS_SIZE   (32*1024L)  /* maximum cluster size */
@@ -192,6 +193,11 @@ static WORD item_exists(char *path, BOOL is_folder)
     DTA *dta;
     WORD rc;
 
+#if CONF_DESK_LONGNAMES
+    if (has_long_names(path))
+        return long_exists(path);
+#endif
+
     dta = dos_gdta();
     dos_sdta(&G.g_wdta);
     if (is_folder)
@@ -288,20 +294,72 @@ static WORD d_dofoldel(char *ppath)
 }
 
 
+#if CONF_DESK_LONGNAMES
+/*
+ *  'path' ends in an 8.3 name that was made from a long one, and there is
+ *  one like that already: put a number at its end that makes it a new name,
+ *  as in LETTERN2.TXT
+ */
+static void free_name(char *path)
+{
+    char old[LEN_ZFNAME], base[LEN_ZFNAME], num[8];
+    char *p = filename_start(path), *ext;
+    WORD i, len;
+
+    if (strlen(p) >= sizeof(old))   /* can't happen */
+        return;
+    strcpy(old, p);
+    strcpy(base, p);
+    ext = strchr(old, '.');
+    if (ext)
+        base[ext-old] = '\0';
+    else
+        ext = "";
+
+    for (i = 2; i < 1000; i++)
+    {
+        len = sprintf(num, "%d", i);
+        strlcpy(p, base, 8-len+1);
+        strcat(p, num);
+        strcat(p, ext);
+        if (!item_exists(path, FALSE))
+            return;
+    }
+    strcpy(p, old);
+}
+
+
+/*
+ *  the one of two paths whose drive has long names
+ */
+static char *long_path(char *path1, char *path2)
+{
+    return has_long_names(path2) ? path2 : path1;
+}
+#endif
+
+
 /*
  *  Determines output filename as required by d_dofcopy()
+ *
+ *  'renamed' is TRUE if the file has got an 8.3 name made from its long one:
+ *  then we always ask before a file is overwritten, because it is probably
+ *  an unrelated one
  *
  *  Returns:
  *      1   filename is OK
  *      0   error, stop copying
  *      -1  error, but allow more copying
  */
-static WORD output_fname(char *psrc_file, char *pdst_file)
+static WORD output_fname(char *psrc_file, char *pdst_file, BOOL renamed)
 {
     WORD ob = 0, samefile;
     OBJECT *tree = desk_rs_trees[ADCPALER];
-    char ml_fsrc[LEN_ZFNAME], ml_fdst[LEN_ZFNAME], ml_fstr[LEN_ZFNAME];
-    char old_dst[LEN_ZFNAME];
+    char ml_fdst[LEN_DNAME];
+    char old_dst[LEN_DNAME];
+#if CONF_DESK_LONGNAMES
+    BOOL propose = renamed;
+#endif
 
     while(1)
     {
@@ -322,7 +380,7 @@ static WORD output_fname(char *psrc_file, char *pdst_file)
         {
             if (ob == CAOK)
                 break;
-            if (!G.g_covwrpref)
+            if (!G.g_covwrpref && !renamed)
                 break;
             if (!item_exists(pdst_file, FALSE))
                 break;
@@ -333,16 +391,22 @@ static WORD output_fname(char *psrc_file, char *pdst_file)
          * the user wants to be notified about overwrites, so we need
          * to tell the user: get i/p & o/p filenames and prefill dialog
          */
-        fmt_str(filename_start(psrc_file), ml_fsrc);    /* get input filename */
-        fmt_str(filename_start(pdst_file), ml_fdst);    /* get output filename */
-        inf_sset(tree, CACURRNA, ml_fsrc);
-        inf_sset(tree, CACOPYNA, ml_fdst);
+#if CONF_DESK_LONGNAMES
+        if (propose)
+            free_name(pdst_file);   /* a suggestion */
+        propose = FALSE;
+#endif
+        name_begin(tree, CACURRNA, CACOPYNA, long_path(psrc_file, pdst_file));
+        name_put(tree, CACURRNA, filename_start(psrc_file));
+        name_put(tree, CACOPYNA, filename_start(pdst_file));
 
         /*
          * display dialog & get input
          */
-        strcpy(old_dst,ml_fdst);        /* remember old destination */
+        strcpy(old_dst, filename_start(pdst_file)); /* remember old destination */
         ob = do_namecon();
+        name_get(tree, CACOPYNA, ml_fdst);
+        name_end();
         if (ob == CASTOP)
             return 0;
         else if (ob == CASKIP)
@@ -351,19 +415,28 @@ static WORD output_fname(char *psrc_file, char *pdst_file)
         /*
          * user says ok, so update destination filename
          */
-        inf_sget(tree, CACOPYNA, ml_fdst);
-        unfmt_str(ml_fdst, ml_fstr);
-        if (ml_fstr[0] != '\0')
+        if (ml_fdst[0] != '\0')
         {
-            del_fname(pdst_file);
-            add_fname(pdst_file, ml_fstr);
+            char *p = filename_start(pdst_file);
+
+#if CONF_DESK_LONGNAMES
+            *p = '\0';
+            if (name_for(p, ml_fdst, pdst_file))
+            {
+                ob = 0;                 /* it had to be cut to 8.3, so this */
+                renamed = propose = TRUE;   /* is not what the user has seen */
+                continue;
+            }
+#else
+            strcpy(p, ml_fdst);
+#endif
         }
 
         /*
          * if destination has changed, pretend there was no OK, so
          * the next iteration of this loop can check everything again
          */
-        if (strcmp(old_dst,ml_fdst))
+        if (strcmp(old_dst, filename_start(pdst_file)))
         {
             ob = 0;
             continue;
@@ -391,7 +464,7 @@ static WORD output_fname(char *psrc_file, char *pdst_file)
  *              or error during copy (including disk full)
  *      -1      user skipped this copy
  */
-static WORD d_dofcopy(char *psrc_file, char *pdst_file, WORD time, WORD date, WORD attr)
+static WORD d_dofcopy(char *psrc_file, char *pdst_file, WORD time, WORD date, WORD attr, BOOL renamed)
 {
     BOOL diskfull = FALSE;
     WORD srcfh, dstfh, rc;
@@ -414,7 +487,7 @@ static WORD d_dofcopy(char *psrc_file, char *pdst_file, WORD time, WORD date, WO
     }
     srcfh = (WORD)error;
 
-    rc = output_fname(psrc_file, pdst_file);
+    rc = output_fname(psrc_file, pdst_file, renamed);
     if (rc <= 0)        /* not allowed to copy file */
     {
         dos_close(srcfh);
@@ -428,7 +501,7 @@ static WORD d_dofcopy(char *psrc_file, char *pdst_file, WORD time, WORD date, WO
      */
     while(1)
     {
-        error = dos_create(pdst_file, attr);
+        error = dos_create(pdst_file, attr & ~FA_LINK);
         if (error >= 0)
             break;
         switch(fun_alert_merge(1, STCRTFIL, filename_start(pdst_file)))
@@ -522,14 +595,46 @@ static void update_modified_windows(char *path,WORD length)
 }
 
 
+static WORD get_new_name(char *dstpth, char *srcpth, const char *current);
+
+
+/*
+ *  Length of a path that ends in *.*, with 'name' and \\*.* added to it
+ */
+static WORD path_len(const char *path, const char *name)
+{
+    return strlen(path) + strlen(name) + 1;
+}
+
+
+/*
+ *  Put the name for the copy of 'name' at the end of the destination path
+ *
+ *  returns TRUE if that is not the same name (see name_for())
+ */
+static BOOL dest_name(char *path, const char *name)
+{
+    char *p = filename_start(path);
+
+#if CONF_DESK_LONGNAMES
+    *p = '\0';
+    return name_for(p, name, path);
+#else
+    strcpy(p, name);
+    return FALSE;
+#endif
+}
+
+
 /*
  *  Directory routine to DO an operation on an entire sub-directory
  */
 WORD d_doop(WORD level, WORD op, char *psrc_path, char *pdst_path, OBJECT *tree, DIRCOUNT *count)
 {
     char *ptmp, *ptmpdst;
-    DTA  *dta, *prevdta;
+    DIRSCAN *ds;
     WORD more, ret = 0;
+    BOOL renamed;
 
     /*
      * ensure we don't exceed allowed depth
@@ -538,8 +643,8 @@ WORD d_doop(WORD level, WORD op, char *psrc_path, char *pdst_path, OBJECT *tree,
         ret = -1;
     else
     {
-        dta = dos_alloc_anyram(sizeof(DTA));
-        if (!dta)
+        ds = dos_alloc_anyram(sizeof(DIRSCAN));
+        if (!ds)
             ret = -1;
     }
     if (ret < 0)
@@ -551,11 +656,7 @@ WORD d_doop(WORD level, WORD op, char *psrc_path, char *pdst_path, OBJECT *tree,
     if (level == 0)
         deleted_folders = 0L;
 
-    /* save old DTA, use new DTA for this level */
-    prevdta = dos_gdta();
-    dos_sdta(dta);
-
-    for (ret = dos_sfirst(psrc_path, ALLFILES); ; ret = dos_snext())
+    for (ret = dir_first(ds, psrc_path, ALLFILES); ; ret = dir_next(ds))
     {
         more = TRUE;
         /*
@@ -614,31 +715,71 @@ WORD d_doop(WORD level, WORD op, char *psrc_path, char *pdst_path, OBJECT *tree,
         }
 
         /*
+         * long names can make the path too long
+         */
+        if ((path_len(psrc_path, ds->name) >= LEN_DPATH)
+         || (((op == OP_COPY) || (op == OP_MOVE)) && (path_len(pdst_path, ds->name) >= LEN_DPATH)))
+        {
+            fun_alert(1, STFO8DEE);
+            more = FALSE;
+            break;      /* exit main loop */
+        }
+
+#if CONF_DESK_LONGNAMES
+        /*
+         * a link to a folder: never go through it.  delete the link itself,
+         * and leave it out otherwise.
+         */
+        if ((ds->dta.d_attrib & (FA_SUBDIR|FA_LINK)) == (FA_SUBDIR|FA_LINK))
+        {
+            if (op != OP_DELETE)
+                continue;
+            ds->dta.d_attrib = FA_LINK;     /* like a file, but not counted */
+            ptmp = add_fname(psrc_path, ds->name);
+            more = d_dofdel(psrc_path);
+            set_all_files(ptmp);
+            if (!more)
+                break;  /* exit main loop */
+            continue;
+        }
+#endif
+
+        /*
          * handle folder
          */
-        if (dta->d_attrib & FA_SUBDIR)
+        if (ds->dta.d_attrib & FA_SUBDIR)
         {
-            if (dta->d_fname[0] != '.')
+            add_path(psrc_path, ds->name);
+            if ((op == OP_COPY) || (op == OP_MOVE))
             {
-                add_path(psrc_path, dta->d_fname);
-                if ((op == OP_COPY) || (op == OP_MOVE))
+                renamed = dest_name(pdst_path, ds->name);
+                while(dos_mkdir(pdst_path) < 0)
                 {
-                    add_fname(pdst_path, dta->d_fname);
-                    if (dos_mkdir(pdst_path) < 0)
+                    if (!item_exists(pdst_path, TRUE))
                     {
-                        if (!item_exists(pdst_path, TRUE))
-                            more = illegal_op_msg();
+                        more = illegal_op_msg();
+                        break;
                     }
-                    strcat(pdst_path, "\\*.*");
+                    /* same name: into that one, unless we made up the name */
+                    if (!renamed)
+                        break;
+#if CONF_DESK_LONGNAMES
+                    free_name(pdst_path);
+#endif
+                    more = get_new_name(pdst_path, psrc_path, ds->name);
+                    if (more <= 0)      /* skip or stop */
+                        break;
+                    renamed = FALSE;    /* now it is the user's */
                 }
-                if (more)
-                {
-                    more = d_doop(level+1,op,psrc_path,pdst_path,tree,count);
-                }
-                sub_path(psrc_path);    /* restore the old paths */
-                if ((op == OP_COPY) || (op == OP_MOVE))
-                    sub_path(pdst_path);
+                strcat(pdst_path, "\\*.*");
             }
+            if (more > 0)
+            {
+                more = d_doop(level+1,op,psrc_path,pdst_path,tree,count);
+            }
+            sub_path(psrc_path);    /* restore the old paths */
+            if ((op == OP_COPY) || (op == OP_MOVE))
+                sub_path(pdst_path);
             if (!more)
                 break;  /* exit main loop */
             continue;
@@ -648,21 +789,22 @@ WORD d_doop(WORD level, WORD op, char *psrc_path, char *pdst_path, OBJECT *tree,
          * handle file
          */
         if (op != OP_COUNT)
-            ptmp = add_fname(psrc_path, dta->d_fname);
+            ptmp = add_fname(psrc_path, ds->name);
         switch(op)
         {
         case OP_COUNT:
             G.g_nfiles++;
-            G.g_size += dta->d_length;
+            G.g_size += ds->dta.d_length;
             break;
         case OP_DELETE:
             more = d_dofdel(psrc_path);
             break;
         case OP_COPY:
         case OP_MOVE:
-            ptmpdst = add_fname(pdst_path, dta->d_fname);
-            more = d_dofcopy(psrc_path, pdst_path, dta->d_time,
-                            dta->d_date, dta->d_attrib);
+            ptmpdst = filename_start(pdst_path);
+            renamed = dest_name(pdst_path, ds->name);
+            more = d_dofcopy(psrc_path, pdst_path, ds->dta.d_time,
+                            ds->dta.d_date, ds->dta.d_attrib, renamed);
             set_all_files(ptmpdst); /* restore original dest path */
             /* if moving, delete original only if copy was ok */
             if ((op == OP_MOVE) && (more > 0))
@@ -680,9 +822,8 @@ WORD d_doop(WORD level, WORD op, char *psrc_path, char *pdst_path, OBJECT *tree,
             break;      /* exit main loop */
     }
 
-    /* restore old DTA, free current DTA */
-    dos_sdta(prevdta);
-    dos_free(dta);
+    dir_close(ds);
+    dos_free(ds);
 
     return more;
 }
@@ -691,35 +832,45 @@ WORD d_doop(WORD level, WORD op, char *psrc_path, char *pdst_path, OBJECT *tree,
 /*
  *      Prompt for new name (updates dstpth with new name)
  *
+ *      'current' is the name of the original, in srcpth
+ *
  *      Returns:
  *          2   OK, and name has changed
  *          1   OK, and name hasn't changed
  *          0   STOP
  *          -1  SKIP
  */
-static WORD get_new_name(char *dstpth)
+static WORD get_new_name(char *dstpth, char *srcpth, const char *current)
 {
-    char ml_fsrc[LEN_ZFNAME], ml_fdst[LEN_ZFNAME], str[LEN_ZFNAME];
+    char old[LEN_DNAME], str[LEN_DNAME];
+    char *p = filename_start(dstpth);   /* current folder name */
     OBJECT *tree = desk_rs_trees[ADCPALER];
     WORD ob;
 
-    fmt_str(filename_start(dstpth), ml_fsrc);   /* extract current folder name */
-    strcpy(ml_fdst,ml_fsrc);            /* pre-fill new folder name */
-    inf_sset(tree, CACURRNA, ml_fsrc);  /* and put both in dialog */
-    inf_sset(tree, CACOPYNA, ml_fdst);
+    strcpy(old, p);
+    name_begin(tree, CACURRNA, CACOPYNA, long_path(srcpth, dstpth));
+    name_put(tree, CACURRNA, current);  /* put it in the dialog, and */
+    name_put(tree, CACOPYNA, old);      /* pre-fill new folder name  */
 
     ob = do_namecon();                  /* show dialog */
+    name_get(tree, CACOPYNA, str);      /* get new dest folder in str */
+    name_end();
     if (ob == CASTOP)                   /* "Stop" button */
         return 0;
     if (ob == CASKIP)                   /* "Skip" button */
         return -1;
 
-    inf_sget(tree, CACOPYNA, ml_fdst);
-    unfmt_str(ml_fdst, str);            /* get new dest folder in str */
-    del_fname(dstpth);                  /* & update destination path  */
-    add_fname(dstpth, str);             /* (it may not have changed)  */
+    if (str[0] == '\0')                 /* nothing entered: as before */
+        return 1;
+#if CONF_DESK_LONGNAMES
+    *p = '\0';
+    if (name_for(p, str, dstpth))       /* & update destination path  */
+        return 2;                       /* cut to 8.3: not what the user saw */
+#else
+    strcpy(p, str);                     /* & update destination path  */
+#endif                                  /* (it may not have changed)  */
 
-    return strcmp(ml_fdst,ml_fsrc) ? 2 : 1;
+    return strcmp(p, old) ? 2 : 1;
 }
 
 
@@ -731,7 +882,7 @@ static WORD get_new_name(char *dstpth)
  *      0   error, stop copying
  *     -1   error, but allow more copying
  */
-static WORD output_path(WORD op, char *srcpth, char *dstpth)
+static WORD output_path(WORD op, char *srcpth, char *dstpth, const char *current, BOOL renamed)
 {
     WORD ret;
 
@@ -760,9 +911,18 @@ static WORD output_path(WORD op, char *srcpth, char *dstpth)
         /*
          * the destination folder exists: we try to get a new one
          */
-        ret = get_new_name(dstpth);
+#if CONF_DESK_LONGNAMES
+        if (renamed)
+            free_name(dstpth);          /* a suggestion */
+#endif
+        ret = get_new_name(dstpth, srcpth, current);
         if (ret <= 0)
             return ret;
+        if (renamed)
+        {
+            renamed = FALSE;            /* now it is the user's */
+            continue;
+        }
 
         /*
          * if it's not move via rename, and the destination path has not
@@ -803,7 +963,7 @@ static WORD d_dofileren(char *oldname, char *newname, BOOL is_folder)
          * we cannot rename because the file/folder exists, so
          * prompt for new name
          */
-        ret = get_new_name(newname);
+        ret = get_new_name(newname, oldname, filename_start(oldname));
 
         /* user clicked stop or skip */
         if (ret <= 0)
@@ -875,7 +1035,8 @@ WORD dir_op(WORD op, WORD icontype, PNODE *pspath, char *pdst_path, DIRCOUNT *co
     WORD more, confirm;
     char *ptmpsrc, *ptmpdst, *psrc_path = pspath->p_spec;
     LONG lavail;
-    char srcpth[MAXPATHLEN], dstpth[MAXPATHLEN];
+    char srcpth[LEN_DPATH], dstpth[LEN_DPATH];
+    BOOL renamed = FALSE;
 
     desk_busy_on();
 
@@ -987,6 +1148,40 @@ WORD dir_op(WORD op, WORD icontype, PNODE *pspath, char *pdst_path, DIRCOUNT *co
         if ((op == OP_COPY) || (op == OP_MOVE) || (op == OP_RENAME))
             strcpy(dstpth, pdst_path);
 
+        if (path_len(srcpth, pf->f_name) >= LEN_DPATH)
+        {
+            fun_alert(1, STFO8DEE);
+            break;
+        }
+
+#if CONF_DESK_LONGNAMES
+        /*
+         * a link to a folder: delete & rename the link itself.  it can be
+         * copied (that copies what is in the folder), but not moved to
+         * another drive.
+         */
+        if ((pf->f_attr & (FA_SUBDIR|FA_LINK)) == (FA_SUBDIR|FA_LINK))
+        {
+            if (op == OP_COUNT)
+                G.g_nfiles++;
+            if (op == OP_MOVE)
+                illegal_op_msg();
+            if (op == OP_DELETE)
+            {
+                add_fname(srcpth, pf->f_name);
+                more = d_dofdel(srcpth);
+            }
+            if (op == OP_RENAME)
+            {
+                add_fname(srcpth, pf->f_name);
+                add_fname(dstpth, pf->f_name);
+                more = d_dofileren(srcpth, dstpth, FALSE);
+            }
+            if (op != OP_COPY)
+                continue;
+        }
+#endif
+
         /*
          * handle folder
          */
@@ -995,14 +1190,14 @@ WORD dir_op(WORD op, WORD icontype, PNODE *pspath, char *pdst_path, DIRCOUNT *co
             add_path(srcpth, pf->f_name);
             if ((op == OP_COPY) || (op == OP_MOVE) || (op == OP_RENAME))
             {
-                add_fname(dstpth, pf->f_name);
+                renamed = dest_name(dstpth, pf->f_name);
                 if (source_is_parent(srcpth,dstpth))
                 {
                     if (fun_alert(1, STILLDIR) == 1)    /* Skip */
                         continue;
                     break;                              /* Abort */
                 }
-                more = output_path(op,srcpth,dstpth);
+                more = output_path(op,srcpth,dstpth,pf->f_name,renamed);
             }
 
             if (more > 0)   /* no conflict, or user said OK */
@@ -1036,9 +1231,10 @@ WORD dir_op(WORD op, WORD icontype, PNODE *pspath, char *pdst_path, DIRCOUNT *co
         case OP_COPY:
         case OP_MOVE:
         case OP_RENAME:
-            ptmpdst = add_fname(dstpth, pf->f_name);
+            ptmpdst = filename_start(dstpth);
+            renamed = dest_name(dstpth, pf->f_name);
             more = (op==OP_RENAME) ? d_dofileren(srcpth,dstpth,FALSE) :
-                    d_dofcopy(srcpth, dstpth, pf->f_time, pf->f_date, pf->f_attr);
+                    d_dofcopy(srcpth, dstpth, pf->f_time, pf->f_date, pf->f_attr, renamed);
             set_all_files(ptmpdst); /* restore original dest path */
             /* if moving, delete original only if copy was ok */
             if ((op == OP_MOVE) && (more > 0))

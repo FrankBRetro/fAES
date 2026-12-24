@@ -374,7 +374,7 @@ static void gr_drgplns(WORD in_mx, WORD in_my, GRECT *pc,
 static WORD act_chkobj(OBJECT *tree, WORD root, WORD obj, WORD mx, WORD my, WORD w, WORD h)
 {
     ICONBLK *ib;
-    WORD    view, ox, oy, icon;
+    WORD    view, ox, oy;
     GRECT   t, m;
 
     ox = tree[root].ob_x + tree[obj].ob_x;
@@ -384,7 +384,7 @@ static WORD act_chkobj(OBJECT *tree, WORD root, WORD obj, WORD mx, WORD my, WORD
     switch(view)
     {
     case V_TEXT:
-        r_set(&t, ox, oy, LEN_FNODE * gl_wchar, gl_hchar);
+        r_set(&t, ox, oy, tree[obj].ob_width, gl_hchar);
         r_set(&m, mx, my, w, h);
         if (!rc_intersect(&t, &m))
             return root;
@@ -392,8 +392,7 @@ static WORD act_chkobj(OBJECT *tree, WORD root, WORD obj, WORD mx, WORD my, WORD
     case V_ICON:
         r_set(&t, mx - ox, my - oy, w, h);
         r_set(&m, mx - ox, my - oy, w, h);
-        icon = G.g_screeninfo[obj].u.icon.index;
-        ib = &G.g_iblist[icon];
+        ib = &G.g_screeninfo[obj].u.icon.block;
         if (!rc_intersect((GRECT *)&ib->ib_xtext, &t))
         {
             if (!rc_intersect((GRECT *)&ib->ib_xicon, &m))

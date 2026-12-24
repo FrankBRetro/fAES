@@ -35,8 +35,12 @@
 #include "deskwin.h"
 #include "deskrsrc.h"
 #include "desksupp.h"
+#include "gembind.h"
 
 #include "string.h"
+
+
+#define MAX_FNODEMEM    (256*1024L) /* with other programs running */
 
 
 /*
@@ -48,7 +52,7 @@ static void fl_free(PNODE *pn)
         dos_free(pn->p_fbase);
 
     pn->p_fbase = pn->p_flist = NULL;
-    pn->p_count = 0;
+    pn->p_count = pn->p_longest = 0;
     pn->p_size = 0L;
 }
 
@@ -89,6 +93,37 @@ PNODE *pn_open(char *pathname, WNODE *pw)
 }
 
 
+#if CONF_DESK_LONGNAMES
+static WORD name_comp(const char *p1, const char *p2)
+{
+    const char *s1 = p1, *s2 = p2;
+    WORD c1, c2;
+
+    do      /* a is the same as A, unless there is no other difference */
+    {
+        c1 = toupper((UBYTE)*s1++);
+        c2 = toupper((UBYTE)*s2++);
+    } while(c1 && (c1 == c2));
+
+    return (c1 != c2) ? c1 - c2 : strcmp(p1, p2);
+}
+
+static const char *extension(const char *name)
+{
+    const char *p, *ext = NULL;
+
+    for (p = name; *p; p++)
+        if (*p == '.')
+            ext = p;
+
+    return ext ? ext : p;
+}
+#else
+#define name_comp(p1,p2)    strcmp(p1,p2)
+#define extension(name)     scasb(name,'.')
+#endif
+
+
 /*
  *  Compare file nodes pf1 & pf2, using:
  *      (1) a field determined by 'which'
@@ -115,7 +150,7 @@ static LONG pn_fcomp(FNODE *pf1, FNODE *pf2, WORD which)
         chk = (LONG)pf2->f_size - (LONG)pf1->f_size;
         break;
     case S_TYPE:
-        chk = strcmp(scasb(ps1,'.'),scasb(ps2,'.'));
+        chk = name_comp(extension(ps1),extension(ps2));
         break;
     case S_NSRT:
         chk = (LONG)pf1->f_seq - (LONG)pf2->f_seq;  /* low seq #s sort first */
@@ -124,7 +159,7 @@ static LONG pn_fcomp(FNODE *pf1, FNODE *pf2, WORD which)
     if (chk)
         return chk;
 
-    return strcmp(ps1,ps2); /* always the last test (the only test if S_NAME) */
+    return name_comp(ps1,ps2);  /* always the last test (the only test if S_NAME) */
 }
 
 
@@ -226,27 +261,36 @@ FNODE *pn_sort(PNODE *pn)
  */
 WORD pn_active(PNODE *pn, BOOL include_folders)
 {
-    DTA *dtasave;
+    DIRSCAN *ds;
     FNODE *fn, *prev;
-    LONG maxmem, maxcount, size = 0L;
-    WORD count, ret;
+    LONG maxmem, size = 0L, len;
+    WORD count = 0, longest = 0, ret;
+    char *names;                    /* names are stored from the end downwards */
+    BOOL full = FALSE;
 #if CONF_WITH_FILEMASK
-    char search[MAXPATHLEN];
+    char search[LEN_DPATH];
     char *match;
 #endif
 
     fl_free(pn);                    /* free any existing filenodes */
 
-    maxmem = dos_avail_anyram();    /* allocate max possible memory */
-    maxcount = maxmem / sizeof(FNODE);
-    if (maxcount)
+    ds = dos_alloc_anyram(sizeof(DIRSCAN));
+    if (!ds)
+        return ENSMEM;
+
+    maxmem = dos_avail_anyram() & ~3L;  /* allocate max possible memory */
+#if CONF_DESK_LONGNAMES
+    if (((WORD)global[1] == -1) && (maxmem > MAX_FNODEMEM))
+        maxmem = MAX_FNODEMEM;      /* there are others that need some, too */
+#endif
+    if (maxmem > sizeof(FNODE))
         pn->p_fbase = dos_alloc_anyram(maxmem);
+    if (!pn->p_fbase)
+        maxmem = 0L;
 
     fn = pn->p_fbase;
+    names = (char *)fn + maxmem;
     prev = (FNODE *)&pn->p_flist;   /* assumes fnode link is at start of fnode */
-
-    dtasave = dos_gdta();           /* so we can preserve it */
-    dos_sdta(&G.g_wdta);
 
 #if CONF_WITH_FILEMASK
     strcpy(search, pn->p_spec);
@@ -256,27 +300,59 @@ WORD pn_active(PNODE *pn, BOOL include_folders)
     if (include_folders)                /* match all folders? */
         del_fname(search);              /* yes - change search filespec to *.* */
     match = filename_start(pn->p_spec); /* the match filespec is always unaltered */
-    for (ret = dos_sfirst(search, pn->p_attr), count = 0; (ret == 0) && (count < maxcount); ret = dos_snext())
+    for (ret = dir_first(ds, search, pn->p_attr); ret == 0; ret = dir_next(ds))
     {
-        if (G.g_wdta.d_attrib != FA_SUBDIR) /* skip *files* that don't match */
-            if (!wildcmp(match, G.g_wdta.d_fname))
+        if (!(ds->dta.d_attrib & FA_SUBDIR))    /* skip *files* that don't match */
+            if (!name_match(match, ds->name))
                 continue;
 #else
-    for (ret = dos_sfirst(pn->p_spec,pn->p_attr), count = 0; (ret == 0) && (count < maxcount); ret = dos_snext())
+    for (ret = dir_first(ds, pn->p_spec, pn->p_attr); ret == 0; ret = dir_next(ds))
     {
 #endif
-        if (G.g_wdta.d_fname[0] == '.') /* skip "." & ".." entries */
+        if (ds->name[0] == '.')     /* hidden, on a drive with long names */
             continue;
+
+        /* the name, with the label after it if it is long */
+        len = strlen(ds->name);
+        names -= len + 1;
+        if (len > LEN_LABEL)
+            names -= MAX_LABEL + 1;
+        if (names < (char *)(fn+1))
+        {
+            full = TRUE;
+            break;
+        }
+        strcpy(names, ds->name);
+#if CONF_DESK_LONGNAMES
+        if (len > LEN_LABEL)
+            make_label(names+len+1, names, MAX_LABEL);
+#endif
+        if (len > longest)
+            longest = len;
+
         fn->f_selected = FALSE;
-        memcpy(&fn->f_attr, &G.g_wdta.d_attrib, 23);
+        fn->f_attr = ds->dta.d_attrib;
+        fn->f_time = ds->dta.d_time;
+        fn->f_date = ds->dta.d_date;
+        fn->f_size = ds->dta.d_length;
+        fn->f_name = names;
         fn->f_seq = count++;
         size += fn->f_size;
         prev->f_next = fn;      /* link fnodes */
         prev = fn++;
     }
+    if (full)
+    {
+        KDEBUG(("Not enough FNODEs for folder %s\n",pn->p_spec));
+        dir_close(ds);
+        ret = 0;
+        names = prev->f_name;   /* the last one that fitted */
+    }
+    dos_free(ds);
     prev->f_next = NULL;        /* terminate chain */
     pn->p_count = count;        /* & update pathnode */
     pn->p_size = size;
+    pn->p_longest = longest;
 
     if (count == 0)
     {
@@ -284,15 +360,18 @@ WORD pn_active(PNODE *pn, BOOL include_folders)
     }
     else
     {
-        dos_shrink(pn->p_fbase,count*sizeof(FNODE));
+        /* move the names down to where the fnodes end */
+        LONG delta = names - (char *)fn;
+        FNODE *pf;
+
+        len = (char *)pn->p_fbase + maxmem - names;
+        memmove(fn, names, len);
+        for (pf = pn->p_fbase; pf < fn; pf++)
+            pf->f_name -= delta;
+        len = (char *)fn + len - (char *)pn->p_fbase;
+        dos_shrink(pn->p_fbase, (len + 3) & ~3L);
         pn->p_flist = pn_sort(pn);
     }
-
-    /* check if enough FNODEs were available */
-    if (count >= maxcount)
-        KDEBUG(("Not enough FNODEs for folder %s\n",pn->p_spec));
-
-    dos_sdta(dtasave);          /* restore original DTA for neatness */
 
     return ((ret==ENMFIL) || (ret==EFILNF)) ? 0 : ret;
 }

@@ -41,6 +41,7 @@
 #include "deskrsrc.h"
 #include "deskmain.h"
 #include "deskinf.h"
+#include "desklong.h"
 
 
 #define SPACE 0x20
@@ -59,6 +60,33 @@
 #else
 #define INITIAL_ICON_STATE  WHITEBAK
 #endif
+
+#if CONF_DESK_LONGNAMES
+static WORD full_width;     /* of the work area of a window as wide as the desktop */
+
+/*
+ *  How many pixels wider must an item be, because of long names in the folder?
+ */
+static WORD name_width(WNODE *pw)
+{
+    WORD n, room;
+
+    if (G.g_iview == V_ICON)
+    {
+        n = min(pw->w_pnode.p_longest, MAX_LABEL) - LEN_LABEL;
+        return (n > 0) ? n * gl_wschar : 0;
+    }
+
+    n = min(pw->w_pnode.p_longest, MAX_NAMECOLS) - LEN_LABEL;
+    room = (full_width - G.g_iwspc) / gl_wchar;
+    n = min(n, room);
+
+    return (n > 0) ? n * gl_wchar : 0;
+}
+#else
+#define name_width(pw)  0
+#endif
+
 
 void win_view(void)
 {
@@ -94,6 +122,9 @@ void win_view(void)
 
     wind_calc_grect(1, WINDOW_STYLE, &G.g_desk, &t);
     G.g_icols = max(1, t.g_w / G.g_iwspc);
+#if CONF_DESK_LONGNAMES
+    full_width = t.g_w;
+#endif
     }
 #endif
 }
@@ -294,6 +325,14 @@ static void win_ocalc(WNODE *pwin, WORD wfit, WORD hfit, FNODE **ppstart)
 {
     FNODE *pf;
     WORD  start, cnt, w_space;
+#if CONF_WITH_SIZE_TO_FIT
+    WORD  icols = G.g_icols;
+
+#if CONF_DESK_LONGNAMES
+    if (pwin->w_xwidth)
+        icols = max(1, full_width / (G.g_iwspc + pwin->w_xwidth));
+#endif
+#endif
 
     if (wfit < 1)       /* this happens when displaying as text */
         wfit = 1;
@@ -325,8 +364,8 @@ static void win_ocalc(WNODE *pwin, WORD wfit, WORD hfit, FNODE **ppstart)
     }
     else
     {
-        pwin->w_vncol = min(cnt, G.g_icols);
-        pwin->w_vnrow = (cnt + G.g_icols - 1) / G.g_icols;
+        pwin->w_vncol = min(cnt, icols);
+        pwin->w_vnrow = (cnt + icols - 1) / icols;
     }
     if (pwin->w_vncol < 1)
         pwin->w_vncol = 1;
@@ -399,16 +438,20 @@ void win_bldview(WNODE *pwin, GRECT *r)
     WORD  i_index;
     WORD  xoff, yoff, wh, sl_size, sl_value;
     WORD  x, y, w, h;
+    WORD  iwspc;
 
     MAYBE_UNUSED(skipcnt);
 
     r_get(r, &x, &y, &w, &h);
 
+    pwin->w_xwidth = name_width(pwin);
+    iwspc = G.g_iwspc + pwin->w_xwidth;
+
     /* free all this window's kids and set size */
     obj_wfree(pwin->w_root, x, y, w, h);
 
     /* make pstart point at 1st file in current view */
-    win_ocalc(pwin, w/G.g_iwspc, h/G.g_ihspc, &pstart);
+    win_ocalc(pwin, w/iwspc, h/G.g_ihspc, &pstart);
 #if CONF_WITH_SIZE_TO_FIT
     o_wfit = min(pwin->w_pncol + 1, pwin->w_vncol - pwin->w_cvcol);
 #else
@@ -425,11 +468,11 @@ void win_bldview(WNODE *pwin, GRECT *r)
 
         /* calc offset */
         yoff = r_cnt * G.g_ihspc;
-        xoff = c_cnt * G.g_iwspc;
+        xoff = c_cnt * iwspc;
 
         /* allocate object */
         obid = obj_ialloc(pwin->w_root, xoff + G.g_iwint, yoff + G.g_ihint,
-                                 G.g_iwext, G.g_ihext);
+                                 G.g_iwext + pwin->w_xwidth, G.g_ihext);
         if (!obid)          /* can't allocate item object */
         {
             KDEBUG(("win_bldview(): can't create window item object\n"));
@@ -475,7 +518,9 @@ void win_bldview(WNODE *pwin, GRECT *r)
             si->u.icon.index = i_index;
             obj->ob_spec = (LONG)ib;
             memcpy(ib, &G.g_iblist[i_index], sizeof(ICONBLK));
-            ib->ib_ptext = pstart->f_name;
+            ib->ib_ptext = fnode_label(pstart);
+            ib->ib_xicon += pwin->w_xwidth / 2;
+            ib->ib_wtext += pwin->w_xwidth;
             if (anode)
                 ib->ib_char |= anode->a_letter;
             break;
@@ -590,7 +635,7 @@ static void win_blt(WNODE *pw, BOOL horizontal, WORD newcv)
             if (horizontal)
             {
                 sy = dy = 0;
-                sx = delcv * G.g_iwspc;
+                sx = delcv * (G.g_iwspc + pw->w_xwidth);
                 dx = 0;
                 wblt = c.g_w - sx;
                 hblt = c.g_h;

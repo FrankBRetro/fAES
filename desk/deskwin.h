@@ -35,6 +35,12 @@
  */
 #define LEN_FNODE   48
 
+/*
+ * and the most characters that a long name gets in this line, instead of
+ * the 12 that are included above
+ */
+#define MAX_NAMECOLS    40
+
 
 /*
  * the number of the object within G.g_screen[] that is the root
@@ -69,6 +75,7 @@ struct _windnode
         WORD            w_pnrow;                /* physical # of rows   */
         WORD            w_vncol;                /* virtual # of cols (iff not size-to-fit) */
         WORD            w_vnrow;                /* virtual # of rows    */
+        WORD            w_xwidth;               /* pixels that each item is wider, for long names */
         PNODE           w_pnode;                /* now embedded         */
         char            w_name[LEN_ZPATH+2];    /* allow for leading & trailing spaces */
 /*

@@ -10,6 +10,9 @@
 #ifndef _DESKPRO_H
 #define _DESKPRO_H
 
+#if CONF_DESK_LONGNAMES
+extern char *tail_name;
+#endif
 WORD pro_run(WORD isgraf, char *cmd, char *tail, WORD wh, WORD curr);
 
 #endif  /* _DESKPRO_H */

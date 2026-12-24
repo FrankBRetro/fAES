@@ -12,7 +12,11 @@
 #include "asmdefs.h"
 
 /* Desktop stack use can be estimated using CONF_DEBUG_DESK_STACK. */
+#ifdef CONF_DESK_STANDALONE
+#define DESKSTACKSIZE   6144    /* long names need more */
+#else
 #define DESKSTACKSIZE   2560    /* in bytes: must be multiple of 4 */
+#endif
 
         .globl  _deskstart
 #if CONF_DEBUG_DESK_STACK
@@ -20,6 +24,9 @@
 #endif
 
         .extern _deskmain
+#ifdef CONF_DESK_STANDALONE
+        .globl  _desk_pd
+#endif
 
         .text
 
@@ -28,6 +35,9 @@ _deskstart:
         movea.l a7,a5
         movea.l #deskustack,a7
         movea.l 4(a5),a5
+#ifdef CONF_DESK_STANDALONE
+        move.l  a5,_desk_pd             // our basepage
+#endif
 
         move.l  0xC(a5),d0
         add.l   0x14(a5),d0
@@ -59,6 +69,11 @@ restart:
         trap    #1                      // Pterm
 
 .bss
+
+#ifdef CONF_DESK_STANDALONE
+_desk_pd:
+        .ds.l   1
+#endif
 
 // Space for the Stack:
 _deskstackbottom:

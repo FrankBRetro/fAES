@@ -218,7 +218,7 @@ static char *fmt_size(ULONG size, BOOL wide, char *psize)
 }
 
 
-static WORD format_fnode(FNODE *pf, char *pfmt)
+static WORD format_fnode(FNODE *pf, char *pfmt, WORD cols)
 {
     char *pdst, *psrc;
     WORD i;
@@ -244,6 +244,20 @@ static WORD format_fnode(FNODE *pf, char *pfmt)
     if (wide)
         *pdst++ = ' ';
 
+#if CONF_DESK_LONGNAMES
+    /*
+     * in a window that has long names, or one that is not 8.3
+     */
+    if ((cols > 12) || !fits_83(pf->f_name))
+    {
+        make_label(pdst, pf->f_name, cols);
+        for (i = strlen(pdst); i < cols; i++)
+            pdst[i] = ' ';
+        pdst += cols;
+        goto size;
+    }
+#endif
+
     /*
      * name and extension
      */
@@ -263,6 +277,9 @@ static WORD format_fnode(FNODE *pf, char *pfmt)
     for ( ; i < 3; i++)
         *pdst++ = ' ';
 
+#if CONF_DESK_LONGNAMES
+size:
+#endif
     /*
      * size
      */
@@ -312,13 +329,14 @@ static WORD dr_fnode(UWORD last_state, UWORD curr_state, WORD x, WORD y,
             WORD w, WORD h, FNODE *fnode)
 {
     WORD len;
-    char temp[LEN_FNODE];
+    char temp[LEN_FNODE+MAX_NAMECOLS];
 
     if ((last_state ^ curr_state) & SELECTED)
         bb_fill(MD_XOR, FIS_SOLID, IP_SOLID, x, y, w, h);
     else
     {
-        len = format_fnode(fnode, temp);    /* convert to text */
+        /* convert to text; the name gets what the object is wider */
+        len = format_fnode(fnode, temp, w/gl_wchar - LEN_FNODE + 12);
         gsx_attr(TRUE, MD_TRANS, BLACK);
         expand_string(intin, temp);
         gsx_tblt(IBM, x, y, len);
@@ -510,9 +528,8 @@ WORD inf_file_folder(char *ppath, FNODE *pf)
     WORD nmidx, title, ret;
     BOOL more, changed = FALSE;
     char attr;
-    char srcpth[MAXPATHLEN];
-    char dstpth[MAXPATHLEN];
-    char poname[LEN_ZFNAME], pnname[LEN_ZFNAME];
+    char srcpth[LEN_DPATH];
+    char dstpth[LEN_DPATH];
     OBJECT *obj;
 
     tree = desk_rs_trees[ADFFINFO];
@@ -555,8 +572,8 @@ WORD inf_file_folder(char *ppath, FNODE *pf)
         inf_numset(tree,FFSIZE,pf->f_size);
     }
 
-    fmt_str(pf->f_name, poname);
-    inf_sset(tree, FFNAME, poname);
+    name_begin(tree, FFNAME, 0, ppath);
+    name_put(tree, FFNAME, pf->f_name);
     inf_dttm(tree, pf, FFDATE, FFTIME);
 
     /*
@@ -588,18 +605,20 @@ WORD inf_file_folder(char *ppath, FNODE *pf)
         inf_show(tree, ROOT);
         ret = inf_what(tree, FFSKIP);
         if (ret >= 0)       /* skip or cancel */
+        {
+            name_end();
             return ret;
+        }
 
         /*
          * user selected OK - we rename and/or change attributes
          */
         desk_busy_on();
 
-        inf_sget(tree, FFNAME, pnname);
-
-        /* unformat the strings */
-        unfmt_str(poname, srcpth+nmidx);
-        unfmt_str(pnname, dstpth+nmidx);
+        strcpy(srcpth+nmidx, pf->f_name);
+        name_get(tree, FFNAME, dstpth+nmidx);
+        if (dstpth[nmidx] == '\0')      /* a name there must be */
+            strcpy(dstpth+nmidx, pf->f_name);
 
         /*
          * if user has changed the attributes, tell DOS to change them
@@ -635,8 +654,7 @@ WORD inf_file_folder(char *ppath, FNODE *pf)
          */
         if (dos_rename(srcpth, dstpth) == 0)
         {
-            strcpy(pf->f_name, dstpth+nmidx);
-            changed = TRUE;
+            changed = TRUE;     /* the caller reads the folder again */
             break;
         }
 
@@ -647,6 +665,7 @@ WORD inf_file_folder(char *ppath, FNODE *pf)
             break;
     }
 
+    name_end();
     desk_busy_off();
 
     return changed ? -1 : 1;
@@ -666,7 +685,7 @@ WORD inf_disk(char dr_id)
     OBJECT *tree;
     LONG total, avail;
     WORD more;
-    char srcpth[MAXPATHLEN];
+    char srcpth[LEN_DPATH];
     char label[LEN_ZFNAME];
     char drive[2];
 

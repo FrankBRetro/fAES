@@ -1155,7 +1155,7 @@ static BOOL check_arrow_key(WORD thechar)
 static WORD process_funkey(WORD funkey)
 {
     ANODE *pa;
-    char pathname[MAXPATHLEN];
+    char pathname[LEN_DPATH];
     char *pfname;
 
     for (pa = G.g_ahead; pa; pa = pa->a_next)

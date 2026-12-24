@@ -368,27 +368,25 @@ void do_wfull(WORD wh)
 /*
  *  test if specified file exists
  *
- *  returns ptr to DTA if it exists, else NULL
+ *  returns ptr to DTA (without the name) if it exists, else NULL
  */
 static DTA *file_exists(char *path, char *name)
 {
-    DTA *dta;
+    static DIRSCAN ds;
     WORD rc;
-    char fullname[MAXPATHLEN];
+    char fullname[LEN_DPATH];
 
     desk_busy_on();     /* display busy, in case we're on a slow drive (floppy) */
 
     strcpy(fullname, path);
     if (name)
         strcpy(filename_start(fullname),name);
-    dta = dos_gdta();
-    dos_sdta(&G.g_wdta);
-    rc = dos_sfirst(fullname, ALLFILES);
-    dos_sdta(dta);
+    rc = dir_first(&ds, fullname, ALLFILES);
+    dir_close(&ds);
 
     desk_busy_off();
 
-    return rc ? NULL : &G.g_wdta;
+    return rc ? NULL : &ds.dta;
 }
 
 
@@ -400,7 +398,7 @@ void remove_locate_shortcut(WORD curr)
 {
     WORD rc, button;
     ANODE *pa;
-    char path[MAXPATHLEN];
+    char path[LEN_DPATH];
     char fname[LEN_ZFNAME], *p;
 
     pa = app_afind_by_id(curr);
@@ -866,7 +864,7 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
     WORD ret;
     WORD isgraf, isparm, installed_datafile;
     char *ptail, *p;
-    char app_path[MAXPATHLEN];
+    char app_path[LEN_DPATH];
 
 #if CONF_WITH_DESKTOP_SHORTCUTS
     /*
@@ -968,6 +966,9 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
             p = filename_start(p);
         }
         strcpy(p,pname);        /* the filename always goes on the end */
+#if CONF_DESK_LONGNAMES
+        tail_name = (pa->a_flags & AF_ISFULL) ? p - (filename_start(pathname) - pathname) : p;
+#endif
         return pro_run(isgraf, pa->a_pappl, G.g_work, G.g_cwin, curr);
     }
 
@@ -993,6 +994,9 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
              * so we already know the tail to pass
              */
             strcpy(ptail, tail);
+#if CONF_DESK_LONGNAMES
+            tail_name = ptail;
+#endif
         } else
 #endif
         if (isparm)
@@ -1016,6 +1020,9 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
     if (pa)
     {
         strcpy(ptail, app_path);
+#if CONF_DESK_LONGNAMES
+        tail_name = ptail;
+#endif
         KDEBUG(("Running default viewer %s: isgraf=%d, tail=%s\n",
                 pa->a_pappl,pa->a_flags&AF_ISCRYS,ptail));
         return pro_run(pa->a_flags&AF_ISCRYS, pa->a_pappl, G.g_work, G.g_cwin, curr);
@@ -1110,7 +1117,7 @@ void do_fopen(WNODE *pw, WORD curr, char *pathname, WORD allow_new_win)
 {
     GRECT t;
     WORD junk, keystate, new_win = FALSE;
-    char app_path[MAXPATHLEN];
+    char app_path[LEN_DPATH];
 
     wind_get_grect(pw->w_id, WF_WXYWH, &t);
 
@@ -1214,8 +1221,8 @@ WORD do_open(WNODE *pwin, WORD curr)
     WNODE *pw;
     FNODE *pf;
     BOOL isapp;
-    char pathname[MAXPATHLEN];
-    char filename[LEN_ZFNAME];
+    char pathname[LEN_DPATH];
+    char filename[LEN_DNAME];
 
     /*
      * if the icon is on the desktop, we get the ANODE from the item#;
@@ -1311,7 +1318,7 @@ WORD do_info(WORD curr)
     ANODE *pa;
     WNODE *pw;
     FNODE fn, *pf;
-    char pathname[MAXPATHLEN];
+    char pathname[LEN_DPATH];
     char *pathptr;
 
     MAYBE_UNUSED(fn);
@@ -1341,7 +1348,11 @@ WORD do_info(WORD curr)
                 }
 
                 pf = &fn;
-                memcpy(&pf->f_attr, &dta->d_attrib, 23);
+                pf->f_attr = dta->d_attrib;
+                pf->f_time = dta->d_time;
+                pf->f_date = dta->d_date;
+                pf->f_size = dta->d_length;
+                pf->f_name = filename_start(pa->a_pappl);
                 strcpy(pathname, pa->a_pappl);
                 del_fname(pathname);
                 pathptr = pathname;
