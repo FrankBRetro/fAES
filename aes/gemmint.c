@@ -1265,7 +1265,7 @@ LONG dos_exec(WORD mode, const char *pcspec, const char *pcmdln, const char *seg
         ret = dos_exec_raw(mode, pcspec, pcmdln, segenv);
         p->p_mntree = NULL;     /* the program's menu bar has gone with it */
         p->p_title[0] = '\0';
-        p->p_flags &= ~(AP_APTERM|AP_HADMENU);  /* and what it told us */
+        p->p_flags &= ~(AP_APTERM|AP_HADMENU|AP_LONGN);  /* and what it told us */
         return ret;
     }
 
@@ -1283,7 +1283,7 @@ LONG dos_exec(WORD mode, const char *pcspec, const char *pcmdln, const char *seg
     make_current(p);
     p->p_mntree = NULL;         /* the program's menu bar has gone with it */
     p->p_title[0] = '\0';
-    p->p_flags &= ~(AP_APTERM|AP_HADMENU);  /* and what it told us */
+    p->p_flags &= ~(AP_APTERM|AP_HADMENU|AP_LONGN);  /* and what it told us */
 
     return ret;
 }

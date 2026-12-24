@@ -641,6 +641,8 @@ typedef struct mform
 #define SHW_BROADCAST 7                     /* message to all processes */
 #define SHW_AESENV  8                       /* the AES environment */
 #define SHW_NEWMSG  9                       /* messages the caller understands */
+#define NM_APTERM   0x0001                  /*  understands AP_TERM */
+#define NM_LONGNAME 0x0100                  /*  fsel_input() may return long names: ours */
 #define SHW_AESMSG  10                      /* message to the AES */
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */
 #define SHW_XDIR    0x0400                  /* LONG[3]: default directory */

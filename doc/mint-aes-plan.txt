@@ -429,6 +429,35 @@ A click on the desktop makes its owner the active program (hctl_desktop()),
 as in MultiTOS.  A click on the only window of a program that had been
 switched away from did nothing: ob_order() of an only child emptied the list.
 
+Long names (24 December 2026, tests/fsel)
+A program that says shel_write(9, NM_LONGNAME = 0x0100 [| 1 for AP_TERM], ...)
+gets long names, in upper and lower case, from fsel_input() and
+fsel_exinput() on drives that have them.  Its buffers must then have 256 bytes
+each for the path and the name.  All other programs get 8.3 names as before.
+Only call it if the AES version (global[0]) is 0x0400 or more: tried without
+that, TOS 1.04 and 2.06 take the 9 for "start a program" and show an error
+when the caller ends (TOS 4.04 refuses it).  That goes for AP_TERM, too.
+Pdomain(1) cannot be the sign: MiNTLib calls it for every program, and many of
+those (MSTerm, for one) have 20 bytes or less for a name.
+A path with its name has 126 characters at most (MiNT's limit); names that
+would make it longer are not listed.
+The desktop (EMUDESK.PRG, desk/desklong.c) reads the drives whose Dpathconf()
+allows more than 12 characters with Dopendir()/Dreaddir(), all others and
+everything without MiNT with Fsfirst() as before; the desktop in the ROM has
+none of this (CONF_DESK_LONGNAMES).  Windows with long names have wider items
+(WNODE.w_xwidth); names that do not fit are shown with .. in them.  Dialogs
+with names get a long field while the drive has long names (name_begin()).
+Copying to a TOS drive makes 8.3 names (name_for()).  If such a file exists,
+it always asks, with a free name like LETTERN2.TXT filled in; never a ~.
+Links to folders are not followed when deleting, counting or searching.
+GEM programs get a file name with spaces in the ARGV way (run_with_name());
+TOS programs do not yet: the TOSRUN program only gets one line of text.
+sh_find() asks Fattrib() under MiNT, as Fsfirst() does not find long names.
+SpriNT cuts all names for TOS drives to 8.3 itself, and starts programs from
+drives of loaded file systems (both new, see sprtest name83 and ext2run).
+To do: long names for Search and Set file mask (8.3 fields; they do find long
+names), file selector calls of the desktop itself, TOS programs with spaces.
+
 Colour icons (24 December 2026, tests/cicon): a file whose last CICON says
 that more follow crashed rsrc_load(); Truecolor had the wrong colours (the
 values are the hardware's, not VDI pens) and tinted icons with a coloured

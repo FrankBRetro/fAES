@@ -30,6 +30,10 @@
 #include "optimize.h"
 #include "rectfunc.h"
 #include "gemerror.h"
+#include "gemmint.h"
+#include "geminit.h"
+#include "gempd.h"
+#include "aesvars.h"
 #include "gemobed.h"
 #include "string.h"
 #include "intmath.h"
@@ -43,8 +47,10 @@
 #define DRIVE_ROWS   9              /* (3 columns of buttons for the standard 26 drives) */
 
 #define LEN_FSNAME (LEN_ZFNAME+1)   /* includes leading flag byte & trailing nul */
-#define LEN_FSPATH  (LEN_ZPATH+4)   /* at least 3 bytes longer than max path */
+#define LEN_FSPATH  300             /* room for a path and a long name */
 #define LEN_FSWORK  (3*LEN_FSPATH)  /* total workarea length in fs_input() */
+#define MAX_FSPATH  126             /* the longest that MiNT takes */
+#define MAX_FSFILES 3000L           /* MiNT mode: don't take all the memory */
 
 static GRECT gl_rfs;
 
@@ -53,6 +59,141 @@ static const char gl_fsobj[4] = {FTITLE, FILEBOX, SCRLBAR, 0x0};
 static char *ad_fsnames;    /* holds filenames in currently-displayed directory */
 static LONG *g_fslist;      /* offsets of filenames within ad_fsnames */
 static LONG nm_files;       /* total number of slots in g_fslist[] */
+static LONG fs_size;        /* bytes at ad_fsnames */
+
+/*
+ * MiNT mode, long names: for programs that have said with shel_write(9)
+ * that they take them (AP_LONGN).  Their buffers must have LEN_LNAME bytes
+ * for the path and for the name.  (Pdomain(1) says nothing: MiNTLib calls it
+ * for every program, also for those with 13 bytes for a name.)
+ *
+ * The dialog is made wider where the screen has room for that; fs_long()
+ * prepares it and fs_short() puts everything back.
+ */
+#define LEN_LNAME   256
+#define LEN_LCOLS   80              /* a line of the dialog */
+#define MAX_EXTRA   30              /* columns that it gets wider */
+#define NM_LTED     (NM_NAMES+3)    /* TEDINFOs that are changed */
+
+typedef struct
+{
+    TEDINFO ted[NM_LTED];           /* as they were */
+    WORD    extra;                  /* columns added */
+    WORD    width;                  /* characters of a name in the list */
+    WORD    shift;                  /* the first one that is shown */
+    WORD    longest;                /* the longest name of the folder */
+    WORD    selwidth;               /* characters in the selection field */
+    char    line[NM_LTED][LEN_LCOLS];
+    char    tmplt[2][LEN_LCOLS];
+    char    name[LEN_LNAME];        /* the selected name */
+    char    shown[LEN_LCOLS];       /* and what the field shows for it */
+    char    path[LEN_FSPATH];
+    struct
+    {
+        LONG index;
+        char name[LEN_LNAME];
+    } entry;                        /* for Dreaddir() */
+    UWORD   xattr[32];
+} FSLONG;
+
+static FSLONG *lf;                  /* NULL: 8.3 names */
+
+static const char fs_lobj[NM_LTED] =
+{
+    FSDIRECT, FSSELECT, FTITLE,
+    F1NAME, F2NAME, F3NAME, F4NAME, F5NAME, F6NAME, F7NAME, F8NAME, F9NAME
+};
+
+
+/* MiNT bindings, inline as in gemmint.c */
+static __inline__ LONG Dopendir(const char *name, WORD flag)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.w  %2,-(sp)\n\t"
+        "move.l  %1,-(sp)\n\t"
+        "move.w  #0x128,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #8,sp"
+         : "=r"(retval)
+         : "r"(name), "r"(flag)
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
+static __inline__ LONG Dreaddir(WORD len, LONG handle, void *buf)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.l  %3,-(sp)\n\t"
+        "move.l  %2,-(sp)\n\t"
+        "move.w  %1,-(sp)\n\t"
+        "move.w  #0x129,-(sp)\n\t"
+        "trap    #1\n\t"
+        "lea     12(sp),sp"
+         : "=r"(retval)
+         : "r"(len), "r"(handle), "r"(buf)
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
+static __inline__ LONG Dclosedir(LONG handle)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.l  %1,-(sp)\n\t"
+        "move.w  #0x12b,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #6,sp"
+         : "=r"(retval)
+         : "r"(handle)
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
+static __inline__ LONG Fxattr(WORD flag, const char *name, void *xattr)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.l  %3,-(sp)\n\t"
+        "move.l  %2,-(sp)\n\t"
+        "move.w  %1,-(sp)\n\t"
+        "move.w  #0x12c,-(sp)\n\t"
+        "trap    #1\n\t"
+        "lea     12(sp),sp"
+         : "=r"(retval)
+         : "r"(flag), "r"(name), "r"(xattr)
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
+static __inline__ LONG Dpathconf(const char *name, WORD mode)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.w  %2,-(sp)\n\t"
+        "move.l  %1,-(sp)\n\t"
+        "move.w  #0x124,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #8,sp"
+         : "=r"(retval)
+         : "r"(name), "r"(mode)
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
+#define DP_NAMEMAX  3
+#define DIR_ERROR(h)    (((h) & 0xff000000L) == 0xff000000L)
 
 
 /*
@@ -244,19 +385,109 @@ static char *fs_pspec(char *pstr, char *pend)
  */
 static WORD fs_comp(char *name1, char *name2)
 {
-    return strcmp(name1, name2);
+    WORD c1, c2;
+
+    if (!lf)
+        return strcmp(name1, name2);
+
+    do                              /* long names: a is the same as A */
+    {
+        c1 = toupper((UBYTE)*name1++);
+        c2 = toupper((UBYTE)*name2++);
+    } while(c1 && (c1 == c2));
+
+    return c1 - c2;
 }
 
 
-static LONG fs_add(WORD thefile, LONG fs_index)
+static LONG fs_add(WORD thefile, LONG fs_index, const char *name, BOOL isfolder)
 {
     WORD len;
 
     g_fslist[thefile] = fs_index;
-    ad_fsnames[fs_index++] = (D.g_dta.d_attrib & FA_SUBDIR) ? 0x07 : ' ';
-    len = strlencpy(ad_fsnames+fs_index,D.g_dta.d_fname);
+    ad_fsnames[fs_index++] = isfolder ? 0x07 : ' ';
+    len = strlencpy(ad_fsnames+fs_index,name);
     fs_index += len + 1;
+    if (lf && (len > lf->longest))
+        lf->longest = len;
     return fs_index;
+}
+
+
+/*
+ *  Compare a long name with a mask: * is any number of characters, dots
+ *  too, and *.* is everything
+ */
+static BOOL fs_match(const char *mask, const char *name)
+{
+    if (!strcmp(mask, "*.*"))
+        return TRUE;
+
+    for ( ; *mask; mask++, name++)
+    {
+        if (*mask == '*')
+        {
+            for (mask++; ; name++)
+            {
+                if (fs_match(mask, name))
+                    return TRUE;
+                if (!*name)
+                    return FALSE;
+            }
+        }
+        if (!*name || ((*mask != '?') && (toupper((UBYTE)*mask) != toupper((UBYTE)*name))))
+            return FALSE;
+    }
+
+    return !*name;
+}
+
+
+/*
+ *  Read a folder of a drive with long names.  'path' ends where the name
+ *  has to go ('fname').  Returns ENMFIL at the end, like dos_snext(), or
+ *  an error; EINVFN if the drive has only 8.3 names.
+ */
+static WORD fs_readlong(char *path, char *fname, char *pspec, LONG *pfile)
+{
+    LONG handle, ret, fs_index = 0L, thefile = 0L;
+    char *name = lf->entry.name;
+    BOOL isfolder;
+
+    *fname = '\0';
+    if (Dpathconf(path, DP_NAMEMAX) <= 12)
+        return EINVFN;
+    handle = Dopendir(path, 0);
+    if (DIR_ERROR(handle))
+        return handle;
+
+    while((thefile < nm_files) && (fs_index < fs_size-LEN_LNAME-2))
+    {
+        ret = Dreaddir(sizeof(lf->entry), handle, &lf->entry);
+        if (ret == ENMFIL)
+            break;
+        if (ret)                    /* a name that is too long for us */
+        {
+            if (ret == ERANGE)
+                continue;
+            break;
+        }
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
+        if (fname - path + strlen(name) > MAX_FSPATH)
+            continue;               /* nobody could open it */
+        strcpy(fname, name);
+        isfolder = (Fxattr(0, path, lf->xattr) == 0) && ((lf->xattr[0] & 0xf000) == 0x4000);
+        if (isfolder || fs_match(pspec, name))
+        {
+            fs_index = fs_add(thefile, fs_index, name, isfolder);
+            thefile++;
+        }
+    }
+    Dclosedir(handle);
+    *pfile = thefile;
+
+    return ENMFIL;
 }
 
 
@@ -272,7 +503,7 @@ static WORD fs_active(char *ppath, char *pspec, WORD *pcount)
     WORD ret;
     LONG thefile, fs_index, temp;
     WORD i, j, gap;
-    char *fname, allpath[LEN_ZPATH+1];
+    char *fname, shortpath[LEN_ZPATH+1], *allpath = shortpath;
     DTA *user_dta;
 
     set_mouse_to_hourglass();
@@ -280,8 +511,19 @@ static WORD fs_active(char *ppath, char *pspec, WORD *pcount)
     thefile = 0L;
     fs_index = 0L;
 
+    if (lf)
+    {
+        allpath = lf->path;
+        lf->longest = lf->shift = 0;
+    }
     strcpy(allpath, ppath);         /* 'allpath' gets all files */
     fname = fs_pspec(allpath,NULL);
+    if (lf)
+    {
+        ret = fs_readlong(allpath, fname, pspec, &thefile);
+        if (ret != EINVFN)
+            goto sort;
+    }
     set_all_files(fname);
 
     user_dta = dos_gdta();          /* remember user's DTA */
@@ -301,15 +543,18 @@ static WORD fs_active(char *ppath, char *pspec, WORD *pcount)
         {
             if ((D.g_dta.d_attrib & FA_SUBDIR) || (wildcmp(pspec, D.g_dta.d_fname)))
             {
-                fs_index = fs_add(thefile, fs_index);
+                fs_index = fs_add(thefile, fs_index, D.g_dta.d_fname,
+                                    (D.g_dta.d_attrib & FA_SUBDIR) != 0);
                 thefile++;
             }
         }
         ret = dos_snext();
     }
 
-    *pcount = thefile;
     dos_sdta(user_dta);             /* restore user DTA */
+
+sort:
+    *pcount = thefile;
 
     /* sort files using shell sort from page 108 of K&R C Prog. Lang. */
     for (gap = thefile/2; gap > 0; gap /= 2)
@@ -358,6 +603,203 @@ static WORD fs_1scroll(WORD curr, WORD count, WORD touchob)
 
 
 /*
+ *  Long names: make a line of the list.  Names that are wider than the list
+ *  can be scrolled sideways, until their end is in sight; arrows say that
+ *  there is more.
+ */
+static void fs_line(char *line, const char *entry)
+{
+    WORD hidden = strlen(entry+1) - lf->width;
+    WORD shift = max(0, min(lf->shift, hidden));
+
+    *line++ = *entry++;
+    *line++ = ' ';
+    strlcpy(line, entry+shift, lf->width+1);
+    if (shift > 0)
+        line[0] = '\4';
+    if (hidden > shift)
+        line[lf->width-1] = '\3';
+}
+
+
+/*
+ *  Long names: the title of the list is the mask, with arrows to click on if
+ *  some names are wider than the list
+ */
+static void fs_title(const char *mask)
+{
+    char *p = lf->line[2];
+
+    if (lf->longest > lf->width)
+    {
+        *p++ = '\4';
+        *p++ = ' ';
+        p += strlencpy(p, mask);
+        *p++ = ' ';
+        *p++ = '\3';
+        *p = '\0';
+    }
+    else
+        strcpy(p, mask);
+}
+
+
+static void fs_format(OBJECT *tree, WORD currtop, WORD count);
+
+
+/*
+ *  Long names: a click on the left or right half of the title scrolls
+ *  sideways
+ */
+static void fs_sideways(OBJECT *tree, WORD mx, WORD curr, WORD count, WORD sel)
+{
+    WORD shift, step = lf->width / 2, most = lf->longest - lf->width;
+    GRECT t;
+
+    if (most <= 0)
+        return;
+    ob_actxywh(tree, FTITLE, &t);
+    shift = lf->shift + ((mx < t.g_x + t.g_w/2) ? -step : step);
+    shift = max(0, min(shift, most));
+    if (shift == lf->shift)
+        return;
+    lf->shift = shift;
+    fs_format(tree, curr, count);
+    if (sel)
+        (tree+F1NAME+sel-1)->ob_state = SELECTED;
+    ob_draw(tree, FILEBOX, MAX_DEPTH);
+}
+
+
+/*
+ *  Long names: show the selected name; one that is too long for the field
+ *  loses its middle.  See fs_getname().
+ */
+static void fs_putname(OBJECT *tree)
+{
+    TEDINFO *ted = (TEDINFO *)(tree+FSSELECT)->ob_spec;
+    WORD len = strlen(lf->name), w = lf->selwidth, head;
+
+    if (len > w)
+    {
+        head = (w - 3) / 2;
+        memcpy(lf->shown, lf->name, head);
+        strcpy(lf->shown+head, "...");
+        strcpy(lf->shown+head+3, lf->name+len-(w-3-head));
+    }
+    else
+        strcpy(lf->shown, lf->name);
+    strcpy(ted->te_ptext, lf->shown);
+}
+
+
+/*
+ *  ... and the name that is in the field, unless it has not been edited
+ */
+static char *fs_getname(char *field)
+{
+    return strcmp(field, lf->shown) ? field : lf->name;
+}
+
+
+/*
+ *  Prepare the dialog for long names
+ */
+static void fs_widen(OBJECT *tree, WORD extra, BOOL back)
+{
+    WORD w = extra * gl_wchar, c = gl_wchar, i;
+
+    if (back)
+    {
+        w = -w;
+        c = -c;
+    }
+
+    tree[ROOT].ob_width += w;
+    tree[FSDIRECT].ob_width += w;
+    tree[FSDRVTXT].ob_x += w;
+    tree[FSDRIVES].ob_x += w;
+    tree[FILEAREA].ob_width += w;
+    tree[FTITLE].ob_width += w;
+    tree[SCRLBAR].ob_x += w;
+    tree[FILEBOX].ob_width += w;
+    for (i = F1NAME; i <= F9NAME; i++)
+    {
+        tree[i].ob_x -= c;          /* the margins, too */
+        tree[i].ob_width += w + 2*c;
+    }
+    tree[FSCANCEL].ob_x += w;
+    ob_center(tree, &gl_rfs);
+}
+
+
+static void fs_long(OBJECT *tree)
+{
+    TEDINFO *ted;
+    WORD i, j, len;
+    char *p;
+
+    for (i = 0; i < NM_LTED; i++)
+    {
+        ted = (TEDINFO *)tree[(WORD)fs_lobj[i]].ob_spec;
+        lf->ted[i] = *ted;
+        ted->te_ptext = lf->line[i];
+    }
+
+    /* an even number, so that nothing is off by half a character */
+    lf->extra = (gl_width - tree[ROOT].ob_width) / gl_wchar - 2;
+    lf->extra = min(max(lf->extra, 0), MAX_EXTRA) & ~1;
+    fs_widen(tree, lf->extra, FALSE);
+    lf->width = tree[F1NAME].ob_width / gl_wchar - 2;
+
+    /* the path */
+    ted = (TEDINFO *)tree[FSDIRECT].ob_spec;
+    len = lf->ted[0].te_txtlen - 1 + lf->extra;
+    memset(lf->tmplt[0], '_', len);
+    lf->tmplt[0][len] = '\0';
+    ted->te_ptmplt = lf->tmplt[0];
+    ted->te_pvalid = "X";
+    ted->te_txtlen = ted->te_tmplen = len + 1;
+
+    /* the selection: up to where 'Drive:' starts */
+    ted = (TEDINFO *)tree[FSSELECT].ob_spec;
+    p = lf->tmplt[1];
+    strcpy(p, ted->te_ptmplt);
+    for (j = 0; p[j] && (p[j] != '_'); j++)
+        ;
+    lf->selwidth = (tree[FSDRVTXT].ob_x - tree[FSSELECT].ob_x) / gl_wchar - 1 - j;
+    memset(p+j, '_', lf->selwidth);
+    p[j+lf->selwidth] = '\0';
+    ted->te_ptmplt = p;
+    ted->te_pvalid = "X";
+    ted->te_txtlen = lf->selwidth + 1;
+    ted->te_tmplen = j + lf->selwidth + 1;
+    tree[FSSELECT].ob_width = (j + lf->selwidth) * gl_wchar;
+
+    for (i = 3; i < NM_LTED; i++)
+    {
+        ted = (TEDINFO *)tree[(WORD)fs_lobj[i]].ob_spec;
+        ted->te_txtlen = LEN_LCOLS;
+    }
+}
+
+
+static void fs_short(OBJECT *tree)
+{
+    WORD i;
+    TEDINFO *ted;
+
+    for (i = 0; i < NM_LTED; i++)
+    {
+        ted = (TEDINFO *)tree[(WORD)fs_lobj[i]].ob_spec;
+        *ted = lf->ted[i];
+    }
+    tree[FSSELECT].ob_width = (lf->ted[1].te_tmplen - 1) * gl_wchar;
+    fs_widen(tree, lf->extra, TRUE);
+}
+
+
+/*
  *  Routine to take the filenames that will appear in the window,
  *  based on the current scrolled position, and point at them
  *  with the sub-tree of G_STRINGs that makes up the window box.
@@ -376,6 +818,13 @@ static void fs_format(OBJECT *tree, WORD currtop, WORD count)
         if (i < cnt)
         {
             p = ad_fsnames + g_fslist[currtop+i];
+            if (lf)
+            {
+                fs_line(lf->line[3+i], p);
+                obj->ob_type = G_BOXTEXT;
+                obj->ob_state = NORMAL;
+                continue;
+            }
             fmt_str(p+1, name+1);       /* format file/folder name */
             name[0] = p[0];             /* copy file/folder indicator */
         }
@@ -385,7 +834,7 @@ static void fs_format(OBJECT *tree, WORD currtop, WORD count)
             name[1] = '\0';
         }
         inf_sset(treeptr, NAME_OFFSET+i, name);
-        obj->ob_type = G_FBOXTEXT;
+        obj->ob_type = lf ? G_BOXTEXT : G_FBOXTEXT;
         obj->ob_state = NORMAL;
     }
 
@@ -503,7 +952,10 @@ static WORD fs_newdir(char *fpath, char *pspec, OBJECT *tree, WORD *pcount)
 
     obj = tree + FTITLE;        /* update FTITLE with ptr to mask */
     tedinfo = (TEDINFO *)obj->ob_spec;
-    tedinfo->te_ptext = pspec;
+    if (lf)
+        fs_title(pspec);
+    else
+        tedinfo->te_ptext = pspec;
 
     ptmp = gl_fsobj;            /* redraw file selector objects */
     while(*ptmp)
@@ -618,10 +1070,11 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     OBJECT *tree;
     ULONG bitmask;
     char *ad_fpath, *ad_fname;
-    char *pstr;
+    char *pstr = NULL;
     GRECT pt;
     char *memblk, *locstr, *locold, *mask;
     char selname[LEN_FSNAME];
+    LONG size;
     OBJECT *obj;
     TEDINFO *tedinfo;
 
@@ -654,9 +1107,17 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
      *  mask
      */
     memblk = NULL;
-    nm_files = (dos_avail_anyram()-LEN_FSWORK) / (LEN_FSNAME+sizeof(char *));
+    lf = NULL;
+    size = LEN_FSWORK;
+    if (gl_mint && (rlr->p_flags & AP_LONGN))
+        size += sizeof(FSLONG);
+    fs_size = (size > LEN_FSWORK) ? 32 : LEN_FSNAME;    /* for each name, about */
+    nm_files = (dos_avail_anyram()-size) / (fs_size+sizeof(char *));
+    if (gl_mint)
+        nm_files = min(nm_files, MAX_FSFILES);
+    fs_size *= nm_files;
     if (nm_files >= NM_NAMES)
-        memblk = dos_alloc_anyram(nm_files*(LEN_FSNAME+sizeof(char *))+LEN_FSWORK);
+        memblk = dos_alloc_anyram(nm_files*sizeof(char *)+fs_size+size);
     if (!memblk)
     {
         fm_show(ALFSMEM, NULL, 1);
@@ -665,19 +1126,29 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
 
     g_fslist = (LONG *)memblk;
     ad_fsnames = (char *)(g_fslist+nm_files);
-    locstr = ad_fsnames + (nm_files * LEN_FSNAME);
+    locstr = ad_fsnames + fs_size;
     locold = locstr + LEN_FSPATH;
     mask = locold + LEN_FSPATH;
+    if (size > LEN_FSWORK)
+    {
+        lf = (FSLONG *)(mask + LEN_FSPATH);
+        bzero(lf, sizeof(FSLONG));
+    }
 
     strcpy(locstr, pipath);
     strcpy(locold,locstr);
 
     /* init strings in form */
     tree = rs_trees[FSELECTR];
+    if (lf)
+        fs_long(tree);
     obj = tree + FTITLE;
     tedinfo = (TEDINFO *)obj->ob_spec;
     set_mask(mask, locstr);             /* save caller's mask */
-    tedinfo->te_ptext = mask;           /*  & point title line at it */
+    if (lf)
+        fs_title(mask);
+    else
+        tedinfo->te_ptext = mask;       /*  & point title line at it */
 
     obj = tree + FSDIRECT;
     tedinfo = (TEDINFO *)obj->ob_spec;
@@ -687,8 +1158,16 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     obj = tree + FSSELECT;
     tedinfo = (TEDINFO *)obj->ob_spec;
     ad_fname = tedinfo->te_ptext;
-    fmt_str(pisel, selname);            /* selname[] is without dot */
-    inf_sset(tree, FSSELECT, selname);
+    if (lf)
+    {
+        strlcpy(lf->name, pisel, LEN_LNAME);
+        fs_putname(tree);
+    }
+    else
+    {
+        fmt_str(pisel, selname);        /* selname[] is without dot */
+        inf_sset(tree, FSSELECT, selname);
+    }
 
     obj = tree + FSTITLE;
     obj->ob_spec = pilabel ? (LONG)pilabel : (LONG)rs_str(ITEMSLCT);
@@ -775,6 +1254,10 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
         case FSCANCEL:
             cont = FALSE;
             break;
+        case FTITLE:
+            if (lf)
+                fs_sideways(tree, mx, curr, count, sel);
+            break;
         case FUPAROW:
         case FDNAROW:
             value = 1;
@@ -825,7 +1308,15 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
                 fs_sel(sel, SELECTED);
             }
             /* get string and see if file or folder */
-            inf_sget(tree, touchob, selname);
+            if (lf)
+            {
+                pstr = ad_fsnames + g_fslist[curr+fnum-1];
+                selname[0] = pstr[0];
+                if (selname[0] == ' ')
+                    strcpy(lf->name, pstr+1);
+            }
+            else
+                inf_sget(tree, touchob, selname);
             if (selname[0] == ' ')          /* a file was selected  */
             {                               /* copy to selection    */
                 newsel = TRUE;
@@ -834,8 +1325,17 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
             }
             else                            /* a folder was selected:  */
             {                               /* insert name before mask */
+                char *folder = pstr;        /* long names only */
+
                 pstr = fs_pspec(locstr, NULL);
-                unfmt_str(selname+1, pstr);
+                if (lf)
+                {
+                    if (pstr - locstr + strlen(folder+1) + strlen(mask) > MAX_FSPATH)
+                        break;
+                    strcpy(pstr, folder+1);
+                }
+                else
+                    unfmt_str(selname+1, pstr);
                 pstr += strlen(pstr);
                 *pstr++ = PATHSEP;
                 strcpy(pstr, mask);
@@ -899,13 +1399,18 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
             if (!error)                         /* if newlist is NOT due to an error, */
             {
                 selname[1] = '\0';              /* clear out the selection            */
+                if (lf)
+                    lf->name[0] = '\0';
                 newsel = TRUE;
             }
         }
 
         if (newsel)
         {
-            strcpy(ad_fname, selname + 1);
+            if (lf)
+                fs_putname(tree);
+            else
+                strcpy(ad_fname, selname + 1);
             ob_draw(tree, FSSELECT, MAX_DEPTH);
             if (!cont)
                 ob_change(tree, FSOK, SELECTED, TRUE);
@@ -918,14 +1423,22 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
 
     /* return path and file name to caller */
     strcpy(pipath, locstr);
-    unfmt_str(ad_fname, selname);
-    strcpy(pisel, selname);
+    if (lf)
+        strcpy(pisel, fs_getname(ad_fname));
+    else
+    {
+        unfmt_str(ad_fname, selname);
+        strcpy(pisel, selname);
+    }
 
     /* start the redraw */
     fm_dial(FMD_FINISH, &gl_rcenter, &gl_rfs);
 
     /* return exit button */
     *pbutton = inf_what(tree, FSOK);
+    if (lf)
+        fs_short(tree);
+    lf = NULL;
     dos_free(memblk);
 
     return TRUE;

@@ -519,10 +519,11 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
         return ret;
 
     case SHW_NEWMSG:
-        if (isgem & 1)
+        rlr->p_flags &= ~(AP_APTERM|AP_LONGN);
+        if (isgem & NM_APTERM)
             rlr->p_flags |= AP_APTERM;
-        else
-            rlr->p_flags &= ~AP_APTERM;
+        if (isgem & NM_LONGNAME)
+            rlr->p_flags |= AP_LONGN;
         return 1;
 
     case SHW_AESMSG:
@@ -792,6 +793,23 @@ static char *sh_path(char *src, char *dest, char *pname)
 
 
 /*
+ *  Is there such a file?  Under MiNT it can have a long name, which
+ *  Fsfirst() does not find.
+ */
+static BOOL file_there(char *path)
+{
+    LONG attr;
+
+    if (!gl_mint)
+        return dos_sfirst(path, FA_RO | FA_HIDDEN | FA_SYSTEM) == 0;
+
+    attr = dos_chmod(path, F_GETMOD, 0);
+
+    return (attr >= 0) && !(attr & (FA_SUBDIR | FA_VOL));
+}
+
+
+/*
  *  Routine to verify that a file is present.  Note that this routine
  *  tolerates the presence of wildcards in the filespec.
  *
@@ -823,7 +841,7 @@ static WORD findfile(char *pspec)
     {
         strcpy(D.g_work, rlr->p_appdir);
         strcat(D.g_work, pname);
-        if (dos_sfirst(D.g_work, FA_RO | FA_HIDDEN | FA_SYSTEM) == 0)   /* found */
+        if (file_there(D.g_work))   /* found */
         {
             strcpy(pspec, D.g_work);
             KDEBUG(("sh_find(1): returning pspec='%s'\n",pspec));
@@ -833,7 +851,7 @@ static WORD findfile(char *pspec)
 
     /* (2) search in the current directory */
     strcpy(D.g_work, pspec);
-    if (dos_sfirst(D.g_work, FA_RO | FA_HIDDEN | FA_SYSTEM) == 0)   /* found */
+    if (file_there(D.g_work))   /* found */
     {
         KDEBUG(("sh_find(2): returning pspec='%s'\n",pspec));
         return 1;
@@ -842,7 +860,7 @@ static WORD findfile(char *pspec)
     /* (3) search in the root directory of the current drive */
     D.g_work[0] = PATHSEP;
     strcpy(D.g_work+1, pname);
-    if (dos_sfirst(D.g_work, FA_RO | FA_HIDDEN | FA_SYSTEM) == 0)   /* found */
+    if (file_there(D.g_work))   /* found */
     {
         strcpy(pspec, D.g_work);
         KDEBUG(("sh_find(3): returning pspec='%s'\n",pspec));
@@ -864,7 +882,7 @@ static WORD findfile(char *pspec)
         path = sh_path(path, D.g_work, pname);
         if (!path)                  /* end of PATH= */
             break;
-        if (dos_sfirst(D.g_work, FA_RO | FA_HIDDEN | FA_SYSTEM) == 0)   /* found */
+        if (file_there(D.g_work))   /* found */
         {
             strcpy(pspec, D.g_work);
             KDEBUG(("sh_find(4): returning pspec='%s'\n",pspec));
