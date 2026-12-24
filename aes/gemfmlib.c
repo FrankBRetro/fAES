@@ -30,6 +30,7 @@
 #include "gemrslib.h"
 #include "geminput.h"
 #include "gemctrl.h"
+#include "gemmint.h"
 #include "gemoblib.h"
 #include "gemobjop.h"
 #include "gemgrlib.h"
@@ -40,6 +41,7 @@
 #include "geminit.h"
 #include "gemmnlib.h"
 #include "gemfmlib.h"
+#include "rectfunc.h"
 #include "scancode.h"
 
 
@@ -53,7 +55,7 @@ WORD     ml_ocnt;    /* Needs to be 0 initially! */
 
 
 /* Local variables: */
-static OBJECT   *ml_mnhold;
+OBJECT          *ml_mnhold; /* the menu bar, while fm_own() has it off */
 static GRECT    ml_ctrl;
 static AESPD    *ml_pmown;
 static char     alert_str[256]; /* must be long enough for longest alert in gem.rsc */
@@ -79,6 +81,34 @@ static const WORD ml_pwlv[] =
 
 
 
+/*
+ * MiNT mode: while one program has the mouse to itself (a dialog is open),
+ * others go on running.  What they do to the menu bar and the windows then must
+ * not take the mouse away from the dialog, nor switch the menus on: it
+ * is kept in ml_mnhold, ml_pmown and ml_ctrl until fm_own(FALSE).
+ */
+BOOL fm_modal(void)
+{
+    return gl_mint && (ml_ocnt > 0);
+}
+
+
+/* who gets the mouse when the dialog is over */
+void fm_setown(AESPD *p, const GRECT *pr)
+{
+    ml_pmown = p;
+    rc_copy(pr, &ml_ctrl);
+}
+
+
+/* process p has ended */
+void fm_gone(AESPD *p)
+{
+    if (fm_modal() && (ml_pmown == p))
+        ml_pmown = ctl_pd;
+}
+
+
 void fm_own(WORD beg_ownit)
 {
     if (beg_ownit)
@@ -101,6 +131,7 @@ void fm_own(WORD beg_ownit)
         {
             ct_chgown(ml_pmown, &ml_ctrl);
             gl_mntree = ml_mnhold;
+            wm_catchup();
         }
         wm_update(END_UPDATE);
     }

@@ -40,6 +40,7 @@
 #include "rectfunc.h"
 #include "gemmnlib.h"
 #include "gemmint.h"
+#include "gemfmlib.h"
 #include "gemqueue.h"
 #include "string.h"
 #include "intmath.h"
@@ -65,6 +66,13 @@
 
 GLOBAL OBJECT   *gl_mntree;
 GLOBAL AESPD    *gl_mnppd;
+
+/*
+ * MiNT mode: the active program, normally gl_mnppd.  A program that removes its
+ * menu bar to set another one stays the active one in between, although
+ * another program's menu bar is shown then.
+ */
+static AESPD    *mn_active;
 
 static AESPD    *desk_ppd[NUM_ACCS];
 static WORD     acc_display[NUM_ACCS];
@@ -202,7 +210,10 @@ void mn_switchto(AESPD *p)
 {
     AESPD *save;
 
-    if (!p->p_mntree || ((p == gl_mnppd) && (gl_mntree == p->p_mntree)))
+    if (!p->p_mntree)
+        return;
+    mn_active = p;
+    if ((p == gl_mnppd) && (mn_shown() == p->p_mntree))
         return;
 
     save = rlr;
@@ -953,6 +964,16 @@ WORD mn_do(WORD *ptitle, WORD *pitem)
  *  off so that this operation will be as fast as possible.  The
  *  global variable gl_mntree is also set or reset.
  */
+/*
+ *  The menu bar on the screen, or NULL.  During a dialog gl_mntree is NULL,
+ *  to switch the menus off (see fm_own()).
+ */
+OBJECT *mn_shown(void)
+{
+    return fm_modal() ? ml_mnhold : gl_mntree;
+}
+
+
 void mn_bar(OBJECT *tree, WORD showit)
 {
     AESPD   *p;
@@ -963,6 +984,7 @@ void mn_bar(OBJECT *tree, WORD showit)
     if (showit)
     {
         rlr->p_mntree = tree;
+        mn_active = p;
         gl_mnppd = p;
         gl_mntree = tree;
         menu_fixup();
@@ -974,9 +996,16 @@ void mn_bar(OBJECT *tree, WORD showit)
         /* ensure the separator line is drawn in black in replace mode */
         gsx_attr(FALSE, MD_REPLACE, BLACK);
         gsx_cline(0, gl_hbox - 1, gl_width - 1, gl_hbox - 1);
+        if (fm_modal())         /* menus stay off until the dialog is over */
+        {
+            ml_mnhold = tree;
+            gl_mntree = NULL;
+        }
     }
     else
     {
+        BOOL active = (mn_active == p);
+
         rlr->p_mntree = NULL;
         /*
          * MiNT mode: when the owner removes its menu bar (as programs do
@@ -985,8 +1014,14 @@ void mn_bar(OBJECT *tree, WORD showit)
          * when the program closed its windows first (mn_followtop()).
          */
         if (gl_mint && ((gl_mnppd != rlr) || mn_showother(rlr)))
+        {
+            if (active)
+                mn_active = p;
             return;
+        }
         gl_mntree = NULL;
+        if (fm_modal())
+            ml_mnhold = NULL;
         rc_copy(&gl_rmenu, &gl_ctwait.m_gr);
     }
 
@@ -1047,13 +1082,15 @@ BOOL mn_showother(AESPD *gone)
  *  program is the active one: as in MultiTOS, it is only remembered, and shown
  *  when the user switches to the program.  Not if this is its first one
  *  (it has just been started), or if its window is on top.
+ *  Nor if the active program has no menu bar at present: then the one shown is
+ *  only filling in.
  */
 BOOL mn_background(OBJECT *tree)
 {
     BOOL first = !(rlr->p_flags & AP_HADMENU);
 
     rlr->p_flags |= AP_HADMENU;
-    if (first || !gl_mntree || (gl_mnppd == rlr))
+    if (first || !mn_shown() || (gl_mnppd == rlr) || (mn_active != gl_mnppd))
         return FALSE;
     if ((gl_wtop != NIL) && (D.w_win[gl_wtop].w_owner == rlr))
         return FALSE;
@@ -1074,7 +1111,10 @@ void mn_followtop(void)
     if (gl_wtop == NIL)
         return;
     p = D.w_win[gl_wtop].w_owner;
-    if (!p || !p->p_mntree || ((p == gl_mnppd) && (gl_mntree == p->p_mntree)))
+    if (!p || !p->p_mntree)
+        return;
+    mn_active = p;
+    if ((p == gl_mnppd) && (mn_shown() == p->p_mntree))
         return;
 
     save = rlr;
@@ -1089,13 +1129,15 @@ void mn_handover(AESPD *gone)
     AESPD *save;
 
     gone->p_mntree = NULL;
-    if ((gl_mnppd != gone) || !gl_mntree)
-        return;
-
-    save = rlr;
-    rlr = gone;
-    mn_bar(NULL, FALSE);        /* shows another process's bar if there is one */
-    rlr = save;
+    if ((gl_mnppd == gone) && mn_shown())
+    {
+        save = rlr;
+        rlr = gone;
+        mn_bar(NULL, FALSE);    /* shows another process's bar if there is one */
+        rlr = save;
+    }
+    if (mn_active == gone)
+        mn_active = gl_mnppd;
 }
 
 

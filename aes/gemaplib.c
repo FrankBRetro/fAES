@@ -429,6 +429,7 @@ void ap_cleanup(AESPD *p)
 
     mn_handover(p);
     mn_unregister();
+    fm_gone(p);
 
     if (gl_mowner == p)
     {

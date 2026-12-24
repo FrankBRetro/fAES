@@ -232,6 +232,8 @@ EVSPEC acancel(EVSPEC m)
             else
             {
                 q->e_nextp = p->e_nextp;
+                if (p->e_mask & MU_BUTTON)
+                    cancel_button(p->e_parm);
                 takeoff(p);
                 rlr->p_evwait &= ~p->e_mask;
                 p = q;              /* continue traversal    */

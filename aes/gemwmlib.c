@@ -59,6 +59,7 @@ GLOBAL WORD     gl_wtop;
  * w_idle is NIL.
  */
 static WORD     w_idle;
+static BOOL     w_late;     /* wm_sleep(), wm_wake() during a dialog: not drawn yet */
 GLOBAL OBJECT   *gl_awind;
 
 static OBJECT *gl_newdesk;      /* current desktop background pattern */
@@ -342,6 +343,13 @@ void w_setactive(void)
     {                       /* the mouse whoever's it is over        */
         rc_copy(&gl_rzero, &d);
         ppd = gl_mnppd;
+    }
+
+    if (fm_modal())         /* not before the dialog is over */
+    {
+        if (ppd != NULL)
+            fm_setown(ppd, &d);
+        return;
     }
 
     /* BUGFIX 2.1: don't chg own if null */
@@ -1082,6 +1090,16 @@ WORD wm_highest(AESPD *p)
 }
 
 
+/* the highest window has become active or inactive: not over a dialog */
+static void draw_top(WORD wh)
+{
+    if (fm_modal())
+        w_late = TRUE;
+    else
+        w_cpwalk(wh, 0, MAX_DEPTH, TRUE);
+}
+
+
 /*
  * MiNT mode: the active program has changed, and has no window: the
  * highest window is not active any more.  Returns its handle if it was,
@@ -1095,7 +1113,7 @@ WORD wm_sleep(void)
     {
         gl_wtop = NIL;
         w_idle = wh;
-        w_cpwalk(wh, 0, MAX_DEPTH, TRUE);
+        draw_top(wh);
     }
     w_setactive();
 
@@ -1112,7 +1130,18 @@ void wm_wake(void)
     gl_wtop = w_idle;
     w_idle = NIL;
     w_setactive();
-    w_cpwalk(gl_wtop, 0, MAX_DEPTH, TRUE);
+    draw_top(gl_wtop);
+}
+
+
+/* MiNT mode: a dialog is over (fm_own()) */
+void wm_catchup(void)
+{
+    if (!w_late)
+        return;
+
+    w_late = FALSE;
+    w_cpwalk((w_idle != NIL) ? w_idle : gl_wtop, 0, MAX_DEPTH, TRUE);
 }
 
 
@@ -1372,6 +1401,7 @@ void wm_init(void)
     /* init global variables */
     gl_wtop = NIL;
     w_idle = NIL;
+    w_late = FALSE;
     gl_wtree = W_TREE;
     gl_awind = W_ACTIVE;
     gl_newdesk = NULL;

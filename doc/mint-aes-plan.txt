@@ -435,6 +435,26 @@ resolution, MiNT 1.04, real machines.  Memory: the resource is there
 twice (constant and working copy).
 
 
+24 December, after the first run on the user's Mac (TOS 2.06, SpriNT):
+
+ - Lock-up after closing a desktop dialog: the desktop called graf_rubbox()
+   when the button was already down again in another program's window.  The
+   release only went to that window's owner, so graf_rubbox() waited for ever,
+   holding wind_update().  Now bchange() tells everyone who waits for the
+   button that it is up.
+ - A cancelled wait for a double click is taken off gl_bpend
+   (cancel_button()); before, all clicks came late after a while.
+ - A window opened or closed while a dialog is up is made active after it, and
+   the menu bar stays off until then (fm_modal(), wm_catchup()), as in MultiTOS.
+ - A program stays the active one after menu_bar(0) (mn_active).
+ - Resolution from EMUDESK.INF on the Falcon (falcon_mode() in aesext.c).  Tried
+   at boot: Falcon RGB 16, 256 and 65536 colours, VGA 16 and 256, STE low,
+   TT 640x480 and 320x480.  Not tried: changing it from the running desktop.
+ - AESUI has two more tests: 'd' (dialogs) and 'l' (the lock-up).
+ - Falcon TOS 4.04, TT 3.06, STE 1.62, ST 1.04: AESUI 42, AESMT 26, AESCONF 68,
+   none failed.  From ROM (STE): AESUI 42, AESMT 26.
+
+
 Phases (each ends with AESCONF and AESBENCH runs)
 -------------------------------------------------
 

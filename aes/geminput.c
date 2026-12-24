@@ -28,6 +28,8 @@
 #include "gemmnlib.h"
 #include "gemaplib.h"
 #include "geminit.h"
+#include "gempd.h"
+#include "gemmint.h"
 #include "gemevlib.h"
 #include "gemwmlib.h"
 #include "gemasync.h"
@@ -329,6 +331,8 @@ void bchange(LONG fdata)
 {
     WORD new = HIWORD(fdata);
     WORD clicks = LOWORD(fdata);
+    WORD i;
+    AESPD *p;
 
     /* see if this button event causes an ownership change to or from ctrlmgr */
     if (!gl_ctmown && (new == MB_DOWN) && (button == 0))
@@ -342,6 +346,23 @@ void bchange(LONG fdata)
     button = new;
     mclick = clicks;
     post_button(gl_mowner, button, clicks);
+
+    /*
+     * MiNT mode: tell the others who wait for the button to come up, too.
+     * A program may call graf_rubbox() etc. for a click when the button is
+     * down again already, in a window of another program: it would never
+     * get to know, and keep the screen locked.  (Had it asked now, abutton()
+     * would have told it.)
+     */
+    if (gl_mint && !button)
+    {
+        for (i = 0; i < totpds; i++)
+        {
+            p = pd_index(i);
+            if ((p != gl_mowner) && p->p_cda->c_bsleep)
+                post_button(p, button, 1);
+        }
+    }
 }
 
 
@@ -562,6 +583,20 @@ void abutton(EVB *e, LONG p)
         e->e_parm = p;
         evinsert(e, &rlr->p_cda->c_bsleep);
     }
+}
+
+
+/*
+ *  A button event is cancelled (another event came first): if it was for
+ *  more than one click, there is one less who cares.  Otherwise b_click()
+ *  would for ever hold back each click to see if there is a second one.
+ */
+void cancel_button(LONG p)
+{
+    WORD bclicks = LOBYTE(HIWORD(p));
+
+    if ((bclicks > 1) && (gl_bpend > 0))
+        gl_bpend--;
 }
 
 

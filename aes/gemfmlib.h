@@ -11,6 +11,11 @@
 #define GEMFMLIB_H
 
 extern WORD   ml_ocnt;
+extern OBJECT *ml_mnhold;
+
+BOOL fm_modal(void);
+void fm_setown(AESPD *p, const GRECT *pr);
+void fm_gone(AESPD *p);
 
 
 void fm_own(WORD beg_ownit);

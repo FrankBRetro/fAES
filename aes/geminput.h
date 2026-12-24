@@ -43,6 +43,7 @@ void mchange(LONG fdata);
 void akbin(EVB *e);
 void adelay(EVB *e, LONG c);
 void abutton(EVB *e, LONG p);
+void cancel_button(LONG p);
 void amouse(EVB *e, LONG pmo);
 
 

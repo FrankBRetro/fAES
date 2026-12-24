@@ -108,6 +108,7 @@ typedef struct {
 #define MT_WIN      0x4d43      /* player: open (1) or close (0) a window */
 #define MT_QUIT     0x4d44
 #define MT_ACK      0x4d45
+#define MT_LATE     0x4d46      /* player: graf_rubbox() in a second */
 
 /* ---- shared by both copies --------------------------------------------- */
 
@@ -121,6 +122,7 @@ static struct shared {
     volatile WORD lowfirst;     /* appl_tplay() values: x, state in the low word */
     WORD parent;
     WORD win;                   /* the player's window */
+    WORD meddle;                /* set and remove the menu bar before playing */
     char cmd[128], tail[128];   /* what shel_read() told the player */
 } *sh;
 
@@ -236,6 +238,13 @@ static int player_main(void)
         switch (msg[0]) {
         case MT_PLAY:
             wait((long)sh->delay);
+            if (sh->meddle)
+            {
+                aes(30, 1, 1, 1, 1, menu);
+                wait(200L);
+                aes(30, 1, 1, 1, 0, menu);
+                wait(200L);
+            }
             aes(14, 2, 1, 1, (int)sh->n, 100, sh->ev);
             for (i = 0; i < 40 && sh->busy; i++)
                 wait(100L);
@@ -264,6 +273,11 @@ static int player_main(void)
                 aes(103, 1, 1, 0, (int)sh->win);
                 sh->win = -1;
             }
+            send(sh->parent, MT_ACK, 0, 0L);
+            break;
+        case MT_LATE:
+            wait(1300L);
+            aes(70, 4, 3, 0, 20, 20, 8, 8);
             send(sh->parent, MT_ACK, 0, 0L);
             break;
         case WM_TOPPED:
@@ -406,6 +420,44 @@ static void test_mouse(void)
     lock(0);
 }
 
+static WORD win(WORD x, WORD y)
+{
+    static char *name = "AESUI";
+    WORD wh = aes(100, 5, 1, 0, 1, (int)x, (int)y, 200, 100);
+
+    aes(105, 6, 1, 0, (int)wh, 2, (int)((long)name >> 16), (int)(WORD)(long)name, 0, 0);
+    aes(101, 5, 1, 0, (int)wh, (int)x, (int)y, 200, 100);
+    return wh;
+}
+
+static void close_win(WORD wh)
+{
+    aes(102, 1, 1, 0, (int)wh);
+    aes(103, 1, 1, 0, (int)wh);
+    wait(500L);
+}
+
+/*
+ * Bring this program to the front: with a window on top, its menu bar is shown
+ * whatever ran before.  front(0) removes both.
+ */
+static void front(WORD on)
+{
+    static WORD wh;
+
+    if (on)
+    {
+        wh = win(400, 80);
+        aes(30, 1, 1, 1, 1, menu);
+    }
+    else
+    {
+        aes(30, 1, 1, 1, 0, menu);
+        close_win(wh);
+    }
+    wait(300L);
+}
+
 static char edit[9];
 static TEDINFO ted = { edit, "Name: ________", "XXXXXXXX", 3, 0, 0, 0x1180, 0, 0, 9, 15 };
 static OBJECT form[4];
@@ -464,6 +516,47 @@ static void test_forms(int click)
     r = aes(53, 1, 1, 0, 2);
     done();
     info("form_error(2) and Return: %d", r);
+}
+
+/*
+ * Another program changes its menu bar during our dialog: the dialog must
+ * go on getting the mouse, and our menu bar must work afterwards.
+ */
+static void test_dialog(void)
+{
+    WORD r, i, x, y, w, h, cx, cy;
+
+    front(1);
+    make_form();
+    aes(54, 0, 5, 1, form);
+    x = int_out[1]; y = int_out[2]; w = int_out[3]; h = int_out[4];
+    aes(44, 1, 3, 1, 3, form);
+    cx = int_out[1] + form[3].w/2; cy = int_out[2] + form[3].h/2;
+
+    lock(1);
+    edit[0] = 0;
+    aes(51, 9, 1, 0, 0, 0, 0, 0, 0, (int)x, (int)y, (int)w, (int)h);
+    aes(42, 6, 1, 1, 0, 8, (int)x, (int)y, (int)w, (int)h, form);
+    E_M(cx, cy); E_T(200L); E_B(1, 1); E_T(200L); E_B(0, 1);
+    sh->meddle = 1;
+    play(300);
+    r = aes(50, 1, 1, 1, 1, form);
+    done();
+    sh->meddle = 0;
+    aes(51, 9, 1, 0, 3, 0, 0, 0, 0, (int)x, (int)y, (int)w, (int)h);
+    lock(0);
+    result((r & 0x7fff) == 3 && !sh->stuck, "dialog", "clicked after another program changed the menu bar: %d", r & 0x7fff);
+    i = aes(30, 1, 1, 1, -1, NULL);
+    info("after the dialog: shown is the one of %d (we are %d)", i, apid);
+
+    /* one menu bar for another */
+    aes(30, 1, 1, 1, 0, menu);
+    wait(300L);
+    aes(30, 1, 1, 1, 1, menu);
+    wait(300L);
+    i = aes(30, 1, 1, 1, -1, NULL);
+    result(i == apid, "bars", "ours removed and set again: shown is the one of %d (%d)", i, apid);
+    front(0);
 }
 
 static OBJECT slide[2];
@@ -590,8 +683,7 @@ static void test_menu(void)
     WORD w = wchar, h = hchar;
     int ok;
 
-    aes(30, 1, 1, 1, 1, menu);
-    wait(200L);
+    front(1);
     E_M(2*w + 9*w, h/2); E_T(400L); E_M(9*w + 4*w, h + 3 + h + h/2); E_T(400L);
     E_B(1, 1); E_T(100L); E_B(0, 1);
     play(200);
@@ -600,8 +692,7 @@ static void test_menu(void)
     result(ok && msg[3] == T_TEST && msg[4] == I_TWO, "menu", "title %d item %d (%d %d)", msg[3], msg[4], T_TEST, I_TWO);
     result(menu[T_TEST].state & 1, "menu", "the title stays selected until menu_tnormal()");
     aes(33, 2, 1, 1, T_TEST, 1, menu);
-    aes(30, 1, 1, 1, 0, menu);
-    wait(300L);
+    front(0);
 }
 
 static void test_bars(void)
@@ -610,7 +701,7 @@ static void test_bars(void)
     unsigned long a, b;
     int ok;
 
-    aes(30, 1, 1, 1, 1, menu);
+    front(1);
     menu[T_TEST].state |= 1;
     wait(300L);
     i = aes(30, 1, 1, 1, -1, NULL);
@@ -633,13 +724,37 @@ static void test_bars(void)
     result(a == b, "tnormal", "does not draw when our menu bar is not shown");
     result(!(menu[T_TEST].state & 1), "tnormal", "but our title is normal again");
     ask_player(MT_BAR, 0);
+    front(0);
 }
 
-static void close_win(WORD wh)
+/*
+ * A program calls graf_rubbox() late: the button is up again, or down again
+ * somewhere else.  Here the player does it, while its button is held in the
+ * border of our window; the player must get to know when it comes up.
+ */
+static void test_late(void)
 {
-    aes(102, 1, 1, 0, (int)wh);
-    aes(103, 1, 1, 0, (int)wh);
+    static WORD msg[8];
+    WORD wh;
+    int ok;
+
+    wh = aes(100, 5, 1, 0, 0x1c1, 60, 40, 200, 100);
+    aes(101, 5, 1, 0, (int)wh, 60, 40, 200, 100);
+    sh->n = 0;
+    send(player, MT_LATE, 0, 0L);
     wait(500L);
+    /* our own appl_tplay() */
+    E_M(260 - wbox/2, 140 - hbox/2); E_T(300L); E_B(1, 1); E_T(1500L); E_B(0, 1);
+    aes(14, 2, 1, 1, (int)sh->n, 100, sh->ev);
+    sh->n = 0;
+    ok = wait_msg(MT_ACK, msg, 3000L);
+    result(ok, "late", "graf_rubbox() with the button down in another program's window: %s", ok ? "came back" : "stuck");
+    if (!ok) {      /* help it out: a click on its own */
+        E_M(20, 180); E_B(1, 1); E_T(200L); E_B(0, 1);
+        aes(14, 2, 1, 1, (int)sh->n, 100, sh->ev);
+        sh->n = 0;
+    }
+    close_win(wh);
 }
 
 /* a scroll arrow held down: the program must get to work on the messages */
@@ -671,15 +786,6 @@ static WORD top_window(void)
     return int_out[1];
 }
 
-static WORD win(WORD x, WORD y)
-{
-    static char *name = "AESUI";
-    WORD wh = aes(100, 5, 1, 0, 1, (int)x, (int)y, 200, 100);
-
-    aes(105, 6, 1, 0, (int)wh, 2, (int)((long)name >> 16), (int)(WORD)(long)name, 0, 0);
-    aes(101, 5, 1, 0, (int)wh, (int)x, (int)y, 200, 100);
-    return wh;
-}
 
 /*
  * What MultiTOS does when a program closes its top window depends on
@@ -805,7 +911,7 @@ int main(int argc, char **argv)
     }
     make_menu();
 
-    strcpy(tail, "mkcgwrpfbna");
+    strcpy(tail, "mkcgwrpfbdnal");
     {
         FILE *f = fopen("AESUI.ARG", "r");
         if (f) {
@@ -822,7 +928,9 @@ int main(int argc, char **argv)
         case 'g': test_graf(); break;
         case 'b': test_menu(); break;
         case 'n': test_bars(); break;
+        case 'd': test_dialog(); break;
         case 'a': test_arrow(); break;
+        case 'l': test_late(); break;
         case 'w': test_windows(); break;
         case 'r': test_rsrc(); break;
         case 'p': test_popup(); break;

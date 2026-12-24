@@ -104,16 +104,43 @@ void set_cache(WORD enable)
 }
 
 
+/* like the EmuTOS BIOS's vfixmode(): the mode as this monitor needs it */
+static WORD falcon_mode(WORD mode, WORD now)
+{
+    WORD monitor = VgetMonitor();
+
+    mode = (mode & ~VIDEL_PAL) | (now & VIDEL_PAL);
+    if (((mode & VIDEL_VGA) != 0) != (monitor == MON_VGA))
+        mode ^= VIDEL_VERTICAL | VIDEL_VGA;
+    if (mode & VIDEL_COMPAT)
+    {
+        if (((mode & VIDEL_BPPMASK) == 0) == (monitor == MON_VGA))
+            mode &= ~VIDEL_VERTICAL;
+        else
+            mode |= VIDEL_VERTICAL;
+    }
+
+    return mode;
+}
+
+
 /*
  * the resolution wished for in EMUDESK.INF: 0 if it is the present one or not
- * possible, else the value to use (0xffXX: Setscreen() value XX)
+ * possible, else the value to use (0xffXX: Setscreen() value XX, or > 0: a Falcon
+ * mode)
  */
 WORD check_moderez(WORD moderez)
 {
     WORD rez, now = Getrez();
 
     if (has_videl)
-        return 0;               /* TODO: Falcon modes */
+    {
+        now = VsetMode(-1);             /* the present mode */
+        if ((moderez <= 0) || (VgetMonitor() == MON_MONO))
+            return 0;
+        rez = falcon_mode(moderez, now);
+        return (rez == now) ? 0 : rez;
+    }
     if (moderez > 0)            /* that is a Falcon mode */
         return 0;
     rez = moderez & 0x00ff;
