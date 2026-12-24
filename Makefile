@@ -157,8 +157,9 @@ WITH_AES=1
 # instead; build that program with "make emudesk".
 WITH_DESK=$(WITH_AES)
 
-# Include EmuCON
-WITH_CLI=1
+# Include EmuCON: not by default, programs like MShell are better.  With 0,
+# the desktop has no "Execute EmuCON" in its File menu either.
+WITH_CLI=0
 
 #
 # crude machine detection (Unix or Cygwin)

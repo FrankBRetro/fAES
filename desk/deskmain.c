@@ -1534,6 +1534,34 @@ static void cnx_get(void)
 }
 
 
+#if !WITH_CLI
+/*
+ *  Take an item out of its menu: the ones below it move up.  Called
+ *  before rsrc_obfix(), so all coordinates are in characters.
+ */
+static void remove_item(OBJECT *tree, WORD item)
+{
+    WORD box, i;
+
+    /* the parent is the object whose last child comes before it in the chain */
+    for (i = item; tree[box = tree[i].ob_next].ob_tail != i; i = box)
+        ;
+
+    for (i = tree[box].ob_head; i != box; i = tree[i].ob_next)
+    {
+        if (tree[i].ob_next == item)
+            tree[i].ob_next = tree[item].ob_next;
+        if (tree[i].ob_y > tree[item].ob_y)
+            tree[i].ob_y--;
+    }
+    if (tree[box].ob_head == item)
+        tree[box].ob_head = tree[item].ob_next;
+    tree[box].ob_height--;
+    tree[item].ob_next = NIL;
+}
+#endif
+
+
 /*
  *  Change the sizes of the menus after translation, and fix up the
  *  separator lines
@@ -1923,6 +1951,11 @@ static WORD desk_xlate_fix(void)
 
     /* insert the version number */
     objyear->ob_spec = (LONG) COPYRIGHT_YEAR;
+
+#if !WITH_CLI
+    /* no EmuCON in this build */
+    remove_item(desk_rs_trees[ADMENU], CLIITEM);
+#endif
 
     /* adjust the size and coordinates of menu items */
     adjust_menu(desk_rs_trees[ADMENU]);
