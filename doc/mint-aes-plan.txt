@@ -455,6 +455,24 @@ twice (constant and working copy).
    none failed.  From ROM (STE): AESUI 42, AESMT 26.
 
 
+24 December: each accessory is a MiNT process of its own (MiNT mode only).
+
+ - gem_main() counts the .ACC files and reserves pool AESPDs for them;
+   launch_accs() starts them once the screen manager runs: Pexec(3), the memory
+   shrunk to the program, Pexec(106).  An accessory wants its basepage in a0,
+   which MiNT does not do: a few instructions in the basepage's command line
+   area do (acc_exec() in gemmint.c).
+ - AP_ACC in p_flags marks them: not in the list of programs, type 4 in
+   appl_search(), not asked for AP_TERM, ended by mint_sm_stop().
+ - One that crashes loses its windows, its menu entry and the screen lock; the
+   screen manager and the others go on.  Before, the menus died with it.
+ - They get no AC_CLOSE any more when the desktop ends a program: their memory
+   and windows stay.
+ - shel_write(3), and a program name ending in .ACC, start an accessory later.
+ - Tried: SpriNT (STE, ST, TT, Falcon with MMU), MiNT 1.04 with the ROM AES, and
+   the ROM without a kernel (accessories as before).
+
+
 Phases (each ends with AESCONF and AESBENCH runs)
 -------------------------------------------------
 

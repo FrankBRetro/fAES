@@ -144,7 +144,7 @@ static void ap_sfill(WORD pid, char *pname, WORD *ptype, WORD *pid_out)
     else if (pid == 0)
         *ptype = gl_shell_running ? 10 : 2; /* shell or application */
     else if (pid >= gl_poolfirst)
-        *ptype = 2;                         /* application (MiNT process) */
+        *ptype = (p->p_flags & AP_ACC) ? 4 : 2; /* MiNT process */
     else
         *ptype = 4;                         /* accessory */
     *pid_out = pid;
@@ -470,7 +470,8 @@ void ap_exit(void)
 
     wm_update(BEG_UPDATE);
     mn_cleanup();
-    wait_for_accs(AP_ACCLOSE);  /* block until all DAs have seen AC_CLOSE */
+    if (!gl_mint)               /* else the DAs keep their memory and windows */
+        wait_for_accs(AP_ACCLOSE);  /* block until all DAs have seen AC_CLOSE */
     if (rlr->p_qindex)
         ap_rdwr(MU_MESAG, rlr, rlr->p_qindex, (WORD *)D.g_valstr);
     wm_update(END_UPDATE);

@@ -53,6 +53,8 @@ extern UDA *gl_execuda;
 void mint_init(void);
 void mint_exit(void);
 WORD mint_poolsize(void);
+void mint_setaccs(WORD n);
+BOOL mint_accs_ready(UWORD bitmask);
 AESPD *mint_extpd(WORD i);
 void mint_grow(WORD me);
 
@@ -94,7 +96,7 @@ void mint_sm_start(void);
 void mint_sm_main(void) NORETURN;   /* called from gemstart.S */
 void mint_sm_stop(void);
 extern void sm_start(void);         /* gemstart.S */
-WORD mint_launch(char *path, char *name, const char *tail, const char *env, const char *dir);
+WORD mint_launch(char *path, char *name, const char *tail, const char *env, const char *dir, BOOL isacc);
 BOOL mint_owns(AESPD *p, WORD pid);
 
 #endif /* GEMMINT_H */

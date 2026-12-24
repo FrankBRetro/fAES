@@ -116,6 +116,7 @@ struct evb                  /* event block */
 #define AP_MESAG    0x0002      /* application has waited for a message */
 #define AP_ACCLOSE  0x0004      /* application has seen an AC_CLOSE message */
 #define AP_APTERM   0x0008      /* MiNT mode: understands AP_TERM (shel_write(9)) */
+#define AP_ACC      0x0040      /* MiNT mode: an accessory, with a process of its own */
 #define AP_HADMENU  0x0010      /* MiNT mode: has shown a menu bar (mn_background()) */
 
 #define DESK_TITLELEN 24        /* longest name in the Desk menu, with the null */

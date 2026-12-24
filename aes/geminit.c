@@ -127,6 +127,7 @@ static BOOL     desktop_inf;            /* indicates legacy INF format */
 
 GLOBAL WORD     totpds;
 GLOBAL WORD     num_accs;
+static WORD     mint_accs;          /* those that are MiNT processes */
 
 GLOBAL char     *ad_envrn;              /* initialized in GEMSTART      */
 
@@ -321,6 +322,26 @@ static void load_accs(WORD n)
 
     for (i = 0; i < n; i++)
         load_one_acc(&acc[i]);
+}
+
+/*
+ *  MiNT mode: start the desk accessories, each as a process of its own
+ */
+static void launch_accs(void)
+{
+    char path[LEN_ZFNAME+3], dir[4];
+    WORD i;
+
+    dir[0] = 'A' + dos_gdrv();
+    dir[1] = DRIVESEP;
+    dir[2] = PATHSEP;
+    dir[3] = '\0';
+    for (i = 0; i < mint_accs; i++)
+    {
+        strcpy(path, dir);
+        strcat(path, acc[i].name);
+        mint_launch(path, path+3, "", ad_envrn, dir, TRUE);
+    }
 }
 
 /*
@@ -657,10 +678,10 @@ void wait_for_accs(WORD bitmask)
             if (!(pd->p_flags&bitmask)) /* bit not set, so we  */
                 break;                  /* must go round again */
         }
-        if (pid >= gl_poolfirst)        /* all the DAs have the bit set */
-            return;
+        if ((pid >= gl_poolfirst) && (!gl_mint || mint_accs_ready(bitmask)))
+            return;                     /* all the DAs have the bit set */
     }
-    KDEBUG(("wait_for_accs(): %8.8s took too long\n",pd->p_name));
+    KDEBUG(("wait_for_accs(): took too long\n"));
 }
 
 
@@ -772,6 +793,8 @@ void run_accs_and_desktop(void)
     isgem = process_inf2(&isauto);  /* process emudesk.inf part 2 */
 
     mint_sm_start();                /* MiNT mode: screen manager & DAs in a process of their own */
+
+    launch_accs();                  /* MiNT mode: the DAs */
 
     dsptch();                       /* off we go !!! */
     wait_for_accs(AP_MESAG);        /* wait until DAs have initialised */
@@ -885,6 +908,13 @@ void gem_main(void)
     mint_init();                    /* detect MiNT (sets gl_mint) */
 
     num_accs = count_accs();        /* puts ACC names in acc[].name */
+    mint_accs = 0;
+    if (gl_mint)                    /* they get processes of their own */
+    {
+        mint_accs = num_accs;
+        num_accs = 0;
+        mint_setaccs(mint_accs);
+    }
 
     /*
      * in MiNT mode, D.g_acc also holds a pool of AESPDs for other MiNT

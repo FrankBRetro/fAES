@@ -75,6 +75,7 @@ GLOBAL AESPD    *gl_mnppd;
 static AESPD    *mn_active;
 
 static AESPD    *desk_ppd[NUM_ACCS];
+static char     acc_title[NUM_ACCS][DESK_TITLELEN]; /* MiNT mode */
 static WORD     acc_display[NUM_ACCS];
 
 GLOBAL WORD     gl_dafirst;     /* object # of first DA entry */
@@ -124,7 +125,7 @@ static WORD menu_sub(OBJECT *tree, WORD ititle)
 /* TRUE if p is a running application (not the screen manager or an accessory) */
 static BOOL is_app(AESPD *p)
 {
-    if (!(p->p_flags & AP_OPEN))
+    if (!(p->p_flags & AP_OPEN) || (p->p_flags & AP_ACC))
         return FALSE;
 
     return (p == pd_index(0)) || ((p->p_pid >= gl_poolfirst) && (p->p_mintpid >= 0));
@@ -1154,7 +1155,7 @@ void mn_cleanup(void)
 
     for (i = 0; i < NUM_ACCS; i++)
     {
-        if (desk_ppd[i])
+        if (desk_ppd[i] && !(desk_ppd[i]->p_flags & AP_ACC))
             ap_sendmsg(appl_msg, AC_CLOSE, desk_ppd[i], i, 0, 0, 0, 0);
     }
 
@@ -1279,7 +1280,7 @@ WORD mn_register(WORD pid, char *pstr)
          * an application changes its name in the Desk menu, where it is
          * already; copied, as it is shown while other programs run
          */
-        if ((rlr->p_pid == 0) || (rlr->p_pid >= gl_poolfirst))
+        if (!(rlr->p_flags & AP_ACC) && ((rlr->p_pid == 0) || (rlr->p_pid >= gl_poolfirst)))
         {
             strlcpy(rlr->p_title, pstr, DESK_TITLELEN);
             return rlr->p_pid;
@@ -1301,6 +1302,11 @@ WORD mn_register(WORD pid, char *pstr)
             openda = NUM_ACCS - 1;      /* kludge - fixup, it might survive */
         }
         desk_ppd[openda] = rlr;
+        if (gl_mint)                    /* the pointer is good in its process only */
+        {
+            strlcpy(acc_title[openda], pstr, DESK_TITLELEN);
+            pstr = acc_title[openda];
+        }
         D.g_acctitle[openda] = pstr;    /* save pointer, like Atari TOS */
 
         menu_fixup();

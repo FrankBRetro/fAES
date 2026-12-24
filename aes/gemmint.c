@@ -122,6 +122,7 @@ static WORD  sm_wake, carrier_wake;     /* see wake_flag() */
 #define MINT_SPARE_PDS  2               /* keep this many free ones ready */
 static AESPROCESS *pool_ext[MINT_MAX_PDS-MINT_NUM_PDS];
 static WORD  num_ext;
+static WORD  acc_pds;                   /* AESPDs reserved for the accessories */
 static BOOL  pool_low;                  /* time to look whether to add one */
 
 
@@ -327,6 +328,7 @@ void mint_init(void)
     gl_sprint = FALSE;
     lock_depth = 0;
     num_ext = 0;
+    acc_pds = 0;
     pool_low = FALSE;
     bzero(children, sizeof(children));
     sm_pid = -1;
@@ -377,7 +379,35 @@ void mint_exit(void)
  */
 WORD mint_poolsize(void)
 {
-    return gl_mint ? MINT_NUM_PDS : 0;
+    return gl_mint ? MINT_NUM_PDS + acc_pds : 0;
+}
+
+
+/*
+ * In MiNT mode each accessory is a MiNT process of its own, started by
+ * load_accs(), with an AESPD from the pool that is marked AP_ACC.  So one
+ * that crashes harms nobody else.  Called before mint_poolsize().
+ */
+void mint_setaccs(WORD n)
+{
+    acc_pds = n;
+}
+
+
+/* TRUE if all of them that are still alive have a bit of 'bitmask' set */
+BOOL mint_accs_ready(UWORD bitmask)
+{
+    WORD i;
+    AESPD *p;
+
+    for (i = gl_poolfirst; i < totpds; i++)
+    {
+        p = pd_index(i);
+        if ((p->p_mintpid >= 0) && (p->p_flags & AP_ACC) && !(p->p_flags & bitmask))
+            return FALSE;
+    }
+
+    return TRUE;
 }
 
 
@@ -517,7 +547,7 @@ static void make_current(AESPD *p)
 /* the AESPD with index i, one of those added by mint_grow() */
 AESPD *mint_extpd(WORD i)
 {
-    return &pool_ext[i-gl_poolfirst-MINT_NUM_PDS]->a_pd;
+    return &pool_ext[i-gl_poolfirst-mint_poolsize()]->a_pd;
 }
 
 
@@ -729,7 +759,7 @@ void mint_trap_exit(void)
         sm_cur = p;
     else if (p->p_pid < gl_poolfirst)
         carrier_cur = p;
-    else if (!(p->p_flags & AP_OPEN))
+    else if (!(p->p_flags & (AP_OPEN | AP_ACC)))
     {
         /*
          * a pool AESPD after appl_exit() (or a call before appl_init()):
@@ -865,7 +895,7 @@ BOOL mint_children(WORD me)
         if ((rc < 0) && (Pkill_null(c->pid) >= 0))
             continue;                   /* not collectable here, still exists */
 
-        if (mint_owns(c->ppd, me) && (c->ppd->p_flags & AP_OPEN))
+        if (c->ppd && mint_owns(c->ppd, me) && (c->ppd->p_flags & AP_OPEN))
         {
             msg[0] = CH_EXIT;
             msg[1] = 0;                 /* from the AES */
@@ -883,16 +913,61 @@ BOOL mint_children(WORD me)
 }
 
 
+#define ACC_STACK   1024L       /* until the accessory sets its own */
+
+/*
+ * load and start an accessory.  It must get its basepage in a0 and only the
+ * memory it was linked for.  A few instructions in the basepage, where the
+ * command line would be, load a0 and jump to the program.
+ */
+static LONG acc_exec(char *path, char *name, const char *env)
+{
+    PD *bp;
+    UWORD *code;
+    LONG size, pid;
+
+    bp = (PD *)Pexec(PE_LOAD, path, "", (char *)env);
+    if ((LONG)bp <= 0)
+        return (LONG)bp;
+
+    size = sizeof(PD) + bp->p_tlen + bp->p_dlen + bp->p_blen + ACC_STACK;
+    if (bp->p_hitpa - (UBYTE *)bp > size)
+    {
+        dos_shrink(bp, size);
+        bp->p_hitpa = (UBYTE *)bp + size;
+    }
+
+    code = (UWORD *)((UBYTE *)bp + 0x82);
+    code[0] = 0x41fa;                   /* lea      bp(pc),a0 */
+    code[1] = -0x84;
+    code[2] = 0x217c;                   /* move.l   #text,8(a0): p_tbase */
+    *(LONG *)&code[3] = (LONG)bp->p_tbase;
+    code[5] = 8;
+    code[6] = 0x4ef9;                   /* jmp      text */
+    *(LONG *)&code[7] = (LONG)bp->p_tbase;
+    bp->p_tbase = (UBYTE *)code;
+
+    pid = Pexec(106, name, (char *)bp, NULL);
+    if (pid <= 0)
+        dos_free(bp);
+
+    return pid;
+}
+
+
 /*
  * shel_write() in MiNT mode: start a program concurrently with
  * Pexec(100) ("load, go, don't wait") in the caller's process, with
  * 'dir' (if not NULL) as its current directory, and give it an AESPD
  * from the pool now, so that its AES id can be returned.
  *
+ * 'isacc': it is an accessory.
+ *
  * Returns the AES id, or 0 if the program could not be started (no
  * free AESPD or CH_EXIT slot, or Pexec() failed).
  */
-WORD mint_launch(char *path, char *name, const char *tail, const char *env, const char *dir)
+WORD mint_launch(char *path, char *name, const char *tail, const char *env, const char *dir,
+                 BOOL isacc)
 {
     char olddir[LEN_ZPATH];
     WORD i, slot, olddrv = 0;
@@ -922,7 +997,10 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
         dos_chdir((char *)dir);
     }
 
-    pid = Pexec(100, path, (char *)tail, (char *)env);
+    if (isacc)
+        pid = acc_exec(path, name, env);
+    else
+        pid = Pexec(100, path, (char *)tail, (char *)env);
 
     if (dir && dir[0])
     {
@@ -939,6 +1017,8 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
         return 0;
     p_nameit(p, name);
     p_setappdir(p, path);
+    if (isacc)
+        p->p_flags |= AP_ACC;
 
     children[slot].pid = (WORD)pid;
     children[slot].parent = Pgetpid();
@@ -1034,7 +1114,24 @@ void mint_sm_main(void)
  */
 void mint_sm_stop(void)
 {
-    if (!gl_mint || (sm_pid < 0))
+    AESPD *p;
+    WORD i, n;
+
+    if (!gl_mint)
+        return;
+
+    /* the accessories first; they are our children */
+    for (i = gl_poolfirst; i < totpds; i++)
+    {
+        p = pd_index(i);
+        if ((p->p_mintpid < 0) || !(p->p_flags & AP_ACC))
+            continue;
+        Pkill(p->p_mintpid, 9);
+        for (n = 0; (n < 50) && (Pwaitpid_nohang(p->p_mintpid) == 0); n++)
+            Fselect_sleep(SLEEP_MS);
+    }
+
+    if (sm_pid < 0)
         return;
 
     Pkill(sm_pid, 9);           /* SIGKILL */

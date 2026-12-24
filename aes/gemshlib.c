@@ -183,7 +183,7 @@ static void sh_curdrvdir(char *ppath)
  *          Psetlimit and Prenice values (bits 8, 9) are ignored.
  *          isover (AES 4.0: build ARGV) is ignored: the command tail is
  *          passed as it is.
- *      doex = 3: load an accessory - not yet (returns 0)
+ *      doex = 3: load an accessory
  *      doex = 7: send the 16-byte message at pcmd to every process
  *          except the screen manager and the caller
  *      doex = 8: AES environment - not yet (returns 0)
@@ -284,7 +284,7 @@ static LONG sd_ticks(void)              /* we run in supervisor mode */
 /* the AESPDs that are "applications" for AP_TERM: the desktop and the pool */
 static BOOL sd_isapp(AESPD *p)
 {
-    if (!(p->p_flags & AP_OPEN))
+    if (!(p->p_flags & AP_OPEN) || (p->p_flags & AP_ACC))
         return FALSE;
     return (p->p_pid == 0) || ((p->p_pid >= gl_poolfirst) && (p->p_mintpid >= 0));
 }
@@ -418,6 +418,7 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
     WORD mode = doex & 0xff, n, i, ret;
     WORD *msg;
     AESPD *pd;
+    BOOL isacc = FALSE;
 
     if (doex & SHW_XMODES)
     {
@@ -438,12 +439,17 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
             isgem = TRUE;
         else if (sh_extin(name, sh_envlist("TOSEXT=", DEF_TOSEXT)))
             isgem = FALSE;
+        else if (sh_extin(name, sh_envlist("ACCEXT=", DEF_ACCEXT)))
+            isgem = isacc = TRUE;
         else
-            return 0;                   /* accessory (not yet) or unknown */
+            return 0;                   /* unknown */
         FALLTHROUGH;
+    case SHW_EXECACC:
     case SHW_EXEC:
         if (!name || !*name)
             return 0;
+        if (mode == SHW_EXECACC)
+            isgem = isacc = TRUE;
         if (strcmp(name, DEF_CONSOLE) == 0)
             return -1;                  /* EmuCON: as without MiNT */
         tosrun = NULL;
@@ -489,12 +495,11 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
             }
             tail[0] = (char)n;
             tail[1 + n] = '\0';
-            return mint_launch(tosrun, sh_name(path), tail, env, dir);
+            return mint_launch(tosrun, sh_name(path), tail, env, dir, FALSE);
         }
 
-        return mint_launch(path, sh_name(path), ptail ? ptail : "", env, dir);
+        return mint_launch(path, sh_name(path), ptail ? ptail : "", env, dir, isacc);
 
-    case SHW_EXECACC:
     case SHW_AESENV:
         return 0;                       /* not yet */
 
