@@ -11,20 +11,12 @@
  */
 
 /*
- * this module provides minimal support for the new menu library functions
- * in AES 3.30: menu_popup(), menu_attach(), menu_istart(), menu_settings()
+ * this module provides the menu library functions of AES 3.30:
+ * menu_popup(), menu_attach(), menu_istart(), menu_settings()
  *
- * the following restrictions apply, compared with the specifications
- * for AES 3.30:
- *  1.  menu_attach() may only attach submenus to the main menu bar.
- *      this means that there can only be one level of submenus from
- *      the main menu bar, and no submenus from popup menus.
- *  2.  the scroll flag is ignored.
- *
- * the only common programs that are known to use these functions under
- * plain TOS are Lattice C v5 & DevPac 3.10, both from HiSoft.  neither
- * use popups, submenus of submenus, or scrolling, so this implementation
- * should be adequate.
+ * menus that are open are levels: 0 is the popup, or the menu of the menu
+ * bar, and each submenu is one more.  menu_track() follows the mouse
+ * through them.
  */
 
 /* #define ENABLE_KDEBUG */
@@ -52,6 +44,7 @@
 #include "gemwmlib.h"
 #include "rectfunc.h"
 
+#include "intmath.h"
 #include "string.h"
 
 /* globals */
@@ -64,7 +57,6 @@ GLOBAL SMIB *gl_submenu_hwm;        /* high water mark of gl_submenu[] */
 #define SUBMENU_MARKER_OFFSET   2           /* from end of string */
 
 #define keystate    (ws->ws_keystate)
-static void *blitsave;
 
 /*
  * values for 'settings' below
@@ -136,65 +128,62 @@ void mn_detachall(void)
         }
 }
 
-/*
- * adjust the y position of an object so that it is all on-screen (if possible)
- */
-static void clamp_ypos(OBJECT *obj)
+#define MAX_LEVELS  5       /* a popup or menu, and up to four submenus */
+
+typedef struct
 {
-    WORD y_limit;
+    OBJECT  *tree;
+    WORD    box;            /* object that contains the items */
+    WORD    cur;            /* selected item, or NIL */
+    void    *save;          /* screen contents below it */
+    GRECT   r;              /*   and where that is */
+    WORD    *orig;          /* scrolling: ob_y and ob_flags of all items */
+    WORD    height;         /*   and the height of the box */
+    WORD    count;          /* number of items */
+    WORD    fixed;          /* number of items above those that scroll */
+    WORD    rows;           /* number of rows that scroll */
+    WORD    top;            /* first item seen in them */
+} MLEVEL;
 
-    /* make sure that object doesn't extend past the bottom of the screen */
-    y_limit = gl_rscreen.g_h - obj->ob_height;
-    while(obj->ob_y > y_limit)
-        obj->ob_y -= gl_hchar;
+/* results of menu_track() */
+#define TRACK_LEFT  0       /* the mouse is somewhere else in the menu bar */
+#define TRACK_PICK  1
+#define TRACK_OUT   2       /* click beside the menus */
 
-    /* even more importantly, it mustn't extend into the menu area */
-    y_limit = gl_rfull.g_y;
-    while(obj->ob_y < y_limit)
-        obj->ob_y += gl_hchar;
-}
+#define SCROLL_TICK 40      /* fastest scrolling, ms per line */
+
+static WORD menu_track(MLEVEL *lev, BOOL bar);
+static SMIB *find_submenu_from_obtype(WORD ob_type);
 
 /*
- * save or restore the screen underneath the popup
- *
- * if buf is NULL, we malloc a save area and copy to it
- * if buf is non-NULL, we copy from it and free the area
+ * save or restore the screen underneath a menu
  */
-static void *popup_blit(OBJECT *tree, void *buf)
+static BOOL menu_blit(MLEVEL *l, BOOL save)
 {
-    LONG bufsize;
     WORD pxyarray[8], *pts1, *pts2;
     FDB bufMFDB, screenMFDB, *psrc, *pdst;
-    GRECT t;
-    BOOL save = buf ? FALSE : TRUE;
+    GRECT *pt = &l->r;
 
-    /* do we need to set clip first? */
-    ob_actxywh(tree, ROOT, &t);
-    t.g_x -= MENU_THICKNESS;
-    t.g_y -= MENU_THICKNESS;
-    t.g_w += 2 * MENU_THICKNESS + ADJ3DSTD;
-    t.g_h += 2 * MENU_THICKNESS + ADJ3DSTD;
-
-    rc_intersect(&gl_rfull, &t);
-    gsx_sclip(&t);
-
-    /* get save area */
     if (save)
     {
-        bufsize = ((t.g_w + 15L) / 16L) * sizeof(WORD) * t.g_h * gl_nplanes;
-        buf = dos_alloc_stram(bufsize);
-        if (!buf)
-        {
-            gsx_sclip(&gl_rscreen);
-            return NULL;
-        }
+        ob_actxywh(l->tree, l->box, pt);
+        pt->g_x -= MENU_THICKNESS;
+        pt->g_y -= MENU_THICKNESS;
+        pt->g_w += 2 * MENU_THICKNESS + ADJ3DSTD;
+        pt->g_h += 2 * MENU_THICKNESS + ADJ3DSTD;
+        rc_intersect(&gl_rfull, pt);
+        l->save = dos_alloc_stram(((pt->g_w + 15L) / 16L) * sizeof(WORD) * pt->g_h * gl_nplanes);
     }
+    if (!l->save)
+        return FALSE;
+
+    gsx_sclip(pt);
 
     /* set up the memory buffer MFDB */
-    bufMFDB.fd_addr = buf;
-    bufMFDB.fd_w = t.g_w;
-    bufMFDB.fd_h = t.g_h;
-    bufMFDB.fd_wdwidth = (t.g_w + 15L) / 16L;
+    bufMFDB.fd_addr = l->save;
+    bufMFDB.fd_w = pt->g_w;
+    bufMFDB.fd_h = pt->g_h;
+    bufMFDB.fd_wdwidth = (pt->g_w + 15L) / 16L;
     bufMFDB.fd_stand = 0;
     bufMFDB.fd_nplanes = gl_nplanes;
     bufMFDB.fd_r1 = bufMFDB.fd_r2 = bufMFDB.fd_r3 = 0;
@@ -217,117 +206,410 @@ static void *popup_blit(OBJECT *tree, void *buf)
         pts2 = pxyarray;
     }
 
-    pts1[0] = t.g_x;
-    pts1[1] = t.g_y;
-    pts1[2] = t.g_x + t.g_w - 1;
-    pts1[3] = t.g_y + t.g_h - 1;
+    pts1[0] = pt->g_x;
+    pts1[1] = pt->g_y;
+    pts1[2] = pt->g_x + pt->g_w - 1;
+    pts1[3] = pt->g_y + pt->g_h - 1;
     pts2[0] = 0;
     pts2[1] = 0;
-    pts2[2] = t.g_w - 1;
-    pts2[3] = t.g_h - 1 ;
+    pts2[2] = pt->g_w - 1;
+    pts2[3] = pt->g_h - 1 ;
 
-    /* do the blit */
     gsx_moff();
     vro_cpyfm(S_ONLY, pxyarray, psrc, pdst);
     gsx_mon();
 
-    /* clean up */
     gsx_sclip(&gl_rscreen);
-    if (save)
-        return buf;
+    if (!save)
+    {
+        dos_free(l->save);
+        l->save = NULL;
+    }
 
-    dos_free(buf);
-
-    return NULL;
+    return TRUE;
 }
 
 /*
- * set up the mouse block
+ * scrolling: put the items that are to be seen in their rows, hide the others.
+ * The first and the last row show an arrow if there is more.
  */
-static void setup_moblk(MOBLK *pmo, MENU *menu, WORD mx, WORD my)
+static void scroll_layout(MLEVEL *l)
 {
-    OBJECT *tree;
-    WORD box, obj;
+    OBJECT *tree = l->tree;
+    WORD obj, i, row;
 
-    tree = menu->mn_tree;
-    box = menu->mn_menu;
-
-    obj = ob_find(tree, box, 1, mx, my);
-
-    if (obj < 0)        /* mouse isn't in popup */
+    for (obj = tree[l->box].ob_head, i = 0; i < l->count; obj = tree[obj].ob_next, i++)
     {
-        pmo->m_out = 0; /* look for entry into enclosing box */
-        rc_copy((GRECT *)&tree[box].ob_x, &pmo->m_gr);
+        tree[obj].ob_flags = l->orig[2*i+1];
+        if (i < l->fixed)
+            continue;
+        row = i - l->fixed - l->top;
+        if ((row < 0) || (row >= l->rows)
+         || ((row == 0) && (l->top > 0))
+         || ((row == l->rows - 1) && (i < l->count - 1)))
+            tree[obj].ob_flags |= HIDETREE;
+        else
+            tree[obj].ob_y = l->orig[0] + (l->fixed + row) * gl_hchar;
     }
-    else
+}
+
+/* rectangle of a row that scrolls */
+static void scroll_row(MLEVEL *l, WORD row, GRECT *pt)
+{
+    ob_actxywh(l->tree, l->box, pt);
+    pt->g_y += l->orig[0] + (l->fixed + row) * gl_hchar;
+    pt->g_h = gl_hchar;
+}
+
+/* is the mouse on an arrow? returns -1 (up), 1 (down) or 0 */
+static WORD scroll_arrow(MLEVEL *l, WORD mx, WORD my, GRECT *pt)
+{
+    if (!l->orig)
+        return 0;
+    scroll_row(l, 0, pt);
+    if ((l->top > 0) && inside(mx, my, pt))
+        return -1;
+    scroll_row(l, l->rows - 1, pt);
+    if ((l->fixed + l->top + l->rows < l->count) && inside(mx, my, pt))
+        return 1;
+
+    return 0;
+}
+
+static void draw_menu(MLEVEL *l)
+{
+    GRECT t;
+    WORD i, dir, c;
+
+    gsx_sclip(&gl_rfull);
+    ob_draw(l->tree, l->box, MAX_DEPTH);
+    if (!l->orig)
+        return;
+    for (i = 0; i < 2; i++)
     {
-        pmo->m_out = 1; /* look for exit from item */
-        ob_actxywh(tree, obj, &pmo->m_gr);
+        scroll_row(l, i ? l->rows - 1 : 0, &t);
+        dir = scroll_arrow(l, t.g_x, t.g_y, &t);
+        if (!dir)
+            continue;
+        c = (dir < 0) ? 0x01 : 0x02;        /* arrow up, arrow down */
+        gsx_attr(TRUE, MD_TRANS, BLACK);
+        intin[0] = c;
+        gsx_tblt(IBM, t.g_x + (t.g_w - gl_wchar) / 2, t.g_y, 1);
+    }
+}
+
+static void menu_scroll(MLEVEL *l, WORD dir)
+{
+    l->top += dir;
+    scroll_layout(l);
+    draw_menu(l);
+}
+
+/*
+ * open a menu; its 'start' item will be at ypos
+ */
+static BOOL menu_open(MLEVEL *l, OBJECT *tree, WORD box, WORD start, WORD scroll, WORD xpos, WORD ypos)
+{
+    OBJECT *b = tree + box;
+    WORD obj, i, n, h, rows, first, istart, dx, dy;
+
+    l->tree = tree;
+    l->box = box;
+    l->cur = NIL;
+    l->orig = NULL;
+
+    n = first = istart = 0;
+    for (obj = b->ob_head; (obj != NIL) && (obj != box); obj = tree[obj].ob_next, n++)
+    {
+        if (obj == start)
+            istart = n;
+        if (obj == scroll)
+            first = n;
+    }
+    l->count = n;
+
+    /*
+     * mn_scroll is 0 (no), or the first item that scrolls, or 1 or -1 (all).
+     * One that is higher than the screen has to scroll anyway.
+     */
+    h = settings.height;
+    if (n * gl_hchar + 2 * MENU_THICKNESS > gl_rfull.g_h)
+    {
+        if (!scroll)
+            h = gl_rfull.g_h / gl_hchar - 1;
+        scroll = -1;
+    }
+    rows = h - first;
+    if (scroll && (n > h) && (rows >= 3))
+        l->orig = dos_alloc_anyram(n * 2 * (LONG)sizeof(WORD));
+    if (l->orig)
+    {
+        for (obj = b->ob_head, i = 0; i < n; obj = tree[obj].ob_next, i++)
+        {
+            l->orig[2*i] = tree[obj].ob_y;
+            l->orig[2*i+1] = tree[obj].ob_flags;
+        }
+        l->height = b->ob_height;
+        l->fixed = first;
+        l->rows = rows;
+        l->top = min(max(istart - first - rows / 2, 0), n - h);
+        b->ob_height = h * gl_hchar + 2 * l->orig[0];
+        scroll_layout(l);
+    }
+
+    /* positions are relative to the parent */
+    ob_offset(tree, box, &dx, &dy);
+    dx -= b->ob_x;
+    dy -= b->ob_y;
+
+    if (xpos + b->ob_width + MENU_THICKNESS > gl_width)
+        xpos = gl_width - b->ob_width - MENU_THICKNESS;
+    if (xpos < 0)
+        xpos = 0;
+    ypos -= tree[start].ob_y;
+    while (ypos > gl_rscreen.g_h - b->ob_height)
+        ypos -= gl_hchar;
+    while (ypos < gl_rfull.g_y)     /* it mustn't extend into the menu bar */
+        ypos += gl_hchar;
+    b->ob_x = xpos - dx;
+    b->ob_y = ypos - dy;
+
+    return menu_blit(l, TRUE);
+}
+
+static void menu_close(MLEVEL *l)
+{
+    OBJECT *tree = l->tree;
+    WORD obj, i;
+
+    if (l->cur != NIL)
+        tree[l->cur].ob_state &= ~SELECTED;
+    if (l->save)
+        menu_blit(l, FALSE);
+    if (l->orig)
+    {
+        for (obj = tree[l->box].ob_head, i = 0; i < l->count; obj = tree[obj].ob_next, i++)
+        {
+            tree[obj].ob_y = l->orig[2*i];
+            tree[obj].ob_flags = l->orig[2*i+1];
+        }
+        tree[l->box].ob_height = l->height;
+        dos_free(l->orig);
+        l->orig = NULL;
+    }
+}
+
+/* open the submenu of the item that is selected in l */
+static BOOL sub_open(MLEVEL *l)
+{
+    SMIB *sub;
+    GRECT t;
+    WORD x, w;
+
+    if ((l->cur == NIL) || !(l->tree[l->cur].ob_flags & SUBMENU)
+     || (l->tree[l->cur].ob_state & DISABLED))
+        return FALSE;
+    sub = find_submenu_from_obtype(l->tree[l->cur].ob_type);
+    if (!sub || !sub->s_tree)
+        return FALSE;
+
+    /*
+     * on the right of the item, touching the "submenu arrow", or, if there
+     * is no room for it, on the left
+     */
+    ob_actxywh(l->tree, l->cur, &t);
+    x = t.g_x + t.g_w - gl_wchar;
+    w = sub->s_tree[sub->s_menu].ob_width;
+    if ((x + w + MENU_THICKNESS > gl_width) && (t.g_x >= w))
+        x = t.g_x - w;
+    if (!menu_open(l + 1, sub->s_tree, sub->s_menu, sub->s_start, sub->s_scroll, x, t.g_y))
+    {
+        menu_close(l + 1);
+        return FALSE;
+    }
+    draw_menu(l + 1);
+
+    return TRUE;
+}
+
+static void sub_select(MLEVEL *l, WORD obj)
+{
+    if (l->cur == obj)
+        return;
+    gsx_sclip(&gl_rfull);
+    if (l->cur != NIL)
+        do_chg(l->tree, l->cur, SELECTED, FALSE, TRUE, FALSE);
+    l->cur = NIL;
+    if (obj != NIL)
+    {
+        do_chg(l->tree, obj, SELECTED, TRUE, TRUE, TRUE);
+        l->cur = obj;
     }
 }
 
 /*
- * handle the popup
+ * follow the mouse, until there is a click, or, in the menu bar, it moves
+ * to another part of that.
+ *
+ * lev[0] is open.  When we return, all submenus are closed; what was picked
+ * is in lev[0] if the result is TRACK_PICK.
  */
-static WORD handle_popup(MENU *menu)
+static WORD menu_track(MLEVEL *lev, BOOL bar)
 {
     MOBLK m;
-    OBJECT *tree;
-    WORD mx, my, dummy, events;
-    WORD obj, oldobj;
-    WORD rets[6];
+    GRECT t;
+    MLEVEL *l;
+    WORD rets[6], mx, my, dummy, top = 0, at, obj, events, arrow, held, moved = FALSE;
+    WORD ret = TRACK_LEFT, i, lastarrow = 0;
+    LONG delay, waited = 0;
+    BOOL opened = FALSE;        /* the submenu of the current item was opened (or cannot be) */
 
-    tree = menu->mn_tree;
-    obj = menu->mn_item;
-
-    /* initially, mark start item as selected & draw entire box */
-    if (!(tree[obj].ob_state & DISABLED))
-        tree[obj].ob_state |= SELECTED;
-    ob_draw(tree, menu->mn_menu, MAX_DEPTH);
-    oldobj = obj;
-
-    gr_mkstate(&mx, &my, &dummy, &dummy);
+    gr_mkstate(&mx, &my, &held, &dummy);
+    held &= 1;
 
     while(1)
     {
-        setup_moblk(&m, menu, mx, my);
+        /* where is it? */
+        obj = NIL;
+        for (at = top; at >= 0; at--)
+        {
+            obj = ob_find(lev[at].tree, lev[at].box, 1, mx, my);
+            if (obj != NIL)
+                break;
+        }
+        l = &lev[max(at, 0)];
+        delay = 0;
+        arrow = (at >= 0) ? scroll_arrow(l, mx, my, &t) : 0;
+        if ((obj != NIL) && (obj == l->box))    /* between items, or on an arrow */
+            obj = NIL;
 
-        events = ev_multi(MU_M1|MU_BUTTON, &m, NULL, NULL, 0L, 0x0001ff01L, NULL, rets);
+        if (bar && ((my < gl_rfull.g_y) || ((at == 0) && (obj != NIL) && (obj != l->cur))))
+        {
+            /* on its way to the submenu it may touch other items for a moment */
+            if ((my < gl_rfull.g_y) || !top || (waited >= settings.delay))
+                break;
+            delay = settings.delay - waited;
+        }
+        else if (at < 0)
+        {
+            sub_select(&lev[top], (bar && !top) ? lev[0].cur : NIL);
+        }
+        else if (obj != l->cur)
+        {
+            if ((at < top) && (waited < settings.delay))
+                delay = settings.delay - waited;
+            else
+            {
+                while (top > at)
+                    menu_close(&lev[top--]);
+                sub_select(l, obj);
+                opened = FALSE;
+                waited = 0;
+            }
+        }
+        else if (at < top)              /* back on the item that has the submenu */
+            sub_select(&lev[top], NIL);
 
+        if (arrow != lastarrow)
+            waited = 0;
+        lastarrow = arrow;
+        if (arrow)
+            delay = max(waited ? settings.speed : settings.delay, SCROLL_TICK);
+        else if (!delay && (at == top) && (l->cur != NIL) && !opened && (top < MAX_LEVELS - 1)
+              && (l->tree[l->cur].ob_flags & SUBMENU))
+        {
+            if (waited >= settings.display)
+            {
+                if (sub_open(l))
+                    top++;
+                opened = (top == at);
+                waited = 0;
+                continue;
+            }
+            delay = settings.display - waited;
+        }
+
+        /* wait until it leaves the item, or else for any movement */
+        m.m_out = TRUE;
+        if (!arrow && (obj != NIL) && (obj == l->cur) && !(l->tree[obj].ob_flags & HIDETREE))
+            ob_actxywh(l->tree, obj, &m.m_gr);
+        else if (arrow)
+            rc_copy(&t, &m.m_gr);
+        else
+            r_set(&m.m_gr, mx, my, 1, 1);
+
+        events = ev_multi(MU_M1 | MU_BUTTON | (delay ? MU_TIMER : 0), &m, NULL, NULL, max(delay, 1L),
+                          held ? 0x00010100L : 0x00010101L, NULL, rets);
         mx = rets[0];
         my = rets[1];
         keystate = rets[3];
 
-        /* find which object we're over (if any) */
-        obj = ob_find(tree, menu->mn_menu, 1, mx, my);
-
+        if (events & MU_BUTTON)
+        {
+            if (held && !bar && !moved)     /* the click that has opened the popup */
+            {
+                held = FALSE;
+                continue;
+            }
+            if (arrow)
+            {
+                held = !held;
+                if (held)
+                    menu_scroll(l, arrow);
+                continue;
+            }
+            /* the item that it is on; beside the lines or a disabled one: nothing chosen */
+            ret = TRACK_OUT;
+            for (at = top; at >= 0; at--)
+            {
+                obj = ob_find(lev[at].tree, lev[at].box, 1, mx, my);
+                if (obj != NIL)
+                    break;
+            }
+            if ((obj != NIL) && (obj != lev[at].box) && !(lev[at].tree[obj].ob_state & DISABLED))
+                ret = TRACK_PICK;
+            else if (held && !bar)      /* released beside it: stay, as in other menus */
+            {
+                held = FALSE;
+                continue;
+            }
+            break;
+        }
         if (events & MU_M1)
         {
-            /* mouse has moved, deselect previous selection */
-            do_chg(tree, oldobj, SELECTED, FALSE, TRUE, FALSE);
-
-            /* if mouse is still in popup, it must have entered a new item */
-            if (obj >= 0)
-            {
-                do_chg(tree, obj, SELECTED, TRUE, TRUE, TRUE);
-                oldobj = obj;
-            }
+            moved = TRUE;
+            /* while it moves over other items, the time runs on */
+            if (!((at >= 0) && (at < top) && (obj != NIL) && (obj != l->cur)))
+                waited = 0;
+            else
+                waited += 10;
         }
-
-        if (events & MU_BUTTON)
-            break;
+        else if (events & MU_TIMER)
+        {
+            waited += delay;
+            if (arrow)
+                menu_scroll(l, arrow);
+        }
     }
 
-    /* beside the lines, or a disabled one: nothing chosen */
-    if ((obj < 0) || (obj == menu->mn_menu))
-        return -1;
-    if (tree[obj].ob_state & DISABLED)
-        return -1;
+    for (i = top; i > 0; i--)
+        menu_close(&lev[i]);
+    if (ret == TRACK_PICK)
+    {
+        i = lev[0].cur;
+        if (!bar)
+            menu_close(&lev[0]);
+        if (at || (obj != i) || !bar)
+        {
+            lev[0].tree = lev[at].tree;
+            lev[0].box = lev[at].box;
+            lev[0].cur = obj;
+        }
+    }
+    else if (!bar)
+        menu_close(&lev[0]);
 
-    /* deselect the selected object, for next time */
-    tree[obj].ob_state &= ~SELECTED;
-
-    return obj;
+    return ret;
 }
 
 /*
@@ -335,56 +617,74 @@ static WORD handle_popup(MENU *menu)
  */
 WORD mn_popup(MENU *menu, WORD xpos, WORD ypos, MENU *mdata)
 {
-    OBJECT *tree, *obj;
-    void *buf;
-    WORD rets[4];
-    WORD rc;
-    WORD objnum = -1;
+    MLEVEL lev[MAX_LEVELS];
+    WORD rets[6];
+    WORD rc = FALSE;
 
     wm_update(BEG_MCTRL);       /* take over the mouse */
 
-    ev_button(1, 0x00ff, 0x0000, rets); /* waot for button up */
-
-    /*
-     * position the parent box: note that xpos/ypos are the location of
-     * the *start* item, not the parent box, so to get the y position of
-     * the parent, we first need to subtract the y offset of the start item.
-     * then we must clamp the box to the screen area.
-     */
-    tree = menu->mn_tree;
-    obj = tree + menu->mn_menu;
-    obj->ob_x = xpos;
-    obj->ob_y = ypos - tree[menu->mn_item].ob_y;
-    clamp_ypos(obj);
-
-    buf = popup_blit(obj, NULL);    /* save background */
-    if (buf)
+    if (menu_open(&lev[0], menu->mn_tree, menu->mn_menu, menu->mn_item, menu->mn_scroll, xpos, ypos))
     {
-        gsx_sclip(&gl_rfull);
-        objnum = handle_popup(menu);/* sets 'keystate' */
-        popup_blit(obj, buf);       /* restore saved background */
-    }
-
-    if (objnum >= 0)
-    {
-        mdata->mn_tree = menu->mn_tree; /* same as input, since we */
-        mdata->mn_menu = menu->mn_menu; /*  don't allow submenus   */
-        mdata->mn_item = objnum;
-        mdata->mn_scroll = menu->mn_scroll;
-        mdata->mn_keystate = keystate;  /* set by submenu_event() */
-        rc = TRUE;
+        /* initially, the start item is selected */
+        if (!(menu->mn_tree[menu->mn_item].ob_state & DISABLED))
+        {
+            menu->mn_tree[menu->mn_item].ob_state |= SELECTED;
+            lev[0].cur = menu->mn_item;
+        }
+        draw_menu(&lev[0]);
+        rc = (menu_track(lev, FALSE) == TRACK_PICK);    /* sets 'keystate' */
     }
     else
+        menu_close(&lev[0]);
+
+    if (rc)
     {
-        mdata->mn_keystate = 0;     /* TOS always sets mn_keystate */
-        rc = FALSE;
+        mdata->mn_tree = lev[0].tree;
+        mdata->mn_menu = lev[0].box;
+        mdata->mn_item = lev[0].cur;
+        mdata->mn_scroll = menu->mn_scroll;
+        mdata->mn_keystate = keystate;
     }
+    else
+        mdata->mn_keystate = 0;     /* TOS always sets mn_keystate */
 
     ev_button(1, 0x00ff, 0x0000, rets); /* wait for button up */
 
     wm_update(END_MCTRL);       /* give back the mouse */
 
     return rc;
+}
+
+/*
+ * the mouse is on an item of a menu in the menu bar.  If that has a submenu,
+ * open it, and follow the mouse until it leaves both.
+ *
+ * returns SUB_NONE   nothing done, or it has left: go on as usual
+ *         SUB_PICK   *ptree and *pobj are what was chosen
+ *         SUB_OUT    click elsewhere
+ */
+WORD mn_submenu(OBJECT **ptree, WORD box, WORD *pobj)
+{
+    MLEVEL lev[MAX_LEVELS];
+    WORD ret;
+
+    if (!((*ptree)[*pobj].ob_flags & SUBMENU))
+        return SUB_NONE;
+
+    bzero(lev, sizeof(lev));
+    lev[0].tree = *ptree;
+    lev[0].box = box;
+    lev[0].cur = *pobj;
+    ret = menu_track(lev, TRUE);
+    gsx_sclip(&gl_rscreen);
+    if (ret == TRACK_PICK)
+    {
+        *ptree = lev[0].tree;
+        *pobj = lev[0].cur;
+        return SUB_PICK;
+    }
+
+    return (ret == TRACK_OUT) ? SUB_OUT : SUB_NONE;
 }
 
 /*
@@ -457,7 +757,7 @@ static BOOL query_submenu(OBJECT *tree, WORD item, MENU *mdata)
         mdata->mn_tree = info->s_tree;
         mdata->mn_menu = info->s_menu;
         mdata->mn_item = info->s_start;
-        mdata->mn_scroll = 0;
+        mdata->mn_scroll = info->s_scroll;
         mdata->mn_keystate = 0;
     }
 
@@ -551,6 +851,7 @@ static BOOL attach_submenu(OBJECT *tree, WORD item, MENU *mdata)
     submenu->s_owner = rlr;
     submenu->s_menu = mdata->mn_menu;
     submenu->s_start = mdata->mn_item;
+    submenu->s_scroll = mdata->mn_scroll;
 
     /* update menu item */
     obj = &tree[item];
@@ -624,7 +925,8 @@ WORD mn_istart(WORD flag, OBJECT *tree, WORD menu, WORD start)
 /*
  * mn_settings: implements the menu_settings() function call
  *
- * for a minimal implementation, none of these values are relevant
+ * display: before a submenu opens; delay: before another item closes it, and
+ * before scrolling starts; speed: between lines; drag is not used
  */
 void mn_settings(WORD flag, MN_SET *set)
 {
@@ -648,84 +950,4 @@ void mn_settings(WORD flag, MN_SET *set)
     }
 }
 
-/*
- * display_submenu: display a submenu
- *
- * input:   menu tree ptr / number of originating object (one with SUBMENU flag)
- * returns: ptr to root of tree that submenu resides in
- *          number of submenu root object within above tree
- */
-OBJECT *display_submenu(OBJECT *tree, WORD objnum, WORD *smroot)
-{
-    SMIB *submenu;
-    OBJECT *origin = tree + objnum;
-    OBJECT *smtree, *smobj;
-    GRECT coords;
-
-    /* find the submenu info */
-    submenu = find_submenu_from_obtype(origin->ob_type);
-    if (!submenu)       /* "can't happen" */
-        return NULL;
-
-    /* get the coordinates of the originating object */
-    ob_actxywh(tree, objnum, &coords);
-
-    /*
-     * position the parent box
-     *
-     * x coordinate: the submenu box should be on the right of the
-     * originating object and should touch the "submenu arrow", unless
-     * this would cause the box to extend beyond the window area.  in
-     * this case the box should be on the left of the menu item and
-     * should just overlap it.  if this causes it to extend past the
-     * left of the screen, we shift it right a character width at a time.
-     *
-     * y coordinate: the start item should have the same y position as
-     * the originating object, so to get the y position of the parent,
-     * we need to subtract the y offset of the start item.  then we must
-     * clamp the box to the screen area.
-     */
-    smtree = submenu->s_tree;
-    smobj = smtree + submenu->s_menu;
-    smobj->ob_x = coords.g_x + coords.g_w - gl_wchar;
-    if (smobj->ob_x + smobj->ob_width + MENU_THICKNESS > gl_width)
-    {
-        smobj->ob_x = coords.g_x - smobj->ob_width;
-        while(smobj->ob_x < 0)
-            smobj->ob_x += gl_wchar;
-    }
-    smobj->ob_y = coords.g_y - smtree[submenu->s_start].ob_y;
-    clamp_ypos(smobj);
-
-    /* save the background */
-    blitsave = popup_blit(smobj, NULL);
-
-    if (!blitsave)
-        return NULL;
-
-    /* display the submenu tree */
-    ob_draw(smtree, submenu->s_menu, MAX_DEPTH);
-
-    *smroot = submenu->s_menu;
-    return smtree;
-}
-
-/*
- * undisplay_submenu: remove a submenu display
- */
-void undisplay_submenu(OBJECT *tree, WORD objnum)
-{
-    SMIB *submenu;
-    OBJECT *origin = tree + objnum;
-    OBJECT *smobj;
-
-    /* find the submenu */
-    submenu = find_submenu_from_obtype(origin->ob_type);
-    if (!submenu)       /* "can't happen" */
-        return;
-
-    /* restore the background */
-    smobj = submenu->s_tree + submenu->s_menu;
-    popup_blit(smobj, blitsave);
-}
 #endif

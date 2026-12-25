@@ -33,6 +33,7 @@
 #include "rectfunc.h"
 #include "gemdos.h"
 #include "optimize.h"
+#include "miscutil.h"
 #include "gsxdefs.h"
 #include "intmath.h"
 
@@ -379,8 +380,9 @@ static BOOL multitasking(void)
  *  need a dialog.
  */
 #define MS_WORKSPACE 0x5753             /* word 3: 0: open, 1: close */
+#define MS_CHANGED   0x5754             /* from another desktop: words 3, 4: fun_pathsum() */
 
-static BOOL has_workspaces(WORD *mine)
+BOOL has_workspaces(WORD *mine)
 {
     WORD count, front, unused;
 
@@ -1380,6 +1382,346 @@ static WORD hndl_kbd(WORD thechar)
 }
 
 
+#if CONF_DESK_STANDALONE
+/*
+ *  Several desktops: tell the others that something in that path has changed
+ */
+void desk_tell_others(const char *path)
+{
+    char name[9];
+    WORD msg[8], type, id, more;
+    ULONG sum = fun_pathsum(path);
+
+    if (!multitasking() || ((UWORD)global[0] < 0x0400))
+        return;
+    bzero(msg, sizeof(msg));
+    msg[0] = MS_CHANGED;
+    msg[1] = gl_apid;
+    msg[3] = HIWORD(sum);
+    msg[4] = LOWORD(sum);
+    for (more = appl_search(0, name, &type, &id); more; more = appl_search(1, name, &type, &id))
+        if ((id != gl_apid) && (strncmp(name, "EMUDESK ", 8) == 0))
+            appl_write(id, sizeof(msg), msg);
+}
+
+
+/*
+ *  The port for STREX: DESK.1, and DESK.2... for the desktops of other
+ *  workspaces.  The messages are those of its SDK (rexxst.h, MIT licence).
+ *  What is not of the desktop only, as menus and dialogs, has the AES's port:
+ *  that works while a dialog of ours is open, too.
+ */
+#define RXS_HELLO       0x5258
+#define RXS_REGISTER    0x5259
+#define RXS_REGISTERED  0x525a
+#define RXS_UNREGISTER  0x525b
+#define RXS_COMMAND     0x525e
+#define RXS_REPLY       0x525f
+#define RXS_FREE        0x5260
+#define RXS_MAGIC       0x5258534dL
+#define RXS_WANTRES     1
+#define RC_WARN         5
+#define RC_ERROR        10
+#define RC_FATAL        20
+#define RES_SIZE        6000
+
+typedef struct {
+    LONG magic;
+    WORD version;
+    WORD flags;
+    WORD client;
+    WORD pad;
+    LONG rc;
+    char *result;
+    LONG reslen;
+    LONG cmdlen;
+    char cmd[2];
+} RXSMSG;
+
+static WORD port_unit;                  /* 0: we have none */
+
+static void port_msg(WORD to, WORD type, const void *ptr, const char *name)
+{
+    WORD msg[8];
+
+    bzero(msg, sizeof(msg));
+    msg[0] = type;
+    msg[1] = gl_apid;
+    if (ptr)
+    {
+        msg[3] = HIWORD((LONG)ptr);
+        msg[4] = LOWORD((LONG)ptr);
+    }
+    else
+        strcpy((char *)&msg[3], name);
+    appl_write(to, sizeof(msg), msg);
+}
+
+static void port_open(void)
+{
+    WORD id;
+
+    if (!multitasking() || ((id = appl_find("REXXD   ")) < 0))
+        return;
+    port_unit = 0;
+    port_msg(id, RXS_REGISTER, NULL, "DESK");
+}
+
+static void port_close(void)
+{
+    char name[10];
+    WORD id;
+
+    if (port_unit && ((id = appl_find("REXXD   ")) >= 0))
+    {
+        sprintf(name, "DESK.%d", port_unit);
+        port_msg(id, RXS_UNREGISTER, NULL, name);
+    }
+    port_unit = 0;
+}
+
+
+/* the next word of *ps, or what is between quotes; it ends with a 0 then */
+static char *next_arg(char **ps)
+{
+    char *s = *ps, *arg, q = ' ';
+
+    while (*s == ' ')
+        s++;
+    if ((*s == '"') || (*s == '\''))
+        q = *s++;
+    for (arg = s; *s && (*s != q); s++)
+        ;
+    if (*s)
+        *s++ = '\0';
+    *ps = s;
+
+    return arg;
+}
+
+static BOOL is(const char *a, const char *b)
+{
+    for ( ; *a && (toupper(*a) == *b); a++, b++)
+        ;
+
+    return !*a && !*b;
+}
+
+/* a window with that path (with or without the last \), or the top one */
+static WNODE *arg_window(const char *path)
+{
+    WNODE *pw;
+    char *p;
+    WORD i, len;
+
+    if (!*path)
+        return win_ontop();
+    len = strlen(path);
+    if (path[len-1] == '\\')
+        len--;
+    for (pw = G.g_wfirst; pw; pw = pw->w_next)
+    {
+        if (!pw->w_id)
+            continue;
+        p = filename_start(pw->w_pnode.p_spec);
+        if (p - pw->w_pnode.p_spec - 1 != len)
+            continue;
+        for (i = 0; (i < len) && (toupper(path[i]) == toupper(pw->w_pnode.p_spec[i])); i++)
+            ;
+        if (i == len)
+            return pw;
+    }
+
+    return NULL;
+}
+
+
+static LONG port_open_path(char *path)
+{
+    char full[LEN_ZPATH];
+    WNODE *pw;
+    GRECT t;
+    WORD len = strlen(path);
+
+    if ((len < 2) || (path[1] != ':') || (len > LEN_ZPATH - 5))
+        return RC_ERROR;
+    for (len = 0; path[len]; len++)
+        full[len] = toupper(path[len]);
+    if (full[len-1] != '\\')
+        full[len++] = '\\';
+    full[len] = '\0';
+    if (!valid_drive(full[0]) || (set_default_path(full) < 0))
+        return RC_ERROR;
+    set_all_files(full + len);
+
+    pw = win_alloc(0);
+    if (!pw)
+        return RC_WARN;
+    rc_copy((GRECT *)&G.g_screen[pw->w_root].ob_x, &t);
+    if (!do_diropen(pw, TRUE, 0, full, &t, TRUE))
+    {
+        win_free(pw);
+        return RC_ERROR;
+    }
+
+    return 0;
+}
+
+
+static LONG port_run(char *path, char *tail)
+{
+    char dir[LEN_DPATH], *name;
+    ANODE *pa;
+    BOOL isapp = FALSE;
+
+    if (strlen(path) >= LEN_DPATH)
+        return RC_ERROR;
+    name = filename_start(path);
+    strlcpy(dir, path, name - path + 1);
+    if (!*name || (set_default_path(dir) < 0) || (dos_sfirst(path, 0x07) != 0))
+        return RC_ERROR;
+    pa = app_afind_by_name(AT_ISFILE, AF_ISDESK|AF_WINDOW, dir, name, &isapp);
+    if (!pa)
+        return RC_ERROR;
+    while (*tail == ' ')
+        tail++;
+    do_aopen(pa, isapp, -1, dir, name, (isapp && *tail) ? tail : NULL);
+
+    return 0;
+}
+
+
+static LONG port_command(char *cmd, char *res, char *resend)
+{
+    char *word = next_arg(&cmd), *arg;
+    WNODE *pw;
+    FNODE *fn;
+
+    if (is(word, "VERSION"))
+    {
+        sprintf(res, "EmuDesk %s", version);
+        return 0;
+    }
+    if (is(word, "WINDOWS"))
+    {
+        for (pw = G.g_wfirst; pw; pw = pw->w_next)
+            if (pw->w_id && (res < resend - LEN_ZPATH - 10))
+                res += sprintf(res, "%d %s\n", pw->w_id, pw->w_pnode.p_spec);
+        return 0;
+    }
+
+    arg = next_arg(&cmd);
+    if (is(word, "RUN"))
+        return port_run(arg, cmd);
+    if (is(word, "OPEN"))
+        return port_open_path(arg);
+    if (is(word, "CLOSE") && is(arg, "ALL"))
+    {
+        while ((pw = win_ontop()) != NULL)
+            fun_close(pw, CLOSE_WINDOW);
+        return 0;
+    }
+    if (is(word, "CLOSE"))
+    {
+        pw = arg_window(arg);
+        if (!pw)
+            return RC_ERROR;
+        fun_close(pw, CLOSE_WINDOW);
+        return 0;
+    }
+    if (is(word, "REFRESH"))
+    {
+        pw = arg_window(arg);
+        if (!pw)
+            return *arg ? 0 : RC_ERROR;     /* nothing to do if it is not open */
+        fun_rebld(pw->w_pnode.p_spec);
+        return 0;
+    }
+    if (is(word, "SELECT") || is(word, "SELECTED"))     /* in the top window */
+    {
+        pw = win_ontop();
+        if (!pw)
+            return RC_WARN;
+        if (is(word, "SELECT"))
+        {
+            sprintf(res, "%d", fun_select(pw, arg));
+            return 0;
+        }
+        for (fn = pw->w_pnode.p_flist; fn; fn = fn->f_next)
+            if (fnode_is_selected(fn) && (res < resend - LEN_ZPATH - 4))
+                res += sprintf(res, "%s\n", fn->f_name);
+        return 0;
+    }
+
+    return RC_FATAL;
+}
+
+
+static void port_message(WORD *pmsg)
+{
+    static char *results[4];
+    static WORD next;
+    WORD msg[8], i;
+    RXSMSG *m;
+    char *buf;
+
+    memcpy(msg, pmsg, sizeof(msg));     /* the command may use G.g_rmsg */
+    switch(msg[0])
+    {
+    case MS_CHANGED:
+        fun_rebld_sum(MAKE_ULONG(msg[3], msg[4]));
+        break;
+    case RXS_HELLO:
+        port_open();
+        break;
+    case RXS_REGISTERED:
+        port_unit = max(msg[3], 0);
+        break;
+    case RXS_FREE:
+        for (i = 0; i < 4; i++)
+        {
+            if (results[i] == (char *)MAKE_ULONG(msg[3], msg[4]))
+            {
+                dos_free(results[i]);
+                results[i] = NULL;
+            }
+        }
+        break;
+    case RXS_COMMAND:
+        m = (RXSMSG *)MAKE_ULONG(msg[3], msg[4]);
+        if (m->magic != RXS_MAGIC)
+            break;
+        m->result = NULL;
+        m->reslen = 0;
+        buf = dos_alloc_anyram(RES_SIZE);
+        if (!buf)
+            m->rc = RC_FATAL;
+        else
+        {
+            buf[0] = '\0';
+            m->rc = port_command(m->cmd, buf, buf + RES_SIZE);
+            i = strlen(buf);
+            if (i && (buf[i-1] == '\n'))
+                buf[--i] = '\0';
+            if ((m->rc == 0) && (m->flags & RXS_WANTRES))
+            {
+                m->result = buf;
+                m->reslen = i;
+                if (results[next])      /* its script has gone */
+                    dos_free(results[next]);
+                results[next] = buf;
+                next = (next + 1) & 3;
+            }
+            else
+                dos_free(buf);
+        }
+        port_msg(m->client, RXS_REPLY, m, NULL);
+        break;
+    }
+}
+#endif /* CONF_DESK_STANDALONE */
+
+
 WORD hndl_msg(void)
 {
     WORD            done;
@@ -1412,6 +1754,12 @@ WORD hndl_msg(void)
 #if CONF_DESK_STANDALONE
     case MS_WORKSPACE:
         do_workspace(handle);
+        break;
+    case SH_WDRAW:                      /* a program has changed something on a drive */
+        fun_rebld_drive(G.g_rmsg[3]);
+        break;
+    default:
+        port_message(G.g_rmsg);
         break;
 #endif
     case SHUT_COMPLETED:
@@ -2255,6 +2603,7 @@ BOOL deskmain(void)
         if (has_workspaces(&mine) && (mine > 1))
             title[10] = '0' + mine;
         menu_register(gl_apid, title);
+        port_open();
 #else
         menu_register(gl_apid, "  Desktop");
 #endif
@@ -2360,6 +2709,7 @@ BOOL deskmain(void)
 
     /* exit the gem AES */
 #if CONF_DESK_STANDALONE
+    port_close();
     desk_ext_term();    /* close our VDI workstation */
 #endif
     appl_exit();

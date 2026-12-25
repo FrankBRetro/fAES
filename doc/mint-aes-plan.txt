@@ -654,6 +654,52 @@ After phase 7, from use (25 December 2026):
  - The gadget for the next workspace: ws_button() has it before anybody
    else, also while a dialog is open or a menu is down; the screen is not locked
    any more while the mouse rests there.
+ - TOS mode: a workspace for one program that has the machine (WSO_TOS; "TOS
+   mode" in the desktop's "Install application").  What the kernel does for it is
+   in SpriNT's doc/DESIGN.md.
+ - Windows have a gadget for the depth (one, as on the Amiga: the active window goes
+   behind the others, another one to the front) and one to iconify (AES 4.1).
+   A program that asks for it (SMALLER) gets WM_ICONIFY; for all others
+   the AES does it, and the program does not notice: see "Iconified windows" in
+   aes/gemwmlib.c.  Closing, moving and sizing go on as if it were open.
+ - Dialogs do not stop the other programs: form_dial(FMD_START) takes the area
+   out of all rectangle lists, form_do() gives up the screen while it waits.
+   See the top of aes/gemfmlib.c.  Alerts and the file selector, too.
+ - Keys were lost while the mouse was over the menu bar and the screen was
+   locked, and went to the wrong program when a window changed while a button
+   was down (kchange(), set_mown()).
+ - wind_update() with 0x100 (AES 4.0: do not wait) switched the menus off for good.
+ - Ports for STREX: AES.1 (in the AES itself, ws_script() in aes/gemws.c, so it
+   works during dialogs) and DESK.1... (desk/deskmain.c).  Commands:
+     AES.1:  VERSION, APPS, APP id|name, WINDOWS, WINDOW handle|TOP FRONT, BACK,
+             ICONIFY, OPEN, CLOSE, FULL, MOVE x y, SIZE w h; MENU [title [item]],
+             DIALOG, PRESS text|number, TYPE text, KEY hex [shift], CLICK x y,
+             WORKSPACES, WORKSPACE [n | NEW [mode] | CLOSE n]
+     DESK.n: VERSION, WINDOWS, OPEN path, CLOSE [path|ALL], REFRESH [path],
+             SELECT mask, SELECTED, RUN file [arguments]
+   tests/strex/AESTEST.REX tests the AES and the desktop with them.
+ - Several desktops tell each other when something in a folder has changed.
+ - WSO_SETTING: gadgets, dialogs and hot keys can be switched off (SCREENS.CPX).
+ - Compared with MultiTOS's AES call by call (25 December 2026), and added what was
+   missing (behaviour only, all code is our own).  tests/aes41 tests it:
+     menu_popup() and menu_attach(): scrolling, submenus of submenus and of popups
+     tool bars: WF_TOOLBAR, WF_FTOOLBAR, WF_NTOOLBAR, WM_TOOLBAR
+     objc_xfind(), graf_rwind(), appl_read(-1), wind_get(WF_NEWDESK)
+     appl_getinfo() 4 to 14: says what there is, no more
+     shel_write(): memory limit (0x0100), Prenice (0x0200), ARGV (isover = 1 with
+     a mode of 1), the environment of the AES (mode 8)
+     GEM.CNF in the root of the boot drive: setenv, run, shell
+     shift click puts a window below the others; a double click on the title
+     makes it full; SH_WDRAW (72) makes the desktop read its windows again
+   CH_EXIT is 90, not 80 as we had it.
+   Not done, on purpose: appl_term() (undocumented, for Atari's desktop only) and
+   Speedo fonts in TEDINFOs.  Control-Alternate-Tab shows the next workspace, not
+   the next program.
+ - The gadgets are in the order of MagiC: depth, iconify, full.  Iconify is
+   character 0x7f of the system font, as in MultiTOS.
+ - WSO_FULL: a program with windows gets a workspace in which the machine is its own,
+   and comes back from it.  ../sprint/fullscr has the description, a header and an
+   example (MIT licence).
 
 Open questions (to settle in phase 0/1)
 ----------------------------------------

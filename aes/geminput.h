@@ -28,6 +28,7 @@ UWORD in_mrect(MOBLK *pmo);
 void set_ctrl(GRECT *pt);
 void get_ctrl(GRECT *pt);
 void get_mown(AESPD **pmown);
+AESPD *chkown(void);
 void set_mown(AESPD *mp);
 UWORD dq(CQUEUE *qptr);
 void fq(void);

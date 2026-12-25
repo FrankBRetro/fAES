@@ -70,7 +70,7 @@ static WORD aes(WORD op, WORD nin, WORD nout, WORD nain)
 #define WM_REDRAW   20
 #define WM_TOPPED   21
 #define AP_TERM     50
-#define CH_EXIT     80
+#define CH_EXIT     90
 
 typedef struct
 {

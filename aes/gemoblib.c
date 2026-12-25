@@ -32,6 +32,8 @@
 #include "optimopt.h"
 #include "rectfunc.h"
 #include "gemoblib.h"
+#include "gemwmlib.h"
+#include "intmath.h"
 
 #include "string.h"
 
@@ -148,6 +150,45 @@ static BOOL xor_is_ok(WORD obtype, WORD obflags, LONG obspec)
 
     return TRUE;
 }
+
+static void box_lines(WORD x, WORD y, WORD w, WORD h)
+{
+    gsx_cline(x, y, x + w, y);
+    gsx_cline(x, y + h, x + w, y + h);
+    gsx_cline(x, y, x, y + h);
+    gsx_cline(x + w, y, x + w, y + h);
+}
+
+
+/*
+ * the window element that the system font has no character for
+ */
+static void draw_depth(GRECT *pt, WORD color)
+{
+    GRECT t;
+    WORD w = pt->g_w * 6 / 16;
+    WORD h = pt->g_h * 8 / 16;
+    WORD dx = max(pt->g_w * 3 / 16, 2);
+    WORD dy = max(pt->g_h * 2 / 16, 1);
+    WORD x, y;
+
+    /* both together in the middle: lines include their last point */
+    w -= (pt->g_w - w - dx - 1) & 1;
+    h -= (pt->g_h - h - dy - 1) & 1;
+    x = pt->g_x + (pt->g_w - w - dx - 1) / 2;
+    y = pt->g_y + (pt->g_h - h - dy - 1) / 2;
+
+    /* two sheets as in MagiC: the one behind is black, the one in front white */
+    r_set(&t, x, y, w, h);
+    gr_rect(color, IP_SOLID, &t);
+    x += dx;
+    y += dy;
+    r_set(&t, x, y, w, h);
+    gr_rect(WHITE, IP_SOLID, &t);
+    gsx_attr(FALSE, MD_REPLACE, color);
+    box_lines(x, y, w, h);
+}
+
 
 /*
  * Draw outline for 3D background object
@@ -756,6 +797,11 @@ static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
                     c.g_y--;
             }
 #endif
+            if ((obtype == G_BOXCHAR) && (tree == gl_awind) && ((UBYTE)ch == SYM_DEPTH))
+            {
+                draw_depth(&c, tcol);
+                break;
+            }
             gr_gtext(edblk.te_just, edblk.te_font, edblk.te_ptext, &c);
             break;
         case G_IMAGE:

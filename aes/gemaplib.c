@@ -84,6 +84,12 @@ WORD ap_rdwr(WORD code, AESPD *p, WORD length, WORD *pbuff)
     if (!p)
         return 0;
 
+#if CONF_WITH_WORKSPACES
+    if (gl_mint && (code == MU_SDMSG) && (length == 16)
+     && (pbuff[0] >= 0x5258) && (pbuff[0] <= 0x5260) && ws_script(p, pbuff))
+        return 1;
+#endif
+
     /*
      * do quick version if it is standard 16-byte read and the
      * pipe has only 16 bytes inside it
@@ -257,6 +263,38 @@ WORD ap_getinfo(WORD type, WORD *pout1, WORD *pout2, WORD *pout3, WORD *pout4)
         if (ap_cookie(COOKIE_AKP, &akp))
             *pout1 = (akp >> 8) & 0xff;
         return 1;
+    }
+
+    /* AES 4.1, MiNT mode: what there is */
+    if (gl_mint)
+    {
+        static const WORD info[][4] =
+        {
+            { 1, 1, 1, 1 },         /* 4: preemptive, appl_find(ids), appl_search, rsrc_rcfix */
+            { 1, 0, 0, 0 },         /* 5: objc_xfind; not objc_gclip, menu_click, shel_rdef */
+            { 1, 1, 1, 0 },         /* 6: appl_read(-1), shel_get(-1), menu_bar(-1); not MENU_INSTL */
+            { 0, 0, 0, 0 },         /* 7: MagiC only */
+            { 1, 1, 0, 0 },         /* 8: graf_mouse() 258-260; each program keeps its pointer */
+            { 1, 1, 1, 1 },         /* 9: submenus, popups, scrolling, MN_SELECTED 5-7 */
+            { 0x0f0a, 0, 1, 1 },    /* 10: shel_write(): modes, no cancel, 1 is at once, ARGV */
+            { 0x01ff, 0, 0x0007, 1 }, /* 11: windows; iconify, depth, shift click; WU_NOWAIT */
+            { 0x01be, 0, 1, 0 },    /* 12: messages; not CH_EXIT for all, WM_BOTTOMED */
+            { 1, 1, 0, 0 },         /* 13: 3D objects, objc_sysvar; no scalable fonts */
+            { 0, 0, 0, 0 },         /* 14: flying dialogs, key tables, cursor position */
+        };
+
+        if ((type >= 4) && (type < 4 + (WORD)ARRAY_SIZE(info)))
+        {
+            *pout1 = info[type-4][0];
+            *pout2 = info[type-4][1];
+            *pout3 = info[type-4][2];
+            *pout4 = info[type-4][3];
+            return 1;
+        }
+    }
+
+    switch(type)
+    {
 #if CONF_WITH_WORKSPACES
     case AI_WORKSPACE:      /* ours: see gemws.c */
         return ws_info(pout1, pout2, pout3, pout4);
@@ -449,11 +487,20 @@ void ap_cleanup(AESPD *p)
         set_mown(ctl_pd);
         gl_mowner = ctl_pd;
     }
+    if (gl_cowner == p)
+        gl_cowner = ctl_pd;
+#if CONF_WITH_WORKSPACES
+    ws_scriptgone(p);
+#endif
+    if (gl_newown == p)
+        gl_newown = NULL;
 
     while ((ml_ocnt > 0) && (wind_spb.sy_owner == p))
         fm_own(FALSE);
     while (wind_spb.sy_owner == p)
         unsync(&wind_spb);
+    while (fs_spb.sy_owner == p)
+        unsync(&fs_spb);
 
     /* those who wait to send it a message: 0, it is not there */
     while ((e = p->p_qnq) != NULL)

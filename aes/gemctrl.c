@@ -40,6 +40,7 @@
 #include "gemqueue.h"
 #include "string.h"
 #include "gemmint.h"
+#include "gemfmlib.h"
 
 
 #define THEDESK 3       /* MUST be the same value as DESKMENU in desk/desk_rsc.h */
@@ -173,6 +174,60 @@ static void perform_untop(WORD wh)
 }
 
 
+/*
+ * A click on an iconified window: if it is dragged it moves, else it is opened
+ * again.
+ */
+static void hctl_icon(WORD wh)
+{
+    WINDOW *pwin = &gl_win[wh];
+    GRECT f, t;
+    WORD ox, oy;
+
+    w_getsize(WS_CURR, wh, &t);
+    ox = t.g_x;
+    oy = t.g_y;
+    r_set(&f, 0, gl_hbox, gl_rscreen.g_w + t.g_w - gl_wbox - 6, MAX_COORDINATE);
+    gr_dragbox(t.g_w, t.g_h, ox, oy, &f, &t.g_x, &t.g_y);
+
+    ox -= t.g_x;
+    oy -= t.g_y;
+    if ((ox > 3) || (ox < -3) || (oy > 3) || (oy < -3))
+    {
+        if (pwin->w_flags & VF_AUTOICON)
+            wm_iconmove(wh, &t);
+        else
+            ct_msgup(WM_MOVED, pwin->w_owner, wh, t.g_x, t.g_y, t.g_w, t.g_h);
+        return;
+    }
+
+    if (pwin->w_flags & VF_AUTOICON)
+    {
+        wm_uniconify(wh, NULL);
+    }
+    else
+        ct_msgup(WM_UNICONIFY, pwin->w_owner, wh, pwin->w_norm.g_x, pwin->w_norm.g_y,
+                 pwin->w_norm.g_w, pwin->w_norm.g_h);
+}
+
+
+/* is this the second click at the same place? */
+static BOOL twice(WORD wh, WORD obj)
+{
+    static ULONG last;
+    static WORD last_wh, last_obj;
+    ULONG now = (ULONG)*(volatile LONG *)0x4baL;
+    BOOL ret = (wh == last_wh) && (obj == last_obj)
+                && (now - last <= (ULONG)gl_dclick * gl_ticktime / 5 + 40);
+
+    last = ret ? 0 : now;
+    last_wh = wh;
+    last_obj = obj;
+
+    return ret;
+}
+
+
 static void hctl_window(WORD w_handle, WORD mx, WORD my)
 {
     GRECT   t, f;
@@ -187,6 +242,29 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
     BOOL    need_normal = FALSE;
 #endif
 
+    if (pwin->w_flags & VF_ICON)
+    {
+        hctl_icon(w_handle);
+        return;
+    }
+
+    if (fm_waits(pwin->w_owner))        /* its dialog comes first */
+    {
+        fm_front(pwin->w_owner, TRUE);
+        while (button & 0x0001)
+            ct_wait();
+        return;
+    }
+
+    /* AES 4.1: with a shift key, put it below the others */
+    if (gl_mint && (kstate & (K_RSHIFT | K_LSHIFT)))
+    {
+        wm_depth(w_handle);
+        while (button & 0x0001)
+            ct_wait();
+        return;
+    }
+
     if (w_handle != gl_wtop)
     {
         if (!gl_mint)       /* else its owner is told when it happens */
@@ -198,6 +276,8 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
         return;
     }
 
+    if (gl_mint && (pwin->w_owner != gl_mnppd))
+        mn_followtop();
     message = 0;
 
     /*
@@ -242,6 +322,25 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
 #endif
         }
         break;
+    case W_BOTTOMER:
+    case W_SMALLER:
+        if (!gr_watchbox(gl_awind, gadget, selected, normal))
+            break;
+        ob_change(gl_awind, gadget, normal, TRUE);
+        if (cpt == W_BOTTOMER)
+            wm_depth(w_handle);
+        else if (kind & SMALLER)        /* the program does it itself */
+        {
+            wm_iconplace(&t);
+            ct_msgup((kstate & K_CTRL) ? WM_ALLICONIFY : WM_ICONIFY, pwin->w_owner,
+                     w_handle, t.g_x, t.g_y, t.g_w, t.g_h);
+        }
+        else
+        {
+            t.g_w = 0;
+            wm_iconify(w_handle, &t, TRUE);
+        }
+        return;
     case W_NAME:
         if (kind & MOVER)
         {
@@ -253,8 +352,16 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
             /* prevent the mover gadget from being moved completely offscreen */
             r_set(&f, 0, gl_hbox, gl_rscreen.g_w+w-gl_wbox-6, MAX_COORDINATE);
 #endif
+            wm = x;
+            hm = y;
             gr_dragbox(w, h, x, y, &f, &x, &y);
             message = WM_MOVED;
+            if (gl_mint && (x == wm) && (y == hm))      /* it has not */
+            {
+                message = 0;
+                if (twice(w_handle, W_NAME) && (kind & FULLER))
+                    message = WM_FULLED;
+            }
         }
         break;
     case W_SIZER:
@@ -311,6 +418,19 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
 #endif
         return;
         break;
+    case W_WORK:
+        if (wm_toolrect(w_handle, &t) && inside(mx, my, &t))
+        {
+            OBJECT *tools = pwin->w_tools;
+            WORD obj = ob_find(tools, ROOT, MAX_DEPTH, mx, my);
+
+            if ((obj != NIL) && (tools[obj].ob_flags & TOUCHEXIT)
+             && !(tools[obj].ob_state & DISABLED))
+                ct_msgup(WM_TOOLBAR, pwin->w_owner, w_handle, obj,
+                         twice(w_handle, 0x100 + obj) ? 2 : 1, kstate, 0);
+            return;
+        }
+        break;
     case W_HELEV:
     case W_VELEV:
 #if CONF_WITH_3D_OBJECTS
@@ -347,7 +467,10 @@ static void go_there(AESPD *p)
         return;
     ws_use(w);
     if (!wind_spb.sy_tas)
+    {
         mn_switchto(p);
+        fm_front(p, FALSE);
+    }
     wh = wm_highest(p);
     ws_use(mine);
 
@@ -470,6 +593,9 @@ again:
                     if (owner)
                     {
                         mn_switchto(owner);
+                        fm_front(owner, FALSE);
+                        if (fm_waits(owner))
+                            return;
                         item = wm_highest(owner);
                         if (item == NIL)
                         {
@@ -518,6 +644,12 @@ again:
             else
             {
                 owner = gl_mnppd;
+                if (fm_waits(owner))    /* its dialog comes first */
+                {
+                    do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
+                    fm_front(owner, TRUE);
+                    return;
+                }
                 mesag = MN_SELECTED;
 #if CONF_WITH_MENU_EXTENSION
                 treehi = HIWORD(tree);
@@ -601,6 +733,7 @@ static void hctl_desktop(void)
     if (!owner || !owner->p_mntree)
         return;
     mn_switchto(owner);
+    fm_front(owner, FALSE);
     if ((owner == gl_mnppd) && (gl_wtop != NIL) && (gl_win[gl_wtop].w_owner != owner))
         perform_untop(wm_sleep());
 }
@@ -672,6 +805,13 @@ void ctlmgr(void)
 #endif
 
         wm_update(END_UPDATE);          /* give up the screen */
+        /*
+         * nobody else has waited for the button to come up: ev_multi() would
+         * return at once as long as it is down, and nobody else would run
+         */
+        if (gl_mint && (ev_which & MU_BUTTON))
+            while (button & 0x0001)
+                ct_wait();
 #if CONF_WITH_WORKSPACES
         ws_menudone();
 #endif

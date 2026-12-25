@@ -17,6 +17,17 @@ void fm_setown(AESPD *p, const GRECT *pr);
 void fm_gone(AESPD *p);
 
 
+extern BOOL fm_crit;
+DLG *fm_focus(void);
+BOOL fm_waits(AESPD *p);
+AESPD *fm_click(WORD x, WORD y);
+void fm_front(AESPD *p, BOOL bell);
+void fm_forget(void);
+BOOL fm_open(GRECT *pt);
+BOOL fm_close(GRECT *pt);
+void fm_suspend(WORD *pml, WORD *pupd);
+void fm_resume(WORD ml, WORD upd);
+
 void fm_own(WORD beg_ownit);
 
 WORD fm_keybd(OBJECT *tree, WORD obj, WORD *pchar, WORD *pnew_obj);

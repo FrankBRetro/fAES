@@ -19,11 +19,11 @@
  */
 WORD appl_init(void);
 WORD appl_exit(void);
+WORD appl_write(WORD rwid, WORD length, const void *pbuff);
+WORD appl_find(const char *pname);
 WORD appl_search(WORD mode, char *pname, WORD *ptype, WORD *pid);
 /*
-WORD appl_write(WORD rwid, WORD length, const void *pbuff);
 WORD appl_read(WORD rwid, WORD length, void *pbuff);
-WORD appl_find(const char *pname);
 WORD appl_tplay(const EVNTREC *tbuffer, WORD tlength, WORD tscale);
 WORD appl_trecord(EVNTREC *tbuffer, WORD tlength);
 */

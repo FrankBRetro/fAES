@@ -39,6 +39,9 @@
 #include "rectfunc.h"
 #include "gemfmalt.h"
 #include "geminput.h"
+#include "gemdos.h"
+#include "string.h"
+#include "gemmint.h"
 
 /* TOS standard form_alert() maximum values */
 #define TOS_MAX_LINELEN 32
@@ -316,8 +319,44 @@ static void fm_build(OBJECT *tree, WORD iconnum, WORD nummsg, WORD mlenmsg,
 }
 
 
+/*
+ * MiNT mode: the alert is a dialog like others, so that the other programs can
+ * be used while it is there.  It needs a tree of its own then.  What is below it
+ * cannot be saved, as it may change: it is drawn again.  That is no good for a
+ * program that has drawn something without a window.
+ */
+typedef struct
+{
+    OBJECT  tree[NUM_ALOBJS];
+    char    msg[MAX_LINENUM][MAX_LINELEN+1];
+    char    but[MAX_BUTNUM][MAX_BUTLEN+1];
+} ALCOPY;
+
+static ALCOPY *copy_tree(void)
+{
+    ALCOPY *a;
+    WORD i;
+
+    if (!gl_mint || fm_crit)
+        return NULL;
+    if (rlr->p_mntree && (gl_win[0].w_owner != rlr) && (wm_highest(rlr) == NIL))
+        return NULL;
+    a = dos_alloc_anyram(sizeof(ALCOPY));
+    if (!a)
+        return NULL;
+    memcpy(a->tree, ws_rsctree(DIALERT), sizeof(a->tree));
+    for (i = 0; i < MAX_LINENUM; i++)
+        a->tree[MSGOFF+i].ob_spec = (LONG)a->msg[i];
+    for (i = 0; i < MAX_BUTNUM; i++)
+        a->tree[BUTOFF+i].ob_spec = (LONG)a->but[i];
+
+    return a;
+}
+
+
 WORD fm_alert(WORD defbut, char *palstr)
 {
+    ALCOPY *copy;
     WORD i;
     WORD inm, nummsg, mlenmsg, numbut, mlenbut;
     OBJECT *tree;
@@ -328,7 +367,8 @@ WORD fm_alert(WORD defbut, char *palstr)
 #endif
 
     /* init tree pointer    */
-    tree = ws_rsctree(DIALERT);
+    copy = copy_tree();
+    tree = copy ? copy->tree : ws_rsctree(DIALERT);
 
 #if CONF_WITH_3D_OBJECTS
     color = (backgrcol < gl_ws.ws_ncolors) ? backgrcol : WHITE;
@@ -356,6 +396,24 @@ WORD fm_alert(WORD defbut, char *palstr)
 
     /* Fix 2003-09-25: Limit drawing to the screen! */
     rc_intersect(&gl_rscreen, &d);
+
+    if (copy)
+    {
+        gsx_gclip(&t);
+        if (fm_open(&d))
+        {
+            wm_update(BEG_UPDATE);
+            gsx_sclip(&d);
+            ob_draw(tree, ROOT, MAX_DEPTH);
+            wm_update(END_UPDATE);
+            i = fm_do(tree, 0);
+            fm_dial(FMD_FINISH, &d, &d);
+            gsx_sclip(&t);
+            dos_free(copy);
+            return i - BUTOFF + 1;
+        }
+        /* no room: the old way, with the copy */
+    }
 
     /* save screen underneath the alert    */
     wm_update(BEG_UPDATE);
@@ -390,6 +448,8 @@ WORD fm_alert(WORD defbut, char *palstr)
     bb_restore(&d);
     gsx_sclip(&t);
     wm_update(END_UPDATE);
+    if (copy)
+        dos_free(copy);
 
     /* return selection     */
     return i - BUTOFF + 1;

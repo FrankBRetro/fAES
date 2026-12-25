@@ -25,6 +25,7 @@
 
 #include "emutos.h"
 #include "string.h"
+#include "nls.h"
 #include "obdefs.h"
 #include "gemdos.h"
 #include "optimize.h"
@@ -444,6 +445,69 @@ static WORD get_funkey(OBJECT *tree,ANODE *pa,BOOL installed)
 }
 
 
+#if CONF_DESK_STANDALONE
+/*
+ * With workspaces the dialog has one more line, for TOS mode: programs that
+ * want the machine for themselves get a workspace of their own.  The line is
+ * not in the resource, as it makes no sense without our AES and SpriNT.
+ */
+#define APTOSMODE   28      /* the text, the box, and the three buttons */
+#define APTOSOFF    30
+#define APTOSLOW    31
+#define APTOSMED    32
+#define APTOSOBJS   33
+
+static OBJECT app_tree[APTOSOBJS];
+
+static void app_object(WORD n, WORD parent, UWORD type, UWORD flags, LONG spec, WORD x, WORD y, WORD w, WORD h)
+{
+    OBJECT *obj = &app_tree[n];
+
+    obj->ob_next = obj->ob_head = obj->ob_tail = NIL;
+    obj->ob_type = type;
+    obj->ob_flags = flags;
+    obj->ob_state = NORMAL;
+    obj->ob_spec = spec;
+    obj->ob_x = x;
+    obj->ob_y = y;
+    obj->ob_width = w;
+    obj->ob_height = h;
+    objc_add(app_tree, parent, n);
+}
+
+static OBJECT *app_dialog(void)
+{
+    OBJECT *tree = desk_rs_trees[ADINSAPP];
+    WORD i, hc, wc, mine;
+
+    if (!has_workspaces(&mine))
+        return tree;
+    if (app_tree[ROOT].ob_width)        /* it is there already */
+        return app_tree;
+
+    memcpy(app_tree, tree, APTOSMODE * sizeof(OBJECT));
+    tree = app_tree;
+    hc = tree[INSAPP].ob_height;
+    wc = tree[APNAME].ob_width / 32;
+
+    /* no higher than before, or it does not fit into 200 lines */
+    for (i = APFUNKEY+1; i < APINSTAL; i = tree[i].ob_next)
+        tree[i].ob_y -= (i < APTYPE) ? hc / 4 : (i < APGTP) ? hc / 2 : (i < APPMFULL-2) ? hc : hc + hc / 2;
+
+    tree[APCANCEL].ob_flags &= ~LASTOB;
+    i = tree[APPMFULL-1].ob_y + hc + hc / 2;
+    app_object(APTOSMODE, ROOT, G_STRING, NONE, (LONG)_("TOS mode:"), tree[APPMFULL-2].ob_x, i, 9 * wc, hc);
+    app_object(APTOSMODE+1, ROOT, G_IBOX, NONE, tree[APPMFULL-1].ob_spec, tree[APPMFULL-1].ob_x, i, 22 * wc, hc);
+    app_object(APTOSOFF, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Off"), 0, 0, 5 * wc, hc);
+    app_object(APTOSLOW, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Low"), 6 * wc, 0, 5 * wc, hc);
+    app_object(APTOSMED, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Medium"), 12 * wc, 0, 10 * wc, hc);
+    tree[APTOSMED].ob_flags |= LASTOB;
+
+    return tree;
+}
+#endif
+
+
 /*
  * handle install application dialog
  *
@@ -462,7 +526,11 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
     /*
      * deselect all objects
      */
+#if CONF_DESK_STANDALONE
+    tree = app_dialog();
+#else
     tree = desk_rs_trees[ADINSAPP];
+#endif
     deselect_all(tree);
 
     /*
@@ -501,6 +569,14 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
     field = (pa->a_flags&AF_ISFULL) ? APPMFULL : APPMFILE;
     tree[field].ob_state |= SELECTED;
 
+#if CONF_DESK_STANDALONE
+    if (tree == app_tree)
+    {
+        field = (pa->a_flags & AF_TOSLOW) ? APTOSLOW : (pa->a_flags & AF_TOSMED) ? APTOSMED : APTOSOFF;
+        tree[field].ob_state |= SELECTED;
+    }
+#endif
+
     start_dialog(tree);
     do
     {
@@ -530,7 +606,20 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
             }
             pa->a_funkey = funkey;  /* now we can store it */
 
+#if CONF_DESK_STANDALONE
+            if (tree != app_tree)       /* it cannot be changed now */
+                pa->a_flags &= AF_TOSLOW|AF_TOSMED;
+            else
+            {
+                pa->a_flags = 0;
+                if (tree[APTOSLOW].ob_state & SELECTED)
+                    pa->a_flags |= AF_TOSLOW;
+                if (tree[APTOSMED].ob_state & SELECTED)
+                    pa->a_flags |= AF_TOSMED;
+            }
+#else
             pa->a_flags = 0;
+#endif
             field = inf_gindex(tree, APTOS, APGTP-APTOS+1);
             if (field & 1)
                 pa->a_flags |= AF_ISPARM;

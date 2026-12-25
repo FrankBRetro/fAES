@@ -34,4 +34,12 @@ BOOL deskmain(void);
 void align_title(OBJECT *tree);
 void install_shortcuts(void);
 
+#if CONF_DESK_STANDALONE
+BOOL has_workspaces(WORD *mine);
+#endif
+
+#if CONF_DESK_STANDALONE
+void desk_tell_others(const char *path);
+#endif
+
 #endif  /* _DESKMAIN_H */

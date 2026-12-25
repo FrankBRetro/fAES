@@ -81,6 +81,10 @@
 #include "gemfslib.h"
 #include "gemrslib.h"
 #include "gemws.h"
+#include "gemfmlib.h"
+#include "gemgrlib.h"
+#include "gemflag.h"
+#include "gemobjop.h"
 
 #define MAX_WS          9           /* one digit in the Desk menu, one key */
 
@@ -131,6 +135,10 @@ static BOOL want_clean;             /* there may be an empty one */
 #define VS_FORGET   3
 #define VS_NOW      4
 #define VS_ROMMEM   5
+#define VS_KEY      6
+#define VS_VEX      7
+#define VS_TAKE     8
+#define VS_GIVE     9
 
 typedef struct
 {
@@ -185,12 +193,64 @@ void ws_init(void)
 }
 
 
+/* the pointer, among the variables of Line-A */
+#define M_FORM      ((WORD *)((char *)linea() - 856))   /* 37 words */
+#define M_HID_CT    (*(WORD *)((char *)linea() - 598))
+
 static void *linea(void)
 {
     register void *a0 __asm__("a0");
 
     __asm__ volatile (".word 0xa000" : "=r"(a0) : : "d0", "d1", "d2", "a1", "a2", "memory", "cc");
     return a0;
+}
+
+
+/*
+ * A TOS program may set the VDI's vectors for the mouse and the clock.  The
+ * kernel exchanges them with the rest, but only we can find out where they
+ * are: vex_xxxx() puts a number there, and we look for it.  At spl7.
+ */
+static ULONG *vex_addr[4];
+
+static ULONG vex(WORD op, ULONG adr)
+{
+    contrl[0] = op;
+    contrl[1] = 0;
+    contrl[3] = 0;
+    contrl[6] = gl_handle;
+    contrl[7] = HIWORD(adr);
+    contrl[8] = LOWORD(adr);
+    gsx2();
+    return MAKE_ULONG(contrl[9], contrl[10]);
+}
+
+static void find_vex(void)
+{
+    static const WORD ops[4] = { BUT_VECX, MOT_VECX, CUR_VECX, TIM_VECX };
+    ULONG was, *p, *end = *(ULONG **)0x432;     /* _membot */
+    WORD i, sr;
+
+    for (i = 0; i < 4; i++)
+    {
+        vex_addr[i] = NULL;
+        sr = set_sr(0x2700);
+        was = vex(ops[i], 0x5b2d17c4UL);
+        for (p = (ULONG *)0x880L; p < end; p = (ULONG *)((UWORD *)p + 1))
+            if (*p == 0x5b2d17c4UL)
+            {
+                vex(ops[i], 0x3c71e95aUL);
+                if (*p == 0x3c71e95aUL)
+                {
+                    vex_addr[i] = p;
+                    break;
+                }
+                vex(ops[i], 0x5b2d17c4UL);
+            }
+        vex(ops[i], was);
+        set_sr(sr);
+    }
+    spr_vscreen(VS_VEX, vex_addr);
 }
 
 
@@ -270,7 +330,7 @@ static WORD ws_programs(WSPACE *w)
     for (i = gl_poolfirst; i < totpds; i++)
     {
         p = pd_index(i);
-        if ((p->p_mintpid != -1) && (ws_of(p) == w))
+        if ((p->p_mintpid != -1) && ((ws_of(p) == w) || (p->p_home == w)))
             n++;
     }
 
@@ -902,20 +962,32 @@ BOOL ws_show(WSPACE *w)
     hw_copy(HW_PALETTE, old->ws_vs.vs_pal);
 
     /* the pointer goes: the VDI counts how often it is switched off */
-    for (i = old->ws_nhide; i > 1; i--)
+    if (old->ws_vs.vs_tos)          /* maybe with Line-A, where we do not count */
     {
-        intin[0] = 1;
-        vdi(SHOW_CUR, 0, 1);
+        old->ws_rawhide = M_HID_CT;
+        memcpy(old->ws_rawform, M_FORM, sizeof(old->ws_rawform));
+        if (M_HID_CT == 0)
+            vdi(HIDE_CUR, 0, 0);
+        else
+            M_HID_CT = 1;
     }
-    if (old->ws_nhide == 0)
-        vdi(HIDE_CUR, 0, 0);
+    else
+    {
+        for (i = old->ws_nhide; i > 1; i--)
+        {
+            intin[0] = 1;
+            vdi(SHOW_CUR, 0, 1);
+        }
+        if (old->ws_nhide == 0)
+            vdi(HIDE_CUR, 0, 0);
+    }
     x = xrat;
     y = yrat;
 
     ws_front = w;
     spr_vscreen(VS_FRONT, &w->ws_vs);
     ws_use(w);
-    if (w->ws_vmode != old->ws_vmode)
+    if ((w->ws_vmode != old->ws_vmode) || old->ws_vs.vs_tos)
     {
         Vsync();                    /* not while the pointer is being drawn */
         set_mode(w->ws_vmode);
@@ -925,19 +997,32 @@ BOOL ws_show(WSPACE *w)
         xrat = x;
         yrat = y;
     }
-    Setscreen(-1L, w->ws_vs.vs_base, -1, 0);
+    if (w->ws_vs.vs_tos && w->ws_vs.vs_phys)
+    {
+        Setscreen(-1L, w->ws_vs.vs_phys, -1, 0);
+        if (!HAS_VIDEL && !HAS_TT_SHIFTER)
+            set_mode(w->ws_vs.vs_hwrez);
+    }
+    else
+        Setscreen(-1L, w->ws_vs.vs_base, -1, 0);
 
     set_palette(w, old);
     Vsync();                        /* the BIOS sets some of them there */
     hw_copy(w->ws_vs.vs_pal, HW_PALETTE);
     memcpy(intin, &w->ws_mouse, sizeof(MFORM));
     vdi(SET_CUR_FORM, 0, sizeof(MFORM)/sizeof(WORD));
-    if (w->ws_nhide == 0)
+    i = w->ws_nhide;
+    if (w->ws_vs.vs_tos && w->ws_vs.vs_phys)
+    {
+        memcpy(M_FORM, w->ws_rawform, sizeof(w->ws_rawform));
+        i = w->ws_rawhide;
+    }
+    if (i == 0)
     {
         intin[0] = 1;
         vdi(SHOW_CUR, 0, 1);
     }
-    for (i = w->ws_nhide; i > 1; i--)
+    for ( ; i > 1; i--)
         vdi(HIDE_CUR, 0, 0);
     direct = FALSE;
 
@@ -1068,6 +1153,8 @@ BOOL ws_key(WORD key, WORD shift)
 
     if (!ws_first.ws_next || ((shift & 0x0c) != 0x0c))
         return FALSE;
+    if (!gl_setting[AIS_HOTKEYS] && !ws_front->ws_vs.vs_tos)    /* there it is the only way out */
+        return FALSE;
     if (scan == 0x0f)
     {
         ws_next();
@@ -1082,6 +1169,31 @@ BOOL ws_key(WORD key, WORD shift)
     ws_show(w);
 
     return TRUE;
+}
+
+
+/* the same from a TOS workspace, where the program gets all keys: the kernel
+ * has kept this one for us */
+void ws_hotkey(void)
+{
+    LONG key;
+
+    if (several && ws_front->ws_vs.vs_tos)
+    {
+        key = spr_vscreen(VS_KEY, NULL);
+        if (key > 0)
+            ws_key((WORD)key, 0x0c);
+    }
+}
+
+
+/*
+ * May the AES take keys out of the TOS's buffer?  In a TOS workspace the
+ * program expects to find them there, unless it waits in the AES.
+ */
+BOOL ws_wantskeys(WSPACE *w)
+{
+    return !w->ws_vs.vs_tos || ((w->ws_mowner != w->ws_ctlpd) && (w->ws_mowner->p_stat & WAITIN));
 }
 
 
@@ -1451,7 +1563,8 @@ BOOL ws_service(void)
             next = w->ws_next;
             if (!w->ws_used || ws_programs(w))
                 continue;
-            if ((w == ws_front) && !ws_show(&ws_first))
+            if ((w == ws_front) && !ws_show(w->ws_back && ws_nth(w->ws_back) ?
+                                            ws_nth(w->ws_back) : &ws_first))
             {
                 want_clean = TRUE;  /* a button is down: the next time */
                 continue;
@@ -1490,11 +1603,82 @@ BOOL ws_service(void)
  */
 void ws_home(AESPD *p)
 {
-    WSPACE *w = ws_of(p);
+    WSPACE *w;
+
+    ws_fullgone(p);
+    w = ws_of(p);
 
     p->p_ws = NULL;
     ws_use(&ws_first);
     ws_ended(w);
+}
+
+
+/*
+ * WSO_FULL: a program with windows has the machine for itself for a while, in a
+ * workspace of its own, which is like one with WSO_TOS.  Its windows and its menu
+ * bar stay where they are.  This is after the end of the program ...
+ */
+void ws_fullgone(AESPD *p)
+{
+    WSPACE *w = p->p_ws;
+
+    if (!p->p_home)
+        return;
+    p->p_ws = p->p_home;
+    p->p_home = NULL;
+    ws_ended(w);
+}
+
+
+/* ... and this when the current one has had enough */
+void ws_fullend(void)
+{
+    WSPACE *home = rlr->p_home;
+    WORD i;
+
+    if (!home)
+        return;
+    spr_vscreen(VS_GIVE, NULL);     /* the system has the machine again */
+    for (i = 0; (ws_front == ws_of(rlr)) && !ws_show(home) && (i < 100); i++)
+        mint_nap();                 /* a mouse button is down */
+    ws_fullgone(rlr);
+    ws_use(home);
+}
+
+
+static WORD ws_open(WORD mode);
+
+static WORD ws_full(WORD mode)
+{
+    WSPACE *w, *mine = ws;
+    WORD n, i;
+
+    if (rlr->p_home || mine->ws_vs.vs_tos)
+        return 0;
+    n = ws_open(mode);
+    w = ws_nth(n);
+    if (!n || !w)
+        return 0;
+    if (!vex_addr[0])
+        find_vex();
+    w->ws_vs.vs_tos = TRUE;
+    w->ws_back = mine->ws_num;
+    w->ws_used = TRUE;
+    rlr->p_home = mine;
+    rlr->p_ws = w;
+    ws_use(w);
+    for (i = 0; !ws_show(w) && (i < 200); i++)
+        mint_nap();                 /* the click on the menu is not over yet */
+    if (ws_front != w)
+    {
+        ws_fullgone(rlr);
+        ws_use(mine);
+        return 0;
+    }
+    spr_vscreen(VS_TAKE, &w->ws_vs);
+
+    return n;
 }
 
 
@@ -1558,6 +1742,17 @@ static BOOL ws_close(WSPACE *w)
     if (!w || (w == &ws_first))
         return FALSE;
 
+    if (w->ws_vs.vs_tos)            /* it knows nothing of AP_TERM */
+    {
+        for (i = gl_poolfirst; i < totpds; i++)
+        {
+            p = pd_index(i);
+            if ((p->p_mintpid >= 0) && (ws_of(p) == w))
+                mint_term(p->p_mintpid);
+        }
+        return TRUE;
+    }
+
     for (pass = 0; pass < 2; pass++)
         for (i = gl_poolfirst; i < totpds; i++)
         {
@@ -1583,10 +1778,15 @@ static BOOL ws_close(WSPACE *w)
  * WSO_OPEN:  open one, start 'pcmd' with 'ptail' there (NULL: another
  *            desktop, "": nothing) and show it: returns its number.
  *            n is WSO_MODE + the resolution (as for Setscreen(), on the Falcon
- *            VsetMode()), or 0: that of the caller
+ *            VsetMode()), or 0: that of the caller.  + WSO_TOS: 'pcmd' has it
+ *            for itself and does what it likes to the machine; it stands still
+ *            while another one is shown
  * WSO_SHOW:  show number n
  * WSO_CLOSE: ask the programs of number n to end; it goes with the last one
  * WSO_MOVE:  the caller, who has no window open, goes to number n
+ * WSO_FULL:  the caller has the machine for itself, in a workspace of its own with
+ *            the resolution n - WSO_MODE, as with WSO_TOS: returns its number.
+ *            n = 0: this is over, and the workspace it came from is shown again
  * WSO_FOLLOW: n = 1: the caller, an accessory, gets AC_OPEN also if it has a window
  *            in another workspace.  Word 5 of the message is the number of the
  *            one that it is called from
@@ -1599,12 +1799,21 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
     switch (op)
     {
     case WSO_OPEN:
-        n = ws_open((n & WSO_MODE) ? (n & ~WSO_MODE) : ws->ws_vmode);
+        ret = n & WSO_TOS;
+        if (ret && (!pcmd || !*pcmd))
+            return 0;
+        n = ws_open((n & WSO_MODE) ? (n & ~(WSO_MODE|WSO_TOS)) : ws->ws_vmode);
         w = ws_nth(n);
         if (!n || !w)
             return 0;
+        if (ret)
+        {
+            if (!vex_addr[0])
+                find_vex();
+            w->ws_vs.vs_tos = TRUE;
+        }
         if (!pcmd)
-            pcmd = DISK_DESKTOP;    /* found as the first one is */
+            pcmd = sh_desktop;
         if (*pcmd)
         {
             rlr->p_ws = w;          /* mint_launch() starts it where we are */
@@ -1632,6 +1841,31 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         else
             rlr->p_flags &= ~AP_FOLLOW;
         return 1;
+    case WSO_SETTING:
+        ret = (n >> 8) & 0xff;
+        if (ret >= AIS_COUNT)
+            return 0;
+        if ((n & 0xff) <= 1)
+        {
+            gl_setting[ret] = n & 0xff;
+            if (ret == AIS_GADGETS)
+                for (w = &ws_first; w; w = w->ws_next)
+                {
+                    if (w->ws_vs.vs_tos)
+                        continue;
+                    ws_use(w);
+                    wm_borders();
+                    ws_use(mine);
+                }
+        }
+        return 0x100 | gl_setting[ret];
+    case WSO_FULL:
+        if (n)
+            return ws_full(n & ~(WSO_MODE|WSO_TOS));
+        if (!rlr->p_home)
+            return 0;
+        ws_fullend();
+        return 1;
     case WSO_MOVE:
         /* not with windows or a menu bar: they are part of the old one */
         w = ws_nth(n);
@@ -1647,6 +1881,766 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
     }
 
     return 0;
+}
+
+
+/* ---- commands for scripts -------------------------------------------------
+ *
+ * The AES has a port for STREX, AES.1, so that scripts can use and test programs
+ * that have none: ADDRESS 'AES.1'; 'MENU File Open'.  The messages are those of
+ * STREX's SDK (rexxst.h, MIT licence).  There is no process behind the port:
+ * the command is executed at once, on the caller's account, when its message is
+ * written.  So it works while a dialog is open, too.
+ *
+ * The commands are for the workspace that is shown.  They do what the user would
+ * have done: the program gets the same message, or the same click.
+ */
+#define RXS_FIRST       0x5258
+#define RXS_LOOKUP      0x525c
+#define RXS_PORT        0x525d
+#define RXS_COMMAND     0x525e
+#define RXS_REPLY       0x525f
+#define RXS_FREE        0x5260
+#define RXS_MAGIC       0x5258534dL
+#define RXS_WANTRES     1
+
+#define RC_OK           0
+#define RC_WARN         5               /* not possible now */
+#define RC_ERROR        10              /* there is no such thing */
+#define RC_FATAL        20              /* unknown command */
+
+typedef struct
+{
+    LONG    magic;
+    WORD    version;
+    WORD    flags;
+    WORD    client;
+    WORD    pad;
+    LONG    rc;
+    char    *result;
+    LONG    reslen;
+    LONG    cmdlen;
+    char    cmd[2];
+} RXSMSG;
+
+#define RES_SIZE        6000            /* a result is not longer than this */
+#define MAX_ARG         6
+#define LEN_ARG         64
+
+/* in the tree of a menu bar */
+#define THESCREEN       0
+#define THEDESK         3
+#define THEACTIVE       2
+
+static SPB script_spb;                  /* one command at a time */
+static char *res, *resend;              /* where the result is written */
+
+static void put(const char *s)
+{
+    while (*s && (res < resend))
+        *res++ = *s++;
+    *res = '\0';
+}
+
+static void put_num(WORD n, char after)
+{
+    char buf[10];
+
+    sprintf(buf, "%d%c", n, after);
+    put(buf);
+}
+
+static void put_rect(const GRECT *pt)
+{
+    put_num(pt->g_x, ' ');
+    put_num(pt->g_y, ' ');
+    put_num(pt->g_w, ' ');
+    put_num(pt->g_h, ' ');
+}
+
+/* a text without the blanks around it, on one line */
+static void put_text(const char *s)
+{
+    char *start, one[2];
+
+    while (*s == ' ')
+        s++;
+    start = res;
+    one[1] = '\0';
+    for ( ; *s; s++)
+    {
+        one[0] = ((UBYTE)*s < ' ') ? ' ' : *s;
+        put(one);
+    }
+    while ((res > start) && (res[-1] == ' '))
+        res--;
+    *res = '\0';
+}
+
+static void put_line(void)
+{
+    put("\n");
+}
+
+
+/* split it into words; one in quotes may have blanks */
+static WORD split(const char *s, char arg[MAX_ARG][LEN_ARG])
+{
+    WORD n, i;
+    char q;
+
+    for (n = 0; n < MAX_ARG; n++)
+    {
+        while (*s == ' ')
+            s++;
+        if (!*s)
+            break;
+        q = ' ';
+        if ((*s == '"') || (*s == '\''))
+            q = *s++;
+        for (i = 0; *s && (*s != q); s++)
+            if (i < LEN_ARG - 1)
+                arg[n][i++] = *s;
+        arg[n][i] = '\0';
+        if (*s)
+            s++;
+    }
+
+    return n;
+}
+
+static WORD number(const char *s)
+{
+    WORD n = 0;
+    BOOL neg = (*s == '-');
+
+    if (neg)
+        s++;
+    if (!*s)
+        return -32767;
+    for ( ; *s; s++)
+    {
+        if ((*s < '0') || (*s > '9'))
+            return -32767;
+        n = n * 10 + (*s - '0');
+    }
+
+    return neg ? -n : n;
+}
+
+static BOOL is(const char *a, const char *b)
+{
+    for ( ; *a && (toupper(*a) == toupper(*b)); a++, b++)
+        ;
+
+    return !*a && !*b;
+}
+
+/* 2: it is that text; 1: it starts with it, as "Open" for "Open...  ^O" */
+static WORD like(const char *text, const char *arg)
+{
+    if (!*arg)
+        return 0;
+    while (*text == ' ')
+        text++;
+    for ( ; *arg; arg++, text++)
+        if (toupper(*text) != toupper(*arg))
+            return 0;
+    if (!*text || (*text == '.'))
+        return 2;
+    if ((text[0] == ' ') && (!text[1] || (text[1] == ' ')))
+        return 2;
+
+    return 1;
+}
+
+
+static const char *ob_text(OBJECT *tree, WORD obj)
+{
+    OBJECT *o = tree + obj;
+    LONG spec = o->ob_spec;
+
+    if (o->ob_flags & INDIRECT)
+        spec = *(LONG *)spec;
+    switch (o->ob_type & 0xff)
+    {
+    case G_BUTTON:
+    case G_STRING:
+    case G_TITLE:
+        return (const char *)spec;
+    case G_TEXT:
+    case G_BOXTEXT:
+    case G_FTEXT:
+    case G_FBOXTEXT:
+        return ((TEDINFO *)spec)->te_ptext;
+    }
+
+    return NULL;
+}
+
+
+/* the state of an object: D disabled, C checked, S selected, or - */
+static void put_state(UWORD state)
+{
+    put((state & DISABLED) ? "D " : (state & CHECKED) ? "C " : (state & SELECTED) ? "S " : "- ");
+}
+
+
+/* make p the active program, as in the Desk menu */
+static LONG to_front(AESPD *p)
+{
+    WORD wh, msg[8];
+
+    if (ws_of(p) != ws)
+    {
+        ws_show(ws_of(p));
+        ws_use(ws_of(p));
+    }
+    if (!p->p_mntree)
+        return RC_WARN;
+    wm_update(BEG_UPDATE);
+    mn_switchto(p);
+    fm_front(p, FALSE);
+    wh = wm_highest(p);
+    if (wh == NIL)
+        wm_sleep();
+    wm_update(END_UPDATE);
+    if ((wh != NIL) && !fm_waits(p))
+    {
+        bzero(msg, sizeof(msg));
+        msg[0] = WM_TOPPED;
+        msg[1] = rlr->p_pid;
+        msg[3] = wh;
+        aq_post(p, msg);
+    }
+
+    return RC_OK;
+}
+
+
+/* MENU: a list of all, or choose one: title, item (numbers or texts) */
+static LONG do_menu(WORD argc, char arg[MAX_ARG][LEN_ARG])
+{
+    OBJECT *tree = mn_shown();
+    WORD title, box, item, n, best = 0, btitle = 0, bitem = 0;
+    WORD msg[8];
+    const char *text;
+
+    if (!tree || !gl_mnppd)
+        return RC_WARN;
+
+    box = tree[THESCREEN].ob_tail;      /* the boxes with the items */
+    box = tree[box].ob_head;
+    for (title = tree[THEACTIVE].ob_head; (title != THEACTIVE) && (title != NIL);
+         title = tree[title].ob_next, box = tree[box].ob_next)
+    {
+        text = ob_text(tree, title);
+        if (argc > 1)
+        {
+            if ((number(arg[1]) != title) && (!text || !like(text, arg[1])))
+                continue;
+        }
+        for (item = tree[box].ob_head; (item != box) && (item != NIL); item = tree[item].ob_next)
+        {
+            if (argc < 3)
+            {
+                put_num(title, ' ');
+                put_num(item, ' ');
+                put_state(tree[item].ob_state);
+                if (text)
+                    put_text(text);
+                put("|");
+                if (ob_text(tree, item))
+                    put_text(ob_text(tree, item));
+                put_line();
+                continue;
+            }
+            n = (number(arg[2]) == item) ? 3 : ob_text(tree, item) ? like(ob_text(tree, item), arg[2]) : 0;
+            if (n > best)
+            {
+                best = n;
+                btitle = title;
+                bitem = item;
+            }
+        }
+    }
+    if (argc < 3)
+        return (res == resend - RES_SIZE + 1) ? RC_ERROR : RC_OK;
+    if (!best)
+        return RC_ERROR;
+    if ((tree[bitem].ob_state & DISABLED) || (tree[btitle].ob_state & DISABLED))
+        return RC_WARN;
+
+    if ((btitle == THEDESK) && (bitem >= gl_dafirst))
+    {
+        /* a program or an accessory */
+        AESPD *owner;
+        BOOL isapp;
+
+        n = bitem - gl_dafirst;
+        owner = mn_deskapp(&n, &isapp);
+        if (isapp)
+            return owner ? to_front(owner) : RC_WARN;
+        mn_getownid(&owner, &n, n);
+        if (ws_of(owner) != ws)
+        {
+            /* as in hctl_rect() */
+            WSPACE *mine = ws;
+
+            ws = ws_of(owner);
+            if (wm_highest(owner) == NIL)
+                owner->p_ws = mine;
+            ws = mine;
+        }
+        bzero(msg, sizeof(msg));
+        msg[0] = AC_OPEN;
+        msg[1] = rlr->p_pid;
+        msg[3] = btitle;
+        msg[4] = n;
+        if (owner->p_flags & AP_FOLLOW)
+            msg[5] = ws->ws_num;
+        return aq_post(owner, msg) ? RC_OK : RC_WARN;
+    }
+
+    if (fm_waits(gl_mnppd))
+        return RC_WARN;
+
+    wm_update(BEG_UPDATE);
+    do_chg(tree, btitle, SELECTED, TRUE, TRUE, TRUE);
+    wm_update(END_UPDATE);
+    msg[0] = MN_SELECTED;
+    msg[1] = rlr->p_pid;
+    msg[2] = 0;
+    msg[3] = btitle;
+    msg[4] = bitem;
+    msg[5] = HIWORD((LONG)tree);
+    msg[6] = LOWORD((LONG)tree);
+    msg[7] = get_par(tree, bitem);
+
+    return aq_post(gl_mnppd, msg) ? RC_OK : RC_WARN;
+}
+
+
+/* a click as if the user had done it */
+static void click(WORD x, WORD y)
+{
+    gsx_setmousexy(x, y);
+    forkq(mchange, MAKE_ULONG(x, y));
+    forkq(bchange, MAKE_ULONG(1, 1));
+    dsptch();
+    forkq(bchange, MAKE_ULONG(0, 1));
+    dsptch();
+}
+
+
+/* DIALOG: what is in the one on top; PRESS: click on something in it */
+static LONG do_dialog(WORD argc, char arg[MAX_ARG][LEN_ARG], BOOL press)
+{
+    DLG *d = NULL;
+    OBJECT *tree;
+    GRECT t;
+    WORD obj, i, n, best = 0, bobj = 0;
+    const char *text;
+
+    for (i = gl_ndlg - 1; (i >= 0) && !d; i--)
+        if (gl_dlg[i].d_tree)
+            d = &gl_dlg[i];
+    if (!d || (press && (argc < 2)))
+        return RC_WARN;
+    tree = d->d_tree;
+
+    if (!press)
+    {
+        put_num(d->d_owner->p_pid, ' ');
+        put_rect(&d->d_r);
+        put_line();
+    }
+    for (obj = 0; ; obj++)
+    {
+        WORD up = obj;
+
+        /* not if it is in something hidden */
+        while ((up != ROOT) && !(tree[up].ob_flags & HIDETREE))
+            up = get_par(tree, up);
+        text = ob_text(tree, obj);
+        if (!(tree[up].ob_flags & HIDETREE))
+        {
+            ob_actxywh(tree, obj, &t);
+            if (!press)
+            {
+                if ((obj != ROOT) && ((text && *text) || (tree[obj].ob_flags & (SELECTABLE|EDITABLE))))
+                {
+                    put_num(obj, ' ');
+                    put_num(tree[obj].ob_type & 0xff, ' ');
+                    put_state(tree[obj].ob_state);
+                    put_num(t.g_x + t.g_w / 2, ' ');
+                    put_num(t.g_y + t.g_h / 2, ' ');
+                    if (text)
+                        put_text(text);
+                    put_line();
+                }
+            }
+            else
+            {
+                n = (number(arg[1]) == obj) ? 4 : text ? like(text, arg[1]) : 0;
+                if (n && (n < 4) && (tree[obj].ob_flags & (SELECTABLE|EXIT|TOUCHEXIT)))
+                    n++;
+                if (n > best)
+                {
+                    best = n;
+                    bobj = obj;
+                }
+            }
+        }
+        if (tree[obj].ob_flags & LASTOB)
+            break;
+    }
+    if (!press)
+        return RC_OK;
+    if (!best)
+        return RC_ERROR;
+    if (tree[bobj].ob_state & DISABLED)
+        return RC_WARN;
+    ob_actxywh(tree, bobj, &t);
+    click(t.g_x + t.g_w / 2, t.g_y + t.g_h / 2);
+
+    return RC_OK;
+}
+
+
+/* WINDOWS, WINDOW handle what ... */
+static LONG do_window(WORD argc, char arg[MAX_ARG][LEN_ARG])
+{
+    WINDOW *pw;
+    WORD msg[8], wh;
+    GRECT t;
+
+    if (is(arg[0], "WINDOWS"))
+    {
+        /* from the top */
+        WORD last = NIL, i;
+
+        while (last != gl_wtree[ROOT].ob_head)
+        {
+            wh = NIL;
+            for (i = gl_wtree[ROOT].ob_head; (i != NIL) && (i != ROOT) && (i != last); i = gl_wtree[i].ob_next)
+                wh = i;
+            if (wh == NIL)
+                break;
+            last = wh;
+            pw = &gl_win[wh];
+            put_num(wh, ' ');
+            put_num(pw->w_owner->p_pid, ' ');
+            w_getsize(WS_CURR, wh, &t);
+            put_rect(&t);
+            put((pw->w_flags & VF_ICON) ? "I " : (wh == gl_wtop) ? "A " : "- ");
+            put_text(pw->w_pname ? pw->w_pname : "");
+            put_line();
+        }
+        return RC_OK;
+    }
+
+    if (argc < 3)
+        return RC_ERROR;
+    wh = is(arg[1], "TOP") ? gl_wtop : number(arg[1]);
+    if ((wh <= 0) || (wh >= NUM_WIN) || !(gl_win[wh].w_flags & VF_ISOPEN))
+        return RC_ERROR;
+    pw = &gl_win[wh];
+    w_getsize(WS_CURR, wh, &t);
+    msg[0] = 0;
+    if (is(arg[2], "FRONT"))
+    {
+        if (pw->w_flags & VF_ICON)
+            wm_uniconify(wh, NULL);
+        else
+            msg[0] = WM_TOPPED;
+    }
+    else if (is(arg[2], "BACK"))
+    {
+        wm_update(BEG_UPDATE);
+        wm_depth(wh);
+        wm_update(END_UPDATE);
+    }
+    else if (is(arg[2], "ICONIFY"))
+    {
+        t.g_w = 0;
+        return wm_iconify(wh, &t, TRUE) ? RC_OK : RC_WARN;
+    }
+    else if (is(arg[2], "OPEN"))
+        return wm_uniconify(wh, NULL) ? RC_OK : RC_WARN;
+    else if (is(arg[2], "CLOSE"))
+        msg[0] = WM_CLOSED;
+    else if (is(arg[2], "FULL"))
+        msg[0] = WM_FULLED;
+    else if (is(arg[2], "MOVE") && (argc == 5))
+    {
+        msg[0] = WM_MOVED;
+        t.g_x = number(arg[3]);
+        t.g_y = max(number(arg[4]), gl_hbox);
+    }
+    else if (is(arg[2], "SIZE") && (argc == 5))
+    {
+        msg[0] = WM_SIZED;
+        t.g_w = max(number(arg[3]), 4 * gl_wbox);
+        t.g_h = max(number(arg[4]), 4 * gl_hbox);
+    }
+    else
+        return RC_ERROR;
+
+    if (msg[0])
+    {
+        if (fm_waits(pw->w_owner))
+            return RC_WARN;
+        msg[1] = rlr->p_pid;
+        msg[2] = 0;
+        msg[3] = wh;
+        rc_copy(&t, (GRECT *)&msg[4]);
+        return aq_post(pw->w_owner, msg) ? RC_OK : RC_WARN;
+    }
+
+    return RC_OK;
+}
+
+
+static LONG do_workspace(WORD argc, char arg[MAX_ARG][LEN_ARG])
+{
+    WSPACE *w;
+    WORD i, n;
+
+    if (is(arg[0], "WORKSPACES"))
+    {
+        for (i = 1; i <= MAX_WS; i++)
+        {
+            w = ws_nth(i);
+            if (!w)
+                continue;
+            put_num(w->ws_num, ' ');
+            put((w == ws_front) ? "A " : w->ws_vs.vs_tos ? "T " : "- ");
+            put_num(w->ws_width, ' ');
+            put_num(w->ws_height, ' ');
+            put_num(w->ws_vdi.ws_ncolors, '\n');
+        }
+        return RC_OK;
+    }
+    if (argc < 2)
+    {
+        put_num(ws_front->ws_num, '\0');
+        return RC_OK;
+    }
+    if (is(arg[1], "NEW"))
+    {
+        n = (argc > 2) ? number(arg[2]) : 0;
+        if ((argc > 2) && (n < 0))
+            return RC_ERROR;
+        n = ws_write(WSO_OPEN, (argc > 2) ? (n | WSO_MODE) : 0, NULL, NULL);
+        if (n)
+            put_num(n, '\0');
+        return n ? RC_OK : RC_WARN;
+    }
+    if (is(arg[1], "CLOSE") && (argc > 2))
+        return ws_write(WSO_CLOSE, number(arg[2]), NULL, NULL) ? RC_OK : RC_WARN;
+
+    return ws_write(WSO_SHOW, number(arg[1]), NULL, NULL) ? RC_OK : RC_ERROR;
+}
+
+
+static LONG do_apps(void)
+{
+    AESPD *p;
+    WORD i;
+    char name[AP_NAMELEN+1];
+
+    for (i = 0; i < totpds; i++)
+    {
+        p = pd_index(i);
+        if (((i >= gl_poolfirst) && (p->p_mintpid < 0)) || (p->p_pid == 1))
+            continue;
+        memcpy(name, p->p_name, AP_NAMELEN);
+        name[AP_NAMELEN] = '\0';
+        put_num(p->p_pid, ' ');
+        put_num(ws_of(p)->ws_num, ' ');
+        put((p == ws_of(p)->ws_mnppd) ? "A " : p->p_mntree ? "- " : "N ");
+        put_text(name);
+        put_line();
+    }
+
+    return RC_OK;
+}
+
+
+/* APP id or name: make it the active one, as in the Desk menu */
+static LONG do_app(const char *what)
+{
+    AESPD *p = NULL;
+    WORD i;
+
+    for (i = 0; i < totpds; i++)
+    {
+        p = pd_index(i);
+        if (((i >= gl_poolfirst) && (p->p_mintpid < 0)) || (p->p_pid == 1) || (ws_of(p) != ws))
+            continue;
+        if ((number(what) == p->p_pid) || (like(p->p_name, what) == 2))
+            break;
+    }
+    if (i == totpds)
+        return RC_ERROR;
+
+    return to_front(p);
+}
+
+
+/* TYPE text; KEY scancode and character in hex, state of the shift keys */
+static LONG do_keys(const char *cmd, WORD argc, char arg[MAX_ARG][LEN_ARG])
+{
+    WORD n;
+    UWORD key;
+    const char *s;
+
+    if (is(arg[0], "KEY"))
+    {
+        if (argc < 2)
+            return RC_ERROR;
+        for (key = 0, s = arg[1]; *s; s++)
+        {
+            n = toupper(*s);
+            key = (key << 4) | ((n >= 'A') ? (n - 'A' + 10) & 15 : n & 15);
+        }
+        forkq(kchange, MAKE_ULONG(key, (argc > 2) ? number(arg[2]) : 0));
+        dsptch();
+        return RC_OK;
+    }
+    for (s = cmd + 4; *s; s++)
+    {
+        if ((s == cmd + 4) && (*s == ' '))
+            continue;
+        /* the program has room for 8 */
+        for (n = 0; (gl_mowner->p_cda->c_q.c_cnt >= KBD_SIZE - 1) && (n < 200); n++)
+            ev_timer(20L);
+        forkq(kchange, MAKE_ULONG((UBYTE)*s, 0));
+        dsptch();
+    }
+
+    return RC_OK;
+}
+
+
+static LONG command(const char *cmd)
+{
+    char arg[MAX_ARG][LEN_ARG];
+    WORD argc = split(cmd, arg);
+
+    if (!argc)
+        return RC_FATAL;
+    if (is(arg[0], "VERSION"))
+    {
+        sprintf(res, "AES %x.%02x", AES_VERSION >> 8, AES_VERSION & 0xff);
+        res += strlen(res);
+        return RC_OK;
+    }
+    if (is(arg[0], "MENU"))
+        return do_menu(argc, arg);
+    if (is(arg[0], "DIALOG"))
+        return do_dialog(argc, arg, FALSE);
+    if (is(arg[0], "PRESS"))
+        return do_dialog(argc, arg, TRUE);
+    if (is(arg[0], "WINDOWS") || is(arg[0], "WINDOW"))
+        return do_window(argc, arg);
+    if (is(arg[0], "WORKSPACES") || is(arg[0], "WORKSPACE"))
+        return do_workspace(argc, arg);
+    if (is(arg[0], "APPS"))
+        return do_apps();
+    if (is(arg[0], "APP") && (argc > 1))
+        return do_app(arg[1]);
+    if (is(arg[0], "TYPE") || is(arg[0], "KEY"))
+        return do_keys(cmd, argc, arg);
+    if (is(arg[0], "CLICK") && (argc > 2))
+    {
+        click(number(arg[1]), number(arg[2]));
+        return RC_OK;
+    }
+
+    return RC_FATAL;
+}
+
+
+void ws_scriptgone(AESPD *p)
+{
+    while (script_spb.sy_owner == p)
+        unsync(&script_spb);
+}
+
+
+/* a message to p is written: TRUE if it was for the port */
+BOOL ws_script(AESPD *p, WORD *msg)
+{
+    static const char name[] = "AES.1";
+    RXSMSG *m;
+    WSPACE *mine;
+    AESPD *caller = rlr;
+    WORD ans[8];
+    char *buf;
+
+    if ((msg[0] == RXS_LOOKUP) && (memcmp(&msg[3], name, sizeof(name)) == 0))
+    {
+        memcpy(ans, msg, sizeof(ans));
+        ans[0] = RXS_PORT;
+        ans[1] = 1;
+        ans[2] = 0;
+        ans[3] = 1;
+        memcpy(&ans[4], &msg[3], 8);
+        aq_post(caller, ans);
+        return TRUE;
+    }
+    if (p->p_pid != 1)
+        return FALSE;
+
+    if (msg[0] == RXS_FREE)
+        dos_free((void *)MAKE_ULONG(msg[3], msg[4]));
+    if (msg[0] != RXS_COMMAND)
+        return TRUE;
+
+    m = (RXSMSG *)MAKE_ULONG(msg[3], msg[4]);
+    if (m->magic != RXS_MAGIC)
+        return TRUE;
+    m->result = NULL;
+    m->reslen = 0;
+    if (!tak_flag(&script_spb))
+        ev_block(MU_MUTEX, (LONG)&script_spb);
+    buf = dos_alloc_anyram(RES_SIZE);
+    if (!buf)
+        m->rc = RC_FATAL;
+    else
+    {
+        res = buf;
+        resend = buf + RES_SIZE - 1;
+        *resend = '\0';
+        *res = '\0';
+        /* in the workspace that is shown, also after the command had to wait */
+        mine = ws_of(caller);
+        caller->p_ws = ws_front;
+        ws_use(ws_front);
+        m->rc = command(m->cmd);
+        caller->p_ws = mine;
+        ws_use(mine);
+        if ((res > buf) && (res[-1] == '\n'))
+            *--res = '\0';
+        if ((m->rc == RC_OK) && (m->flags & RXS_WANTRES))
+        {
+            m->result = buf;
+            m->reslen = strlen(buf);
+        }
+        else
+            dos_free(buf);
+    }
+    unsync(&script_spb);
+    memset(ans, 0, sizeof(ans));
+    ans[0] = RXS_REPLY;
+    ans[1] = 1;
+    ans[3] = msg[3];
+    ans[4] = msg[4];
+    aq_post(caller, ans);
+
+    return TRUE;
 }
 
 #endif /* CONF_WITH_WORKSPACES */

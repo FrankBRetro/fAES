@@ -39,6 +39,9 @@
 #include "intmath.h"
 #include "asm.h"
 #include "miscutil.h"
+#include "gemwmlib.h"
+#include "gemflag.h"
+#include "gemevlib.h"
 
 #define NM_NAMES (F9NAME-F1NAME+1)
 #define NAME_OFFSET F1NAME
@@ -1062,7 +1065,7 @@ static WORD get_drive(char *path)
  *  or change of path, and returns to the application with
  *  the selected path, filename, and exit button.
  */
-WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
+static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
 {
     BOOL cont, newlist, newsel, newdrive;
     WORD drive, dclkret, error;
@@ -1193,6 +1196,8 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     /* set clip and start form fill-in by drawing the form */
     gsx_sclip(&gl_rfs);
     fm_dial(FMD_START, &gl_rcenter, &gl_rfs);
+    if (gl_mint)                    /* fm_do() gives it up while it waits */
+        wm_update(BEG_UPDATE);
     ob_draw(tree, ROOT, 2);
 
     /* init for while loop by forcing initial fs_newdir call */
@@ -1434,6 +1439,8 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     }
 
     /* start the redraw */
+    if (gl_mint)
+        wm_update(END_UPDATE);
     fm_dial(FMD_FINISH, &gl_rcenter, &gl_rfs);
 
     /* return exit button */
@@ -1444,4 +1451,28 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     dos_free(memblk);
 
     return TRUE;
+}
+
+
+/*
+ *  MiNT mode: another program may call it meanwhile.  There is one only in a
+ *  workspace, so that one waits; it must not have the screen then.
+ */
+WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
+{
+    WORD ret, ml = 0, upd = 0;
+
+    if (!gl_mint)
+        return fs_run(pipath, pisel, pbutton, pilabel);
+
+    if (!tak_flag(&fs_spb))
+    {
+        fm_suspend(&ml, &upd);
+        ev_block(MU_MUTEX, (LONG)&fs_spb);
+        fm_resume(ml, upd);
+    }
+    ret = fs_run(pipath, pisel, pbutton, pilabel);
+    unsync(&fs_spb);
+
+    return ret;
 }

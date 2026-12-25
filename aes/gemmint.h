@@ -70,6 +70,7 @@ void aes_unlock(void);
 
 /* the calling process's MiNT process id, or -1 without MiNT */
 WORD mint_getpid(void);
+void mint_term(WORD pid);
 WORD mint_find(WORD id, BOOL ours);
 
 /*
@@ -100,6 +101,7 @@ void mint_sm_start(void);
 void mint_sm_main(void) NORETURN;   /* called from gemstart.S */
 void mint_sm_stop(void);
 extern void sm_start(void);         /* gemstart.S */
+void mint_limits(LONG limit, WORD nice);
 WORD mint_launch(char *path, char *name, const char *tail, const char *env, const char *dir, BOOL isacc);
 BOOL mint_owns(AESPD *p, WORD pid);
 

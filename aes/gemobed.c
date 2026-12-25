@@ -220,6 +220,14 @@ static void curfld(OBJECT *tree, WORD obj, WORD new_pos, WORD dist)
 }
 
 
+/* the text cursor of a field has been drawn over */
+void ob_cursor(OBJECT *tree, WORD obj, WORD idx)
+{
+    ob_getsp(tree, obj, &edblk);
+    curfld(tree, obj, find_pos(edblk.te_ptmplt, idx), 0);
+}
+
+
 /*
  *  Routine to check to see if given character is in the desired range.
  *  The character ranges are stored as enumerated characters (xyz) or

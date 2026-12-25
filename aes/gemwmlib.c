@@ -38,6 +38,7 @@
 #include "gemmint.h"
 #include "gemgsxif.h"
 #include "gemobjop.h"
+#include "gemgraf.h"
 #include "gemctrl.h"
 #include "gem_rsc.h"
 #include "rectfunc.h"
@@ -87,7 +88,9 @@ static const WORD gl_watype[NUM_ELEM] =
     G_BOXCHAR,      /* W_LFARROW    */
     G_BOXCHAR,      /* W_RTARROW    */
     G_BOX,          /* W_HSLIDE     */
-    G_BOX           /* W_HELEV      */
+    G_BOX,          /* W_HELEV      */
+    G_BOXCHAR,      /* W_SMALLER    */
+    G_BOXCHAR       /* W_BOTTOMER   */
 };
 
 static const LONG gl_waspec[NUM_ELEM] =
@@ -110,7 +113,9 @@ static const LONG gl_waspec[NUM_ELEM] =
     0x04011101L,    /* W_LFARROW    */
     0x03011101L,    /* W_RTARROW    */
     0x00011111L,    /* W_HSLIDE     */
-    0x00011101L     /* W_HELEV      */
+    0x00011101L,    /* W_HELEV      */
+    0x7f011101L,    /* W_SMALLER: the same character as in MultiTOS */
+    0x00011101L | ((LONG)SYM_DEPTH << 24)       /* W_BOTTOMER: see just_draw() */
 };
 
 #if CONF_WITH_3D_OBJECTS
@@ -134,7 +139,9 @@ static const WORD gl_3dflags[NUM_ELEM] =
     FL3DACT,        /* W_LFARROW    */
     FL3DACT,        /* W_RTARROW    */
     FL3DNONE,       /* W_HSLIDE     */
-    FL3DACT         /* W_HELEV      */
+    FL3DACT,        /* W_HELEV      */
+    FL3DACT,        /* W_SMALLER    */
+    FL3DACT         /* W_BOTTOMER   */
 };
 
 static const char empty_name[] = "";
@@ -166,6 +173,12 @@ static const TEDINFO gl_asamp =
 };
 
 #define wind_msg    (ws->ws_windmsg)
+
+
+static void wm_mktop(WORD w_handle);
+
+
+static void icon_size(GRECT *pt);
 
 
 #if CONF_WITH_3D_OBJECTS && !CONF_WITH_WORKSPACES
@@ -224,6 +237,7 @@ static void w_setup(AESPD *ppd, WORD w_handle, WORD kind)
     pwin->w_pinfo = "";
     pwin->w_hslide = pwin->w_vslide = 0;    /* slider at left/top   */
     pwin->w_hslsiz = pwin->w_vslsiz = -1;   /* use default size     */
+    pwin->w_tools = NULL;
 
 #if CONF_WITH_WINDOW_COLOURS
     /* set default window object colours */
@@ -336,10 +350,19 @@ void w_setactive(void)
     w_getsize(WS_WORK, wh, &d);
     ppd = gl_win[wh].w_owner;
 
+    if (gl_win[wh].w_flags & VF_ICON)   /* clicks in it are for us */
+        rc_copy(&gl_rzero, &d);
+
     if (w_idle != NIL)      /* the keyboard is the active program's, */
     {                       /* the mouse whoever's it is over        */
         rc_copy(&gl_rzero, &d);
         ppd = gl_mnppd;
+    }
+
+    if (fm_focus() != NULL)
+    {
+        ppd = fm_focus()->d_owner;
+        rc_copy(&fm_focus()->d_r, &d);
     }
 
     if (fm_modal())         /* not before the dialog is over */
@@ -552,6 +575,22 @@ void w_bldactive(WORD w_handle)
             w_setcolor(pw, W_FULLER, istop);
             tempw -= adj_wbox;
             w_adjust(W_TITLE, W_FULLER, t.g_x+tempw+ADJ3DSTD, t.g_y+ADJ3DSTD, gl_wbox, gl_hbox);
+        }
+        /*
+         * MiNT mode: next to it, on each window that has a title and is wide
+         * enough: iconify, and depth.  There is one gadget for the depth, as
+         * on the Amiga: the window goes behind the others, or, if it is not
+         * the active one, to the front.
+         */
+        if (gl_mint && gl_setting[AIS_GADGETS] && (kind & (NAME | MOVER)) && !(pw->w_flags & VF_ICON)
+         && (tempw >= 7 * adj_wbox))
+        {
+            w_setcolor(pw, W_SMALLER, istop);
+            tempw -= adj_wbox;
+            w_adjust(W_TITLE, W_SMALLER, t.g_x+tempw+ADJ3DSTD, t.g_y+ADJ3DSTD, gl_wbox, gl_hbox);
+            w_setcolor(pw, W_BOTTOMER, istop);
+            tempw -= adj_wbox;
+            w_adjust(W_TITLE, W_BOTTOMER, t.g_x+tempw+ADJ3DSTD, t.g_y+ADJ3DSTD, gl_wbox, gl_hbox);
         }
         if (kind & NAME)
         {
@@ -955,10 +994,125 @@ void wm_lost(AESPD *p)
 }
 
 
+/*
+ * Iconified windows.  A program that asks for the gadget (SMALLER, AES 4.1) is
+ * sent WM_ICONIFY and does the rest itself.  Most know nothing of it: their
+ * windows are made small by us.  The owner does not see that: wind_get() returns
+ * the size the window had, the rectangle list is empty, and there are no redraw
+ * messages.  When the window is opened again it is drawn completely.
+ */
+#define ICON_W      (9 * gl_wchar + 6)
+#define ICON_H      (3 * gl_hchar + gl_hchar / 2)
+
+static void draw_icon(WORD wh, GRECT *pt)
+{
+    ORECT   *po;
+    GRECT   t, w, c;
+    AESPD   *p = gl_win[wh].w_owner;
+    char    name[AP_NAMELEN+1];
+    WORD    i;
+
+    memcpy(name, p->p_name, AP_NAMELEN);
+    for (i = AP_NAMELEN; (i > 0) && (name[i-1] <= ' '); i--)
+        ;
+    name[i] = '\0';
+
+    w_getsize(WS_WORK, wh, &w);
+    for (po = gl_win[wh].w_rlist; po; po = po->o_link)
+    {
+        rc_copy(&po->o_gr, &c);
+        if (!rc_intersect(pt, &c) || !rc_intersect(&w, &c))
+            continue;
+        gsx_sclip(&c);
+        gr_rect(WHITE, IP_SOLID, &w);
+        /* a small window */
+        r_set(&t, w.g_x + (w.g_w - 26) / 2, w.g_y + gl_hchar / 4, 26, 2 * gl_hchar - 2);
+        gr_rect(BLACK, IP_SOLID, &t);
+        t.g_x += 1;
+        t.g_w -= 2;
+        t.g_y += max(gl_hchar / 4, 2) + 1;
+        t.g_h -= max(gl_hchar / 4, 2) + 2;
+        gr_rect(WHITE, IP_SOLID, &t);
+        r_set(&t, w.g_x, w.g_y + w.g_h - gl_hchar - 1, w.g_w, gl_hchar);
+        gsx_attr(TRUE, MD_TRANS, BLACK);
+        gr_gtext(TE_CNTR, IBM, name, &t);
+    }
+}
+
+
+/*
+ * AES 4.1: a tool bar is a tree of the program's between the info line and the
+ * work area.  The AES keeps it in its place, draws it, and sends WM_TOOLBAR for
+ * a click.  Returns where it is, or NULL if there is none to be seen.
+ */
+GRECT *wm_toolrect(WORD wh, GRECT *pt)
+{
+    WINDOW *pwin = &gl_win[wh];
+    WORD h;
+
+    if (!pwin->w_tools || (pwin->w_flags & VF_ICON))
+        return NULL;
+    w_getsize(WS_CURR, wh, pt);
+    wm_calc(WC_WORK, pwin->w_kind, pt->g_x, pt->g_y, pt->g_w, pt->g_h,
+            &pt->g_x, &pt->g_y, &pt->g_w, &pt->g_h);
+    h = pwin->w_tools->ob_height;
+    if (pt->g_h > h)
+        pt->g_h = h;
+
+    return pt;
+}
+
+
+/* the work area is what the elements and the tool bar leave */
+static void set_work(WORD wh)
+{
+    WINDOW *pwin = &gl_win[wh];
+    GRECT *pw = &pwin->w_work, c, t;
+
+    w_getsize(WS_CURR, wh, &c);
+    wm_calc(WC_WORK, pwin->w_kind, c.g_x, c.g_y, c.g_w, c.g_h,
+            &pw->g_x, &pw->g_y, &pw->g_w, &pw->g_h);
+    if (wm_toolrect(wh, &t))
+    {
+        pw->g_y += t.g_h;
+        pw->g_h -= t.g_h;
+        pwin->w_tools->ob_x = t.g_x;
+        pwin->w_tools->ob_y = t.g_y;
+        pwin->w_tools->ob_width = t.g_w;
+    }
+}
+
+
+static void draw_tools(WORD wh, GRECT *pt)
+{
+    ORECT *po;
+    GRECT t, c;
+
+    if (!wm_toolrect(wh, &t) || !rc_intersect(pt, &t))
+        return;
+    for (po = gl_win[wh].w_rlist; po; po = po->o_link)
+    {
+        rc_copy(&po->o_gr, &c);
+        if (rc_intersect(&t, &c))
+        {
+            gsx_sclip(&c);
+            ob_draw(gl_win[wh].w_tools, ROOT, MAX_DEPTH);
+        }
+    }
+}
+
+
 static void w_redraw(WORD w_handle, GRECT *pt)
 {
     GRECT   t, d;
     AESPD   *ppd;
+
+    if (gl_win[w_handle].w_flags & VF_AUTOICON)
+    {
+        draw_icon(w_handle, pt);
+        return;
+    }
+    draw_tools(w_handle, pt);
 
     ppd = gl_win[w_handle].w_owner;
 
@@ -1138,6 +1292,21 @@ WORD wm_highest(AESPD *p)
 }
 
 
+/* what the user has chosen, for all workspaces: see WSO_SETTING */
+UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1 };
+
+/* draw the borders of all windows */
+void wm_borders(void)
+{
+    WORD wh;
+
+    wm_update(BEG_UPDATE);
+    for (wh = W_TREE[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = W_TREE[wh].ob_next)
+        w_cpwalk(wh, 0, MAX_DEPTH, TRUE);
+    wm_update(END_UPDATE);
+}
+
+
 /* the highest window has become active or inactive: not over a dialog */
 static void draw_top(WORD wh)
 {
@@ -1203,7 +1372,6 @@ void wm_catchup(void)
 static void draw_change(WORD w_handle, GRECT *pt)
 {
     GRECT   c, pprev;
-    GRECT   *pw;
     WORD    start, stop;
     BOOL    moved;
     WORD    oldtop, clrold, wasclr;
@@ -1216,10 +1384,7 @@ static void draw_change(WORD w_handle, GRECT *pt)
 
     /* set new sizes */
     w_setsize(WS_CURR, w_handle, pt);
-    pw = w_getxptr(WS_WORK, w_handle);
-    wm_calc(WC_WORK, gl_win[w_handle].w_kind,
-                pt->g_x, pt->g_y, pt->g_w, pt->g_h,
-                &pw->g_x, &pw->g_y, &pw->g_w, &pw->g_h);
+    set_work(w_handle);
 
     /*
      * if this window isn't open, we're done (we must not attempt
@@ -1231,7 +1396,7 @@ static void draw_change(WORD w_handle, GRECT *pt)
         return;
 
     /* update rectangle lists */
-    everyobj(gl_wtree, ROOT, NIL, (EVERYOBJ_CALLBACK)newrect, 0, 0, MAX_DEPTH);
+    allrects();
 
     /* remember oldtop & set new one */
     oldtop = gl_wtop;
@@ -1324,7 +1489,8 @@ static void draw_change(WORD w_handle, GRECT *pt)
             /* move, close or shrink */
 
             /* do a move of top guy */
-            if ((pt->g_w == c.g_w) && (pt->g_h == c.g_h) && (gl_wtop == w_handle))
+            if ((pt->g_w == c.g_w) && (pt->g_h == c.g_h) && (gl_wtop == w_handle)
+             && !gl_ndlg)       /* it might take a part of a dialog with it */
             {
                 moved = w_move(w_handle, &stop, &c);
                 start = DESKWH;
@@ -1696,7 +1862,9 @@ BOOL wm_close(WORD w_handle)
 
     oldtop = gl_wtop;
     draw_change(w_handle, &t);
-    pwin->w_flags &= ~VF_ISOPEN;
+    if (pwin->w_flags & VF_ICON)
+        pwin->w_kind = pwin->w_nkind;
+    pwin->w_flags &= ~(VF_ISOPEN | VF_ICON | VF_AUTOICON);
     if (w_handle == oldtop)
         tell_top(WM_ONTOP, gl_wtop);
 
@@ -1728,6 +1896,94 @@ BOOL wm_delete(WORD w_handle)
     pwin->w_flags = 0;
     pwin->w_owner = NULL;
     pwin->w_lost.g_w = 0;
+
+    return TRUE;
+}
+
+
+/* the size of an iconified window */
+static void icon_size(GRECT *pt)
+{
+    wm_calc(WC_BORDER, NAME | MOVER, 0, 0, ICON_W, ICON_H,
+            &pt->g_x, &pt->g_y, &pt->g_w, &pt->g_h);
+}
+
+
+/* a free place for one more, along the lower edge of the screen */
+void wm_iconplace(GRECT *pt)
+{
+    WORD wh, col, row, cols;
+
+    icon_size(pt);
+    cols = gl_rscreen.g_w / (pt->g_w + 4);
+    for (row = 1; row <= 3; row++)
+    {
+        pt->g_y = gl_rscreen.g_y + gl_rscreen.g_h - row * (pt->g_h + 4);
+        for (col = 1; col < cols - 1; col++)    /* not over the trash can */
+        {
+            pt->g_x = col * (pt->g_w + 4);
+            for (wh = 1; wh < NUM_WIN; wh++)
+                if ((gl_win[wh].w_flags & VF_ICON) && (W_TREE[wh].ob_x == pt->g_x)
+                 && (W_TREE[wh].ob_y == pt->g_y))
+                    break;
+            if (wh == NUM_WIN)
+                return;
+        }
+    }
+}
+
+
+/* make a window small; 'ours' if its owner does not know */
+BOOL wm_iconify(WORD wh, GRECT *pt, BOOL ours)
+{
+    WINDOW *pwin = &gl_win[wh];
+    GRECT t;
+
+    if (!(pwin->w_flags & VF_ISOPEN) || (pwin->w_flags & VF_ICON))
+        return FALSE;
+
+    wm_update(BEG_UPDATE);
+    if (pt->g_w <= 0)
+        wm_iconplace(&t);
+    else
+        rc_copy(pt, &t);
+    w_getsize(WS_CURR, wh, &pwin->w_norm);
+    pwin->w_nkind = pwin->w_kind;
+    pwin->w_kind = NAME | MOVER;
+    pwin->w_flags |= ours ? (VF_ICON | VF_AUTOICON) : VF_ICON;
+    pwin->w_lost.g_w = 0;
+    draw_change(wh, &t);
+    wm_depth(wh);                       /* let the next one be active */
+    wm_update(END_UPDATE);
+
+    return TRUE;
+}
+
+
+/* the user has moved one of ours */
+void wm_iconmove(WORD wh, GRECT *pt)
+{
+    draw_change(wh, pt);
+}
+
+
+/* and as it was before, or where the program wants it */
+BOOL wm_uniconify(WORD wh, GRECT *pt)
+{
+    WINDOW *pwin = &gl_win[wh];
+    GRECT t;
+
+    if (!(pwin->w_flags & VF_ICON))
+        return FALSE;
+
+    wm_update(BEG_UPDATE);
+    rc_copy((pt && (pt->g_w > 0)) ? pt : &pwin->w_norm, &t);
+    pwin->w_kind = pwin->w_nkind;
+    pwin->w_flags &= ~(VF_ICON | VF_AUTOICON);
+    draw_change(wh, &t);
+    if (wh != gl_wtop)
+        wm_mktop(wh);
+    wm_update(END_UPDATE);
 
     return TRUE;
 }
@@ -1811,6 +2067,8 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
         break;
     case WF_FIRSTXYWH:
     case WF_NEXTXYWH:
+        if (pwin->w_flags & VF_AUTOICON)        /* nothing of it can be seen */
+            break;
         w_getsize(WS_WORK, w_handle, &t);
         po = (w_field == WF_FIRSTXYWH) ? pwin->w_rlist : pwin->w_rnext;
         /* FIXME: GRECT typecasting again */
@@ -1819,6 +2077,21 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
     case WF_SCREEN:
         gsx_mret((LONG *)poutwds, (LONG *)(poutwds+2));
         break;
+#if AES_VERSION >= 0x330
+    case WF_NEWDESK:
+        *(OBJECT **)poutwds = gl_newdesk;
+        poutwds[2] = gl_newroot;
+        break;
+    case WF_TOOLBAR:
+        *(OBJECT **)poutwds = pwin->w_tools;
+        break;
+    case WF_FTOOLBAR:
+    case WF_NTOOLBAR:
+        if (wm_toolrect(w_handle, &t))
+            w_owns(pwin, (w_field == WF_FTOOLBAR) ? pwin->w_rlist : pwin->w_rnext,
+                   &t, (GRECT *)poutwds);
+        break;
+#endif
 #if CONF_WITH_WINDOW_COLOURS
     case WF_COLOR:
         gadget = pinwds[0];
@@ -1845,12 +2118,44 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
         poutwds[0] = W_TREE[ROOT].ob_head;
         break;
 #endif
+#if AES_VERSION >= 0x330
+    case WF_ICONIFY:
+        if (!gl_mint)
+            return FALSE;
+        poutwds[0] = (pwin->w_flags & VF_ICON) != 0;
+        icon_size(&t);
+        poutwds[1] = t.g_w;
+        poutwds[2] = t.g_h;
+        break;
+    case WF_UNICONIFY:
+        if (!gl_mint)
+            return FALSE;
+        if (pwin->w_flags & VF_ICON)
+            rc_copy(&pwin->w_norm, (GRECT *)poutwds);
+        else
+            which = WS_CURR;
+        break;
+#endif
     default:
         return FALSE;
     }
 
     if (which != -1)
         w_getsize(which, w_handle, (GRECT *)poutwds);
+    if ((pwin->w_flags & VF_AUTOICON) && (which != -1))
+    {
+        if (which == WS_CURR)
+            rc_copy(&pwin->w_norm, (GRECT *)poutwds);
+        else if (which == WS_WORK)
+            wm_calc(WC_WORK, pwin->w_nkind, pwin->w_norm.g_x, pwin->w_norm.g_y,
+                    pwin->w_norm.g_w, pwin->w_norm.g_h,
+                    &poutwds[0], &poutwds[1], &poutwds[2], &poutwds[3]);
+        if (pwin->w_tools && (which == WS_WORK))
+        {
+            poutwds[1] += pwin->w_tools->ob_height;
+            poutwds[3] -= pwin->w_tools->ob_height;
+        }
+    }
 
     return TRUE;
 }
@@ -1887,7 +2192,7 @@ static void wm_mkbottom(WORD w_handle)
         return;
 
     ob_order(gl_wtree, w_handle, 0);
-    everyobj(gl_wtree, ROOT, NIL, (EVERYOBJ_CALLBACK)newrect, 0, 0, MAX_DEPTH);
+    allrects();
 
     if (w_idle != NIL)                          /* no window is active */
         w_idle = W_TREE[ROOT].ob_tail;
@@ -1906,6 +2211,17 @@ static void wm_mkbottom(WORD w_handle)
 
     if (gl_wtop != oldtop)
         tell_top(WM_ONTOP, gl_wtop);
+}
+
+
+/* the gadget for the depth, on the active window */
+void wm_depth(WORD wh)
+{
+    WORD oldtop = gl_wtop;
+
+    wm_mkbottom(wh);
+    if ((wh == oldtop) && (gl_wtop != oldtop))
+        tell_top(WM_UNTOPPED, wh);
 }
 
 
@@ -1969,9 +2285,55 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         }
         break;
     case WF_CXYWH:
-        draw_change(w_handle, (GRECT *)pinwds);
+        if (pwin->w_flags & VF_AUTOICON)    /* for later */
+            rc_copy((GRECT *)pinwds, &pwin->w_norm);
+        else
+            draw_change(w_handle, (GRECT *)pinwds);
         break;
+#if AES_VERSION >= 0x330
+    case WF_ICONIFY:
+        ret = gl_mint && wm_iconify(w_handle, (GRECT *)pinwds, FALSE);
+        break;
+    case WF_UNICONIFY:
+        ret = gl_mint && wm_uniconify(w_handle, (GRECT *)pinwds);
+        break;
+    case WF_UNICONIFYXYWH:
+        if (gl_mint)
+            rc_copy((GRECT *)pinwds, &pwin->w_norm);
+        else
+            ret = FALSE;
+        break;
+#endif
+#if AES_VERSION >= 0x330
+    case WF_TOOLBAR:
+        if (w_handle == DESKWH)
+        {
+            ret = FALSE;
+            break;
+        }
+        pwin->w_tools = *(OBJECT **)pinwds;
+        set_work(w_handle);
+        if ((pwin->w_flags & (VF_ISOPEN | VF_ICON)) == VF_ISOPEN)
+        {
+            GRECT t;
+            WORD msg[8];
+
+            /* the work area has another size now */
+            w_setactive();
+            w_getsize(WS_CURR, w_handle, &t);
+            msg[0] = WM_SIZED;
+            msg[1] = rlr->p_pid;
+            msg[2] = 0;
+            msg[3] = w_handle;
+            rc_copy(&t, (GRECT *)&msg[4]);
+            aq_post(pwin->w_owner, msg);
+            w_redraw(w_handle, &t);
+        }
+        break;
+#endif
     case WF_TOP:
+        if (pwin->w_flags & VF_AUTOICON)    /* it wants to be seen */
+            wm_uniconify(w_handle, NULL);
         if (w_handle != gl_wtop)
         {
             wm_mktop(w_handle);
@@ -2055,6 +2417,9 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         if ((gadget == W_HSLIDE) || (gadget == W_VSLIDE))
             do_cpwalk = TRUE;
     }
+
+    if (pwin && (pwin->w_flags & VF_ICON) && (gadget != W_NAME))
+        do_cpwalk = FALSE;              /* it has nothing else now */
 
     if (do_cpwalk)
         w_cpwalk(w_handle, gadget, MAX_DEPTH, TRUE);
@@ -2180,6 +2545,25 @@ void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
 void wm_new(void)
 {
     int wh;
+
+    /* MiNT mode: the windows of the other programs that run are not ours */
+    if (gl_mint && mint_poolcount())
+    {
+        if (ml_ocnt && (wind_spb.sy_owner == rlr))
+            while (ml_ocnt > 0)
+                wm_update(END_MCTRL);
+        while (wind_spb.sy_tas && (wind_spb.sy_owner == rlr))
+            wm_update(END_UPDATE);
+        for (wh = 1; wh < NUM_WIN; wh++)
+        {
+            if (!(gl_win[wh].w_flags & VF_INUSE) || (gl_win[wh].w_owner != rlr))
+                continue;
+            if (gl_win[wh].w_flags & VF_ISOPEN)
+                wm_close(wh);
+            wm_delete(wh);
+        }
+        return;
+    }
 
     /* Remove locks: */
     while(ml_ocnt > 0)

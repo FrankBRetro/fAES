@@ -55,4 +55,11 @@ static __inline__ BOOL fnode_is_selected(FNODE *fn)
     return FALSE;
 }
 
+#if CONF_DESK_STANDALONE
+ULONG fun_pathsum(const char *path);
+void fun_rebld_sum(ULONG sum);
+void fun_rebld_drive(WORD drive);
+WORD fun_select(WNODE *pw, char *mask);
+#endif
+
 #endif

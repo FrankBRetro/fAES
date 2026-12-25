@@ -12,6 +12,7 @@
 
 void ob_center(OBJECT *tree, GRECT *pt);
 WORD ob_edit(OBJECT *tree, WORD obj, WORD in_char, WORD *idx, WORD kind);
+void ob_cursor(OBJECT *tree, WORD obj, WORD idx);
 void ins_char(char *str, WORD pos, char chr, WORD tot_len);
 
 #endif

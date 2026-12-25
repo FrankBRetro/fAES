@@ -33,6 +33,8 @@
 #define AF_ISFULL 0x0020        /* use full path (else filename only) */
 #define AF_VIEWER 0x0040        /* this program is the default file viewer */
 #define AF_AUTORUN 0x0080       /* this program is to be autorun */
+#define AF_TOSLOW 0x0100        /* TOS mode: a workspace of its own, in ST low */
+#define AF_TOSMED 0x0200        /* ... in ST medium */
                             /* flags applicable to icons */
 #define AF_ISEXEC 0x4000        /* this is an executable file */
 #define AF_WINDOW 0x8000        /* this is an anode for a window icon */

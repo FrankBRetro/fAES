@@ -109,6 +109,8 @@
     /* the next 2 apply when launching an application that is not an 'installed application' */
 #define INF_E5_APPDIR   0x40    /* 1 => set current dir to app's dir (else to top window dir) */
 #define INF_E5_ISFULL   0x20    /* 1 => pass full path in args (else filename only) */
+#define INF_AT_TOSLOW   0x04    /* TOS mode, in ST low */
+#define INF_AT_TOSMED   0x08    /* TOS mode, in ST medium */
 #define INF_E5_NOSIZE   0x10    /* 1 => disable 'size to fit' for windows */
 #define INF_E5_NOCACHE  0x08    /* 1 => disable cache */
                                 /* following are defaults if no .INF */
@@ -462,6 +464,19 @@ static char *app_parse(char *pcurr, ANODE *pa)
             pa->a_flags |= AF_APPDIR;
         if (*pcurr & INF_AT_ISFULL)
             pa->a_flags |= AF_ISFULL;
+        /* '4' to '7' or '8' to 'B' */
+        if ((*pcurr >= '4') && (*pcurr <= '7'))
+            pa->a_flags |= AF_TOSLOW;
+        else if (*pcurr >= '8')
+        {
+            pa->a_flags &= ~(AF_APPDIR|AF_ISFULL);
+            temp = (*pcurr <= '9') ? *pcurr - '0' : (*pcurr & 0x0f) + 9;
+            if (temp & INF_AT_APPDIR)
+                pa->a_flags |= AF_APPDIR;
+            if (temp & INF_AT_ISFULL)
+                pa->a_flags |= AF_ISFULL;
+            pa->a_flags |= AF_TOSMED;
+        }
         pcurr = scan_2(pcurr+1, &temp);
         pa->a_funkey = temp;
         pcurr++;
@@ -1409,6 +1424,10 @@ void app_save(WORD todisk)
                 type |= INF_AT_APPDIR;
             if (pa->a_flags & AF_ISFULL)
                 type |= INF_AT_ISFULL;
+            if (pa->a_flags & AF_TOSLOW)
+                type |= INF_AT_TOSLOW;
+            else if (pa->a_flags & AF_TOSMED)
+                type |= INF_AT_TOSMED;
             pcurr += sprintf(pcurr," %X%02X %s@",type,pa->a_funkey,pa->a_pargs);
         }
         *pcurr++ = '\r';

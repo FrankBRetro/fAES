@@ -55,13 +55,18 @@ typedef struct moblk
 #define W_HSLIDE    17
 #define W_HELEV     18
 
-#define NUM_ELEM    19
+#define W_SMALLER   19          /* iconify, as in AES 4.1 */
+#define W_BOTTOMER  20          /* depth: below all the others */
+
+#define NUM_ELEM    21
 
 /* values used in w_flags field of window structure */
 #define VF_INUSE    0x0001      /* the window has been created */
 #define VF_BROKEN   0x0002      /* the window is overlapped, can't be blitted */
 #define VF_ISOPEN   0x0004      /* the window is currently open */
 #define VF_BEVENT   0x0008      /* a click in the window does not top it (WF_BEVENT) */
+#define VF_ICON     0x0010      /* the window is iconified ... */
+#define VF_AUTOICON 0x0020      /* ... by us, its owner does not know */
 
 /* the AES window structure */
 typedef struct window
@@ -82,12 +87,15 @@ typedef struct window
     WORD  w_tcolor[NUM_ELEM];   /* TEDINFO colour words for topped window */
     WORD  w_bcolor[NUM_ELEM];   /* TEDINFO colour words for untopped window */
 #endif
+    GRECT w_norm;               /* iconified: its size and elements before that */
+    WORD  w_nkind;
+    OBJECT *w_tools;            /* tool bar, below the info line (WF_TOOLBAR) */
     GRECT w_lost;               /* MiNT mode: area whose redraw had no room in the queue */
     ORECT *w_rlist;             /* owner rectangle list */
     ORECT *w_rnext;             /* used for search first, search next */
 } WINDOW;
 
-#define NUM_ORECT (NUM_WIN * 10)        /* is this enough???    */
+#define NUM_ORECT (NUM_WIN * 10 + 48)   /* is this enough???    */
 
 #define WS_FULL 0
 #define WS_CURR 1

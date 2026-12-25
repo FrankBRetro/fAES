@@ -55,6 +55,7 @@
 #define OBJC_EDIT       46
 #define OBJC_CHANGE     47
 #define OBJC_SYSVAR     48      /* AES 3.40 function */
+#define OBJC_XFIND      49      /* AES 4.0 function */
 
 /* Form Manager */
 #define FORM_DO         50
@@ -66,6 +67,7 @@
 #define FORM_BUTTON     56
 
 /* Graphics Manager */
+#define GRAF_RWIND      69      /* AES 4.0 function */
 #define GRAF_RUBBOX     70
 #define GRAF_DRAGBOX    71
 #define GRAF_MBOX       72
@@ -254,6 +256,11 @@
 #define WM_NEWTOP   29
 #define WM_UNTOPPED 30
 #define WM_ONTOP    31
+#define WM_BOTTOMED 33          /* AES 4.1 */
+#define WM_ICONIFY  34
+#define WM_UNICONIFY 35
+#define WM_ALLICONIFY 36
+#define WM_TOOLBAR  37          /* click: handle, object, clicks, shift keys */
 
 #define AC_OPEN     40
 #define AC_CLOSE    41
@@ -545,6 +552,7 @@ typedef struct mform
 #define RTARROW     0x0400
 #define HSLIDE      0x0800
 #define HOTCLOSE    0x1000      /* PC-GEM feature */
+#define SMALLER     0x4000      /* AES 4.1: the program iconifies the window itself */
 
 /* window attributes: wind_get(), wind_set() */
 #define WF_KIND     1
@@ -568,6 +576,12 @@ typedef struct mform
 #define WF_OWNER    20
 #define WF_BEVENT   24
 #define WF_BOTTOM   25
+#define WF_ICONIFY  26          /* AES 4.1 */
+#define WF_UNICONIFY 27
+#define WF_UNICONIFYXYWH 28
+#define WF_TOOLBAR  30          /* the tree of a tool bar, or NULL */
+#define WF_FTOOLBAR 31          /* its rectangle list */
+#define WF_NTOOLBAR 32
 
 /* request type: wind_calc() */
 #define WC_BORDER   0
@@ -578,6 +592,7 @@ typedef struct mform
 #define BEG_UPDATE 1
 #define END_MCTRL  2
 #define BEG_MCTRL  3
+#define WU_NOWAIT  0x0100               /* AES 4.0: added to BEG_xxx */
 
 
 /*
@@ -654,12 +669,21 @@ typedef struct mform
 #define SHW_WORKSPACE 0x57
 #define WSO_OPEN    0                       /* returns its number or 0 */
 #define WSO_MODE    0x4000                  /* ... or this + resolution, for WSO_OPEN */
+#define WSO_TOS     0x2000                  /* ... for one TOS program that has the machine */
 #define WSO_SHOW    1
 #define WSO_CLOSE   2                       /* AP_TERM to its programs */
 #define WSO_MOVE    3                       /* the caller, without a window, goes there */
 #define WSO_FOLLOW  4                       /* accessories: see ws_write() */
+#define WSO_FULL    6                       /* WSO_MODE + resolution: full screen, 0: back */
+#define WSO_SETTING 5                       /* (which << 8) | value, or | 0xff: only read it */
+#define  AIS_GADGETS 0                      /*  windows have depth and iconify, 0 or 1 */
+#define  AIS_DIALOGS 1                      /*  dialogs let the others go on, 0 or 1 */
+#define  AIS_HOTKEYS 2                      /*  Control-Alternate-1, Tab..., 0 or 1 */
+#define  AIS_COUNT   3                      /*  returns 0x100 | the value then */
 #define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */
+#define SHW_XLIMIT  0x0100                  /* LONG[1]: how much memory it may have */
+#define SHW_XNICE   0x0200                  /* LONG[2]: Prenice() */
 #define SHW_XDIR    0x0400                  /* LONG[3]: default directory */
 #define SHW_XENV    0x0800                  /* LONG[4]: environment */
 
@@ -669,7 +693,8 @@ typedef struct mform
 #define AP_RESCHG       57
 #define SHUT_COMPLETED  60
 #define RESCH_COMPLETED 61
-#define CH_EXIT         80
+#define SH_WDRAW        72                      /* a drive has changed: redraw its windows */
+#define CH_EXIT         90
 
 
 /*

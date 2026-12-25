@@ -129,7 +129,7 @@ static WORD aes(WORD op, WORD nin, WORD nout, WORD nain, WORD naout)
 #define MT_HELLO    0x4d09      /* launched copy: running, msg[3] = global[2] */
 #define MT_BCAST    0x4d0a      /* parent -> everybody (shel_write(7)) */
 #define MT_GOTBC    0x4d0b      /* launched copy got the broadcast */
-#define CH_EXIT     80
+#define CH_EXIT     90
 #define AP_TERM     50
 #define AP_TFAIL    51
 #define SHUT_COMPLETED 60

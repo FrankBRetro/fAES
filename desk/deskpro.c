@@ -21,6 +21,7 @@
 
 #include "emutos.h"
 #include "string.h"
+#include "nls.h"
 
 #include "aesdefs.h"
 #include "obdefs.h"
@@ -32,10 +33,40 @@
 #include "deskpro.h"
 #include "gembind.h"
 #include "desklong.h"
+#include "deskapp.h"
+#include "deskmain.h"
+#include "has.h"
+#include "biosdefs.h"
+#include "xbiosbind.h"
 
 #if CONF_DESK_LONGNAMES
 /* where in the command tail the file name is, for pro_run(); else NULL */
 char *tail_name;
+#endif
+
+
+#if CONF_DESK_STANDALONE
+UWORD pro_tosmode;
+
+/* the number of ST low or medium for shel_write(SHW_WORKSPACE) */
+static WORD tos_resolution(BOOL medium)
+{
+    WORD mode, now;
+
+    if (has_videl)
+    {
+        now = VsetMode(-1);
+        mode = VIDEL_COMPAT | (now & (VIDEL_VGA|VIDEL_PAL)) | (medium ? (VIDEL_80COL|VIDEL_2BPP) : VIDEL_4BPP);
+        if (now & VIDEL_VGA)
+            mode |= VIDEL_VERTICAL;
+        return mode;
+    }
+    now = Getrez();
+    if ((now == 2) || (now == 6))       /* a monochrome monitor */
+        return now;
+
+    return medium;
+}
 #endif
 
 
@@ -44,6 +75,20 @@ static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
     WORD ret;
 
     desk_busy_on();
+
+#if CONF_DESK_STANDALONE
+    if (pro_tosmode && has_workspaces(&ret))
+    {
+        ret = shel_write(SHW_WORKSPACE, WSO_OPEN, WSO_MODE | WSO_TOS | tos_resolution(pro_tosmode & AF_TOSMED),
+                        pcmd, ptail);
+        pro_tosmode = 0;
+        desk_busy_off();
+        if (!ret)
+            form_alert(1, (char *)_("[1][There is not enough memory|for another workspace.][  OK  ]"));
+        return FALSE;
+    }
+    pro_tosmode = 0;
+#endif
 
 #if CONF_DESK_LONGNAMES
     if (tail_name && isgraf && ((WORD)global[1] == -1) && strchr(tail_name, ' '))

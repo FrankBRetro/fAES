@@ -63,7 +63,7 @@
 
 #define OUTSIDE_STATE   4   /* mouse position: outside title bar & menu items */
 
-#define SUBMENU_STATE   5   /* mouse position: inside submenu item */
+#define SUBMENU_STATE   5   /* something was chosen in a submenu */
 
 
 /*
@@ -873,13 +873,14 @@ void mn_wsdo(WSPICK *pick)
 
 WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
 {
-    OBJECT  *tree, *p1tree, *smtree;
+    OBJECT  *tree, *p1tree;
+    OBJECT  *smtree = NULL; /* the submenu that something was chosen in */
     OBJECT  *mtree;         /* the tree that cur_menu and cur_item are in */
     LONG    buparm;
     WORD    mnu_flags, done, main_rect;
     WORD    cur_menu, cur_item, last_item;
     WORD    cur_title, last_title;
-    WORD    cur_submenu, last_submenu, smparent, smroot;
+    WORD    cur_submenu = NIL;
     UWORD   ev_which;
     MOBLK   p1mor, p2mor, p3mor;
     WORD    menu_state;
@@ -896,9 +897,8 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
 
     done = FALSE;
     buparm = 0x00010101L;
-    cur_title = cur_menu = cur_item = cur_submenu = smparent = NIL;
+    cur_title = cur_menu = cur_item = NIL;
     tree = mtree = gl_mntree;
-    smtree = NULL;
 
     ct_mouse(TRUE);
 
@@ -924,25 +924,12 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
             mnu_flags |= MU_M2;
             rect_change(mtree, &p2mor, cur_menu, FALSE);
 #if CONF_WITH_WORKSPACES
-            if (!smtree)
-                mnu_flags |= wsm_wait(&p3mor);
+            mnu_flags |= wsm_wait(&p3mor);
 #endif
-            /* tertiary wait for mouse to enter submenu (if present) */
-            if (smtree)
-            {
-                mnu_flags |= MU_M3;
-                rect_change(smtree, &p3mor, smroot, FALSE);
-            }
             main_rect = THEACTIVE;
             leave_flag = FALSE;
             break;
         case INITEM_STATE:
-            /* tertiary wait for mouse to enter submenu (iff present) */
-            if (smtree)
-            {
-                mnu_flags |= MU_M3;
-                rect_change(smtree, &p3mor, smroot, FALSE);
-            }
             p1tree = mtree;
             main_rect = cur_item;
             buparm = (button & 0x0001) ? 0x00010100L : 0x00010101L;
@@ -950,11 +937,6 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
             break;
         default:    /* INTITLE_STATE */
             main_rect = cur_title;
-            leave_flag = TRUE;
-            break;
-        case SUBMENU_STATE:
-            p1tree = smtree;    /* override for submenus only */
-            main_rect = cur_submenu;
             leave_flag = TRUE;
             break;
         }
@@ -975,14 +957,10 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
          * 3) INITEM_STATE:
          *      primary: wait for mouse to leave cur_item
          *      secondary: unused
-         *      tertiary: wait for mouse to enter submenu (iff submenu open)
+         *      tertiary: unused
          * 4) OUTSIDE_STATE:
          *      primary: wait for mouse to enter THEACTIVE
          *      secondary: wait for mouse to enter cur_menu
-         *      tertiary: wait for mouse to enter submenu (iff submenu open)
-         * 5) SUBMENU_STATE:
-         *      primary: wait for mouse to leave cur_submenu
-         *      secondary: unused
          *      tertiary: unused
          */
 
@@ -1017,7 +995,7 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
 
 #if CONF_WITH_WORKSPACES
         /* on to the menu for workspaces: hctl_rect() sees where the mouse is */
-        if (!(ev_which & MU_BUTTON) && !smtree && mn_wshit(rets[0], rets[1]))
+        if (!(ev_which & MU_BUTTON) && mn_wshit(rets[0], rets[1]))
         {
             if (cur_item != NIL)
                 do_chg(mtree, cur_item, SELECTED, FALSE, FALSE, TRUE);
@@ -1029,7 +1007,6 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
         /* save old values      */
         last_title = cur_title;
         last_item = cur_item;
-        last_submenu = cur_submenu;
 
         /*
          * switch to new state according to mouse action
@@ -1057,17 +1034,6 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
                 continue;
             }
 
-            /*
-             * when we enter a submenu, we must not change cur_item.  so we
-             * must make this check before we check for a change to cur_item.
-             */
-            cur_submenu = smtree ? ob_find(smtree, smroot, 1, rets[0], rets[1]) : NIL;
-            if (cur_submenu != NIL)
-            {
-                menu_state = SUBMENU_STATE;
-                continue;
-            }
-
             cur_item = ob_find(mtree, cur_menu, 1, rets[0], rets[1]);
             if (cur_item != NIL)
             {
@@ -1083,30 +1049,12 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
                 continue;
             }
 
-            /*
-             * the mouse must be in "no man's land".  if we came from a
-             * submenu, make sure the parent menu item stays selected
-             */
-            if (menu_state == SUBMENU_STATE)
-                cur_item = last_item;
+            /* the mouse must be in "no man's land" */
             menu_state = OUTSIDE_STATE;
         } while(0);
 
-        /* unhighlight old submenu item (it it exists) */
-        if (smtree)
-            menu_select(smtree, last_submenu, cur_submenu, FALSE);
-
-        /* if item changed, remove old submenu (if it exists) & unhilite old item */
-        if (item_changed(last_item, cur_item))
-        {
-            if (smtree)
-            {
-                undisplay_submenu(mtree, smparent);
-                smtree = NULL;
-                smparent = NIL;
-            }
-            menu_select(mtree, last_item, cur_item, FALSE);
-        }
+        /* unhilite old item */
+        menu_select(mtree, last_item, cur_item, FALSE);
 
         /* unhilite old title & pull up old menu */
         if (menu_select(tree, last_title, cur_title, FALSE))
@@ -1116,28 +1064,29 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
         if (menu_select(tree, cur_title, last_title, TRUE))
             cur_menu = menu_pulldown(tree, cur_title, &mtree);
 
-        /* hilite new item & display new submenu if appropriate */
+        /* hilite new item, and see to its submenu if it has one */
         if (menu_select(mtree, cur_item, last_item, TRUE))
         {
-            smtree = display_submenu(mtree, cur_item, &smroot);
-            if (smtree)
-                smparent = cur_item;
+            smtree = mtree;
+            cur_submenu = cur_item;
+            main_rect = mn_submenu(&smtree, cur_menu, &cur_submenu);
+            if ((main_rect == SUB_PICK) && ((smtree != mtree) || (cur_submenu != cur_item)))
+                menu_state = SUBMENU_STATE;
+            if (main_rect == SUB_OUT)
+            {
+                do_chg(mtree, cur_item, SELECTED, FALSE, FALSE, TRUE);
+                cur_item = NIL;
+            }
+            if (main_rect != SUB_NONE)
+                break;
         }
-        if (smtree)
-            menu_select(smtree, cur_submenu, last_submenu, TRUE);
-
     }
 
     /* decide what should be cleaned up and returned */
     done = FALSE;
     if (cur_title != NIL)
     {
-        /* remove submenu if present, then pull up menu */
-        if (smtree)
-        {
-            do_chg(smtree, cur_submenu, SELECTED, FALSE, FALSE, TRUE);
-            undisplay_submenu(mtree, smparent);
-        }
+        /* pull up menu */
         menu_sr(FALSE, mtree, cur_menu);
         if ((cur_item != NIL) && do_chg(mtree, cur_item, SELECTED, FALSE, FALSE, TRUE))
         {
@@ -1493,6 +1442,10 @@ BOOL mn_background(OBJECT *tree)
     BOOL first = !(rlr->p_flags & AP_HADMENU);
 
     rlr->p_flags |= AP_HADMENU;
+    /* the desktop is started after the programs that start automatically */
+    if (first && (rlr == pd_index(0)) && (gl_wtop != NIL) && gl_mnppd
+     && (gl_win[gl_wtop].w_owner == gl_mnppd) && (gl_mnppd != rlr))
+        first = FALSE;
     if (first || !mn_shown() || (gl_mnppd == rlr) || (mn_active != gl_mnppd))
         return FALSE;
     if ((gl_wtop != NIL) && (gl_win[gl_wtop].w_owner == rlr))

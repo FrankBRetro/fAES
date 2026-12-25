@@ -48,6 +48,7 @@
 #include "gemaplib.h"
 #include "gemmnlib.h"
 
+#include "intmath.h"
 #include "string.h"
 #include "miscutil.h"
 
@@ -170,6 +171,223 @@ static void sh_curdrvdir(char *ppath)
  *          . run no application after the current one terminates, i.e.
  *            just exit to desktop
  */
+/*
+ *  shel_write(8), MiNT mode: the environment that programs get from the AES.
+ *    0: returns its size
+ *    1: "NAME=value" sets a variable, "NAME=" removes it
+ *    2: copies up to len bytes of it, returns how many did not fit
+ */
+#define ENV_SIZE    1024
+
+static char sh_deskname[MAXPATHLEN] = DISK_DESKTOP;
+
+static WORD env_len(const char *env)
+{
+    const char *p;
+
+    for (p = env; *p; p += strlen(p) + 1)
+        ;
+
+    return p + 1 - env;
+}
+
+
+static WORD sh_aesenv(WORD what, WORD len, char *buf)
+{
+    static char newenv[ENV_SIZE];
+    char *p, *next;
+    WORD size = env_len(ad_envrn), n, m;
+
+    switch(what)
+    {
+    case 0:
+        return size;
+    case 1:
+        for (n = 0; buf[n] && (buf[n] != '='); n++)
+            ;
+        if (!n || !buf[n] || (size > ENV_SIZE))
+            return 0;
+        if (ad_envrn != newenv)
+        {
+            memcpy(newenv, ad_envrn, size);
+            ad_envrn = newenv;
+        }
+        for (p = newenv; *p; p = next)
+        {
+            next = p + strlen(p) + 1;
+            if (strncmp(p, buf, n + 1) == 0)
+            {
+                m = next - p;
+                memmove(p, next, newenv + size - next);
+                size -= m;
+                next = p;
+            }
+        }
+        if (!buf[n+1])
+            return 1;
+        m = strlen(buf) + 1;
+        if (size + m > ENV_SIZE)
+            return 0;
+        strcpy(newenv + size - 1, buf);
+        newenv[size - 1 + m] = '\0';
+        return 1;
+    case 2:
+        n = min(size, len);
+        if (n > 0)
+            memcpy(buf, ad_envrn, n);
+        return size - max(n, 0);
+    }
+
+    return 0;
+}
+
+
+/*
+ *  GEM.CNF, in the root of the boot drive, as MultiTOS has it:
+ *      setenv NAME=value       for the programs started from now on
+ *      run PROGRAM arguments   started before the desktop
+ *      shell PROGRAM           instead of our desktop
+ *  Other lines, and those that begin with '#', are left alone.
+ */
+#define CNF_SIZE    2048
+#define CNF_RUNS    8
+
+static char *cnf_run[CNF_RUNS];
+
+static char *cnf_word(char *p, const char *word)
+{
+    while (*word)
+        if (toupper(*p++) != toupper(*word++))
+            return NULL;
+    if ((*p != ' ') && (*p != '\t'))
+        return NULL;
+    while ((*p == ' ') || (*p == '\t'))
+        p++;
+
+    return *p ? p : NULL;
+}
+
+
+void sh_cnf(void)
+{
+    static char buf[CNF_SIZE];
+    char *p, *q, *next;
+    WORD fd, n = 0;
+    LONG len;
+
+    if (!gl_mint)
+        return;
+    fd = (WORD)dos_open((char *)"\\GEM.CNF", 0);
+    if (fd < 0)
+        return;
+    len = dos_read(fd, CNF_SIZE - 1, buf);
+    dos_close(fd);
+    if (len <= 0)
+        return;
+    buf[len] = '\0';
+
+    for (p = buf; *p; p = next)
+    {
+        for (next = p; *next && (*next != '\r') && (*next != '\n'); next++)
+            ;
+        for (q = next; (q > p) && ((q[-1] == ' ') || (q[-1] == '\t')); q--)
+            ;
+        if (*next)
+            next++;
+        *q = '\0';
+        while ((*p == ' ') || (*p == '\t'))
+            p++;
+        if ((q = cnf_word(p, "setenv")) != NULL)
+        {
+            /* "NAME value" is allowed too */
+            for (p = q; *p && (*p != '=') && (*p != ' ') && (*p != '\t'); p++)
+                ;
+            if (*p)
+                *p = '=';
+            sh_aesenv(1, 0, q);
+        }
+        else if ((q = cnf_word(p, "run")) != NULL)
+        {
+            if (n < CNF_RUNS)
+                cnf_run[n++] = q;
+        }
+        else if ((q = cnf_word(p, "shell")) != NULL)
+            strlcpy(sh_deskname, q, sizeof(sh_deskname));
+    }
+}
+
+
+/* the programs of the "run" lines, after the accessories */
+void sh_cnfrun(void)
+{
+    char tail[CMDTAILSIZE], *p;
+    WORD i, n;
+
+    for (i = 0; (i < CNF_RUNS) && cnf_run[i]; i++)
+    {
+        for (p = cnf_run[i]; *p && (*p != ' ') && (*p != '\t'); p++)
+            ;
+        if (*p)
+            *p++ = '\0';
+        while ((*p == ' ') || (*p == '\t'))
+            p++;
+        n = min((WORD)strlen(p), CMDTAILSIZE - 3);
+        bzero(tail, sizeof(tail));
+        tail[0] = n;
+        memcpy(tail + 1, p, n);
+        sh_write(1, 1, 0, cnf_run[i], tail);
+    }
+}
+
+
+/*
+ *  shel_write(1, graphic, 1): the arguments also as ARGV in the environment,
+ *  so that they can be longer than 125 characters (then ptail[0] is 0xff)
+ */
+static WORD sh_argv(char *path, const char *ptail, const char *dir, BOOL isacc)
+{
+    char tail[CMDTAILSIZE], *env, *p;
+    const char *s = ptail + 1;
+    WORD len = ((UBYTE)ptail[0] == 0xff) ? strlen(s) : (UBYTE)ptail[0];
+    WORD size = env_len(ad_envrn), ret, i;
+
+    env = dos_alloc_anyram(size + strlen(path) + len + 12);
+    if (!env)
+        return 0;
+
+    /* what was there, without an old ARGV, which is always the last one */
+    p = env;
+    for (i = 0; ad_envrn[i] && (strncmp(ad_envrn + i, "ARGV=", 5) != 0); i += strlen(ad_envrn + i) + 1)
+    {
+        strcpy(p, ad_envrn + i);
+        p += strlen(p) + 1;
+    }
+    strcpy(p, "ARGV=");
+    p += 6;
+    strcpy(p, path);
+    p += strlen(path) + 1;
+    for (i = 0; i < len; )
+    {
+        while ((i < len) && (s[i] == ' '))
+            i++;
+        if ((i >= len) || !s[i])
+            break;
+        while ((i < len) && s[i] && (s[i] != ' '))
+            *p++ = s[i++];
+        *p++ = '\0';
+    }
+    *p = '\0';
+
+    bzero(tail, sizeof(tail));
+    tail[0] = 127;                      /* "look for ARGV" */
+    memcpy(tail + 1, s, min(len, CMDTAILSIZE - 2));
+    ret = mint_launch(path, sh_name(path), tail, env, dir, isacc);
+    dos_free(env);                      /* the program has its own copy */
+
+    return ret;
+}
+
+
 /*
  *  shel_write() in MiNT mode: the AES 4.0 (MultiTOS) modes
  *
@@ -425,10 +643,17 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
     WORD *msg;
     AESPD *pd;
     BOOL isacc = FALSE;
+    LONG limit = 0;
+    WORD nice = 0;
 
     if (doex & SHW_XMODES)
     {
         const LONG *x = (const LONG *)pcmd;
+
+        if (doex & SHW_XLIMIT)
+            limit = x[1];
+        if (doex & SHW_XNICE)
+            nice = (WORD)x[2];
 
         name = (const char *)x[0];
         if (doex & SHW_XDIR)
@@ -501,13 +726,19 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
             }
             tail[0] = (char)n;
             tail[1 + n] = '\0';
+            mint_limits(limit, nice);
             return mint_launch(tosrun, sh_name(path), tail, env, dir, FALSE);
         }
 
+        mint_limits(limit, nice);
+        if (isover && ptail && ptail[0] && !(doex & SHW_XENV))
+            return sh_argv(path, ptail, dir, isacc);
+        if (ptail && ((UBYTE)ptail[0] > 126))   /* only possible with ARGV */
+            return 0;
         return mint_launch(path, sh_name(path), ptail ? ptail : "", env, dir, isacc);
 
     case SHW_AESENV:
-        return 0;                       /* not yet */
+        return sh_aesenv(isgem, isover, (char *)pcmd);
 
     case SHW_BROADCAST:
         msg = (WORD *)pcmd;
@@ -709,6 +940,8 @@ static void sh_draw(const char *lcmd, BOOL clear)
 static void sh_show(const char *lcmd)
 {
     if (!gl_shgem)
+        return;
+    if (gl_mint && mint_poolcount())    /* others have windows there */
         return;
 
     sh_draw(lcmd, FALSE);
@@ -1023,6 +1256,8 @@ static void set_default_desktop(SHELL *psh)
 }
 
 
+char sh_desktop[MAXPATHLEN+20] = DISK_DESKTOP;
+
 #if !WITH_DESK
 /*
  * Run the desktop from disk (EMUDESK.PRG) instead of from ROM.
@@ -1035,15 +1270,36 @@ static void set_default_desktop(SHELL *psh)
  */
 static WORD sh_run_disk_desktop(SHELL *psh)
 {
-    char tail[2];
+    char tail[2], *p;
     LONG ret;
 
     while (1)
     {
-        strcpy(D.s_cmd, DISK_DESKTOP);
+        strcpy(D.s_cmd, sh_deskname);
         if (sh_find(D.s_cmd))
+        {
+            /* for the desktops of other workspaces, from wherever they are opened */
+            p = sh_desktop;
+            if ((D.s_cmd[1] != ':') && (strlen(D.s_cmd) < 20))
+            {
+                *p++ = 'A' + dos_gdrv();
+                *p++ = ':';
+                if (D.s_cmd[0] != '\\')
+                {
+                    dos_gdir(0, p);
+                    p += strlen(p);
+                    *p++ = '\\';
+                }
+            }
+            strcpy(p, D.s_cmd);
             break;
+        }
 
+        if (strcmp(sh_deskname, DISK_DESKTOP) != 0)     /* "shell" in GEM.CNF */
+        {
+            strcpy(sh_deskname, DISK_DESKTOP);
+            continue;
+        }
         KDEBUG(("sh_run_disk_desktop(): %s not found\n", DISK_DESKTOP));
 #if WITH_CLI
         if (fm_alert(1, (char *)_("[3][The desktop (EMUDESK.PRG)|could not be found.][Retry|Console]")) == 2)

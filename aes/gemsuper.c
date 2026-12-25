@@ -42,6 +42,7 @@
 #include "gemfslib.h"
 #include "gemgrlib.h"
 #include "gemgsxif.h"
+#include "gemws.h"
 #include "gemsclib.h"
 #include "gemwmlib.h"
 #include "gemrslib.h"
@@ -102,6 +103,13 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         ret = ap_init();
         break;
     case APPL_READ:
+        /* AES 4.0: do not wait */
+        if (gl_mint && (AP_RWID == -1))
+        {
+            ret = (rlr->p_qindex >= AP_LENGTH) ? ap_rdwr(MU_MESAG, rlr, AP_LENGTH, (WORD *)AP_PBUFF) : 0;
+            break;
+        }
+        FALLTHROUGH;
     case APPL_WRITE:
         ret = ap_rdwr(opcode == APPL_READ ? MU_MESAG : MU_SDMSG,
                 fpdnm(NULL, AP_RWID), AP_LENGTH, (WORD *)AP_PBUFF);
@@ -128,6 +136,9 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
 #endif
     case APPL_EXIT:
         aestrace("appl_exit()");
+#if CONF_WITH_WORKSPACES
+        ws_fullend();
+#endif
         ap_exit();
         break;
 
@@ -233,6 +244,9 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
     case OBJC_FIND:
         ret = ob_find((OBJECT *)OB_TREE, OB_STARTOB, OB_DEPTH, OB_MX, OB_MY);
         break;
+    case OBJC_XFIND:        /* with borders and 3D edges: ours always does */
+        ret = gl_mint ? ob_find((OBJECT *)OB_TREE, OB_STARTOB, OB_DEPTH, OB_MX, OB_MY) : 0;
+        break;
     case OBJC_OFFSET:
         ob_offset((OBJECT *)OB_TREE, OB_OBJ, &OB_XOFF, &OB_YOFF);
         break;
@@ -284,6 +298,10 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
     /* Graphics Manager */
     case GRAF_RUBBOX:
         gr_rubbox(GR_I1, GR_I2, GR_I3, GR_I4, &GR_O1, &GR_O2);
+        break;
+    case GRAF_RWIND:        /* AES 4: a rubber box with a second one in it */
+        if (gl_mint)
+            gr_rubwind(GR_I1, GR_I2, GR_I3, GR_I4, (GRECT *)&GR_I5, &GR_O1, &GR_O2);
         break;
     case GRAF_DRAGBOX:
         gr_dragbox(GR_I1, GR_I2, GR_I3, GR_I4, (GRECT *)&GR_I5, &GR_O1, &GR_O2);
@@ -371,7 +389,16 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
             ret = -1;
         break;
     case WIND_UPDATE:
-        wm_update(WM_BEGUP);
+        if (gl_mint && (WM_BEGUP & WU_NOWAIT))
+        {
+            /* AES 4.0: only if it is free: returns 0 if it is not */
+            if (wind_spb.sy_tas && (wind_spb.sy_owner != rlr))
+            {
+                ret = FALSE;
+                break;
+            }
+        }
+        wm_update(WM_BEGUP & ~WU_NOWAIT);
         break;
     case WIND_CALC:
         wm_calc(WM_WCTYPE, WM_WCKIND, WM_WCIX, WM_WCIY, WM_WCIW, WM_WCIH,

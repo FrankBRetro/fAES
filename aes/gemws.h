@@ -43,13 +43,33 @@ typedef struct
     WORD    vs_rez;             /* what Getrez() and VsetMode(-1) return */
     WORD    vs_mode;
     void    *vs_pal;            /* the colour registers, while it is not shown */
+    WORD    vs_tos;             /* WSO_TOS: the kernel looks after vectors, MFP... */
+    WORD    vs_hwrez;           /* what its program has set: the resolution of the ST, */
+    LONG    vs_phys;            /* the screen (0: nothing yet) */
+    void    *vs_mach;           /* the kernel's */
 } VSCREEN;
 #endif
+
+/* MiNT mode: the area of a dialog, see gemfmlib.c */
+#define NUM_DLG     6
+typedef struct
+{
+    AESPD   *d_owner;
+    GRECT   d_r;
+    OBJECT  *d_tree;            /* its form_do() waits, or NULL */
+    WORD    d_obj;              /* the field with the text cursor, or 0, */
+    WORD    d_idx;              /* and the position there */
+    BOOL    d_focus;            /* it gets what is typed, and the clicks */
+} DLG;
+
 
 struct wspace
 {
     WSPACE  *ws_next;
     WORD    ws_num;             /* 1, 2, 3... */
+    WORD    ws_rawhide;         /* a TOS workspace that is not shown: how often the */
+    WORD    ws_rawform[37];     /* pointer is switched off, and its form (Line-A's) */
+    WORD    ws_back;            /* WSO_FULL: number of the one its program came from */
     BOOL    ws_used;            /* a program has been started in it */
 
     /* gemws.c: its screen, and what there is only one of in the machine */
@@ -72,6 +92,7 @@ struct wspace
     /* geminput.c: owner of the mouse and the keyboard, of the control rectangle */
     AESPD   *ws_mowner;
     AESPD   *ws_cowner;
+    AESPD   *ws_newown;         /* set_mown() came while the button was down */
     AESPD   *ws_ctlpd;          /* the screen manager */
     GRECT   ws_ctrl;
 
@@ -99,6 +120,11 @@ struct wspace
     OBJECT  *ws_mnhold;         /* the menu bar, while fm_own() has it off */
     GRECT   ws_mlctrl;
     AESPD   *ws_pmown;
+
+    /* gemfmlib.c: areas of the screen that belong to a dialog, the last on top */
+    WORD    ws_ndlg;
+    DLG     ws_dlg[NUM_DLG];
+    SPB     ws_fsspb;           /* there is one file selector only */
 
     /* gemwmlib.c, gemwrect.c: the windows */
     WORD    ws_wtop;            /* the active window, or NIL */
@@ -176,9 +202,13 @@ extern WSPACE ws_only;          /* no pointer to follow: as fast as before */
 # define ws_shown()     (TRUE)
 #endif
 
+#define gl_ndlg     (ws->ws_ndlg)
+#define gl_dlg      (ws->ws_dlg)
+#define fs_spb      (ws->ws_fsspb)
 #define wind_spb    (ws->ws_spb)
 #define gl_mowner   (ws->ws_mowner)
 #define gl_cowner   (ws->ws_cowner)
+#define gl_newown   (ws->ws_newown)
 #define ctl_pd      (ws->ws_ctlpd)
 #define gl_ctwait   (ws->ws_ctwait)
 #define gl_ctmown   (ws->ws_ctmown)
@@ -248,13 +278,19 @@ void ws_use(WSPACE *w);
 WSPACE *ws_of(AESPD *p);
 WSPACE *ws_caller(void);
 WSPACE *ws_nth(WORD n);
+BOOL ws_script(AESPD *p, WORD *msg);         /* STREX: the port AES.1 */
+void ws_scriptgone(AESPD *p);
 WORD ws_info(WORD *count, WORD *mine, WORD *front, WORD *unused);
 BOOL ws_vdi(WORD **pb);                         /* called from gemdosif.S */
 BOOL ws_show(WSPACE *w);
 BOOL ws_key(WORD key, WORD shift);
+void ws_hotkey(void);
+BOOL ws_wantskeys(WSPACE *w);
 BOOL ws_service(void);
 void ws_vwks(void);
 void ws_home(AESPD *p);
+void ws_fullgone(AESPD *p);
+void ws_fullend(void);
 BOOL ws_waiting(void);
 BOOL ws_next(void);
 BOOL ws_leaving(void);

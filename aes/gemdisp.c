@@ -174,11 +174,17 @@ void chkkbd(void)
     if (gl_play)
         return;
 
+#if CONF_WITH_WORKSPACES
+    ws_hotkey();
+#endif
     kstat = gsx_kstate();
     achar = 0;
 
     /* only get a key if there's room in the buffer */
     if (ws_front->ws_mowner->p_cda->c_q.c_cnt < KBD_SIZE)
+#if CONF_WITH_WORKSPACES
+        if (ws_wantskeys(ws_front))
+#endif
         achar = gsx_char();     /* returns 0 if no key available */
 #if CONF_WITH_WORKSPACES
     if (achar && ws_key(achar, kstat))

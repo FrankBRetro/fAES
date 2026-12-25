@@ -969,6 +969,9 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
 #if CONF_DESK_LONGNAMES
         tail_name = (pa->a_flags & AF_ISFULL) ? p - (filename_start(pathname) - pathname) : p;
 #endif
+#if CONF_DESK_STANDALONE
+        pro_tosmode = pa->a_flags & (AF_TOSLOW|AF_TOSMED);
+#endif
         return pro_run(isgraf, pa->a_pappl, G.g_work, G.g_cwin, curr);
     }
 
@@ -1007,6 +1010,9 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
              */
             ret = opn_appl(pname, ptail);
         }
+#if CONF_DESK_STANDALONE
+        pro_tosmode = ret ? pa->a_flags & (AF_TOSLOW|AF_TOSMED) : 0;
+#endif
         return ret ? pro_run(isgraf, app_path, G.g_work, G.g_cwin, curr) : FALSE;
     }
 

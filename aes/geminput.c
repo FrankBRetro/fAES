@@ -36,6 +36,7 @@
 #include "gemdisp.h"
 #include "gemgsxif.h"
 #include "rectfunc.h"
+#include "gemfmlib.h"
 
 
 #if CONF_WITH_EXTENDED_MOUSE
@@ -217,6 +218,7 @@ void get_mown(AESPD **pmown)
  */
 void set_mown(AESPD *mp)
 {
+    gl_newown = (gl_mint && my_button) ? mp : NULL;
     if (!my_button)
     {
         /* change the owner */
@@ -288,9 +290,18 @@ void kchange(LONG fdata)
     UWORD ch = HIWORD(fdata);
     WORD kstat = LOWORD(fdata);
 
+    AESPD *p = gl_mowner;
+
     kstate = kstat;
+    /*
+     * MiNT mode: when the mouse goes over the menu bar, it belongs to the
+     * control manager.  That may have to wait until the screen is free, and
+     * would eat all that is typed until then.
+     */
+    if (gl_mint && (p == ctl_pd) && !gl_ctmown && gl_cowner)
+        p = gl_cowner;
     if (ch)
-        post_keybd(gl_mowner->p_cda, ch);
+        post_keybd(p->p_cda, ch);
 }
 
 
@@ -311,7 +322,7 @@ void post_keybd(CDA *c, UWORD ch)
  *  when button initially goes down, or when the mouse is moved with
  *  the mouse button down.
  */
-static AESPD *chkown(void)
+AESPD *chkown(void)
 {
     WORD val, wh;
 
@@ -323,7 +334,7 @@ static AESPD *chkown(void)
     if ((val == -1) && gl_mint)
     {
         wh = wm_find(xrat, yrat);
-        if ((wh > 0) && (gl_win[wh].w_flags & VF_BEVENT)
+        if ((wh > 0) && ((gl_win[wh].w_flags & (VF_BEVENT | VF_ICON)) == VF_BEVENT)
          && inside(xrat, yrat, &gl_win[wh].w_work))
             return gl_win[wh].w_owner;
     }
@@ -351,7 +362,12 @@ void bchange(LONG fdata)
 
     /* see if this button event causes an ownership change to or from ctrlmgr */
     if (!gl_ctmown && (new == MB_DOWN) && (button == 0))
-        gl_mowner = chkown();
+    {
+        if (gl_ndlg && !fm_modal())
+            gl_mowner = fm_click(xrat, yrat);
+        else
+            gl_mowner = chkown();
+    }
 
     mtrans++;
     pr_button = button;
@@ -370,6 +386,7 @@ void bchange(LONG fdata)
     /* MiNT mode: a click on the desktop changes the menu bar (hctl_desktop()) */
     if (gl_mint && !gl_ctmown && (new == MB_DOWN) && !pr_button
      && (gl_mowner == gl_win[0].w_owner) && (gl_mowner != gl_mnppd)
+     && !fm_waits(gl_mowner)
      && (chk_ctrl(xrat, yrat) == 0))
         post_button(ctl_pd, button, clicks);
 
@@ -388,6 +405,8 @@ void bchange(LONG fdata)
             if ((p != gl_mowner) && p->p_cda->c_bsleep)
                 post_button(p, button, 1);
         }
+        if (gl_newown && !gl_ctmown)
+            set_mown(gl_newown);
     }
 }
 
@@ -592,6 +611,18 @@ void adelay(EVB *e, LONG c)
 void abutton(EVB *e, LONG p)
 {
     WORD bclicks;
+
+    /*
+     * a dialog that does not hold the screen: the button is down somewhere else
+     */
+    if (gl_mint && my_button && (rlr != gl_mowner) && fm_waits(rlr))
+    {
+        e->e_parm = p;
+        if (LOBYTE(HIWORD(p)) > 1)
+            gl_bpend++;
+        evinsert(e, &rlr->p_cda->c_bsleep);
+        return;
+    }
 
     if (downorup(my_button, p))
     {

@@ -154,6 +154,40 @@ static __inline__ LONG Psemaphore(WORD mode, LONG id, LONG timeout)
     return retval;
 }
 
+static __inline__ LONG Psetlimit(WORD which, LONG value)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.l  %2,-(sp)\n\t"
+        "move.w  %1,-(sp)\n\t"
+        "move.w  #0x11f,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #8,sp"
+         : "=r"(retval)
+         : "r"(which), "r"(value)
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
+static __inline__ LONG Prenice(WORD pid, WORD delta)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.w  %2,-(sp)\n\t"
+        "move.w  %1,-(sp)\n\t"
+        "move.w  #0x127,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #6,sp"
+         : "=r"(retval)
+         : "r"(pid), "r"(delta)
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
 static __inline__ WORD Pgetpid(void)
 {
     register LONG retval __asm__("d0");
@@ -200,6 +234,11 @@ static __inline__ LONG Pkill(WORD pid, WORD sig)
          : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
         );
     return retval;
+}
+
+void mint_term(WORD pid)
+{
+    Pkill(pid, 15);                 /* SIGTERM */
 }
 
 /* Pkill(pid, SIGNULL): < 0 if there is no such process */
@@ -746,6 +785,9 @@ static AESPD *pool_alloc(WORD pid)
     p->p_qaddr = p->p_queue;
     p->p_qindex = 0;
     p->p_appdir[0] = '\0';
+#if CONF_WITH_WORKSPACES
+    p->p_home = NULL;
+#endif
     p->p_file[0] = '\0';
     bzero(p->p_tail, sizeof(p->p_tail));
     p->p_searchnext = 0;
@@ -989,6 +1031,7 @@ BOOL mint_reap(void)
         if (Pkill_null(p->p_mintpid) >= 0)
             continue;                   /* still running */
 #if CONF_WITH_WORKSPACES
+        ws_fullgone(p);
         ws_use(ws_of(p));
 #endif
         if (wind_spb.sy_tas && (wind_spb.sy_owner != p))
@@ -1142,12 +1185,23 @@ static LONG acc_exec(char *path, char *name, const char *env)
  * Returns the AES id, or 0 if the program could not be started (no
  * free AESPD or CH_EXIT slot, or Pexec() failed).
  */
+static LONG next_limit;
+static WORD next_nice;
+
+/* for the next mint_launch() */
+void mint_limits(LONG limit, WORD nice)
+{
+    next_limit = limit;
+    next_nice = nice;
+}
+
+
 WORD mint_launch(char *path, char *name, const char *tail, const char *env, const char *dir,
                  BOOL isacc)
 {
     char olddir[LEN_ZPATH];
     WORD i, slot, olddrv = 0;
-    LONG pid;
+    LONG pid, limit;
     AESPD *p;
 
     for (slot = 0; slot < NUM_CHILDREN; slot++)
@@ -1178,10 +1232,23 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
         dos_chdir((char *)dir);
     }
 
+    /* the program inherits the limit */
+    limit = 0;
+    if (next_limit > 0)
+    {
+        limit = Psetlimit(3, -1L);
+        Psetlimit(3, next_limit);
+    }
     if (isacc)
         pid = acc_exec(path, name, env);
     else
         pid = Pexec(100, path, (char *)tail, (char *)env);
+    if (next_limit > 0)
+        Psetlimit(3, max(limit, 0L));
+    if (next_nice && (pid > 0))
+        Prenice((WORD)pid, next_nice);
+    next_limit = 0;
+    next_nice = 0;
 
     if (dir && dir[0])
     {

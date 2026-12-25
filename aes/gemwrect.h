@@ -12,6 +12,7 @@
 
 void or_start(void);
 ORECT *get_orect(void);
+void allrects(void);
 void newrect(OBJECT *tree, WORD wh);
 
 #endif

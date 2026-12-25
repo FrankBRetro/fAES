@@ -17,7 +17,10 @@ extern WORD     gl_nextrez;
 
 void sh_read(char *pcmd, char *ptail);
 #define DISK_DESKTOP    "EMUDESK.PRG"
+extern char sh_desktop[];               /* the same with its path, once it has been found */
 
+void sh_cnf(void);
+void sh_cnfrun(void);
 WORD sh_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *ptail);
 WORD sh_get(void *pbuffer, WORD len);
 

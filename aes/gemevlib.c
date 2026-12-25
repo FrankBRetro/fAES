@@ -29,6 +29,7 @@
 #include "gemwmlib.h"
 #include "gemqueue.h"
 #include "gemevlib.h"
+#include "gemfmlib.h"
 
 
 /* Global variables: */
@@ -181,6 +182,9 @@ WORD ev_multi(WORD flags, MOBLK *pmo1, MOBLK *pmo2, LONG tmcount,
     what = 0;
     which = 0;
     prets[4] = prets[5] = 0;    /* no key, no clicks */
+
+    if (gl_ndlg && (flags & MU_MESAG))
+        fm_forget();                    /* has it forgotten a dialog? */
 
     /* do a pre-check for a keystroke & then clear out the forkq */
     chkkbd();

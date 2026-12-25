@@ -859,10 +859,12 @@ void run_accs_and_desktop(void)
 
     mint_sm_start();                /* MiNT mode: screen manager & DAs in a process of their own */
 
+    sh_cnf();                       /* MiNT mode: GEM.CNF */
     launch_accs();                  /* MiNT mode: the DAs */
 
     dsptch();                       /* off we go !!! */
     wait_for_accs(AP_MESAG);        /* wait until DAs have initialised */
+    sh_cnfrun();
 
     sh_main(isauto, isgem);         /* main shell loop */
 
@@ -1022,6 +1024,8 @@ void gem_main(void)
     wind_spb.sy_tas = 0;
     wind_spb.sy_owner = NULL;
     wind_spb.sy_wait = 0;
+    bzero(&fs_spb, sizeof(SPB));
+    gl_ndlg = 0;
 
     /*
      * init processes - TODO: should go in gempd or gemdisp.

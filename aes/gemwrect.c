@@ -25,6 +25,7 @@
 #include "gemwmlib.h"
 #include "geminit.h"
 #include "gemwrect.h"
+#include "rectfunc.h"
 
 
 #define TOP     0
@@ -158,6 +159,23 @@ static void mkrect(OBJECT *tree, WORD wh)
         }
         else
             r = (p = r)->o_link;
+    }
+}
+
+
+/*
+ *  Make the rectangle lists of all windows new.  Nobody draws where a dialog
+ *  is but the program that it belongs to.
+ */
+void allrects(void)
+{
+    WORD i;
+
+    everyobj(gl_wtree, ROOT, NIL, (EVERYOBJ_CALLBACK)newrect, 0, 0, MAX_DEPTH);
+    for (i = 0; i < gl_ndlg; i++)
+    {
+        rc_copy(&gl_dlg[i].d_r, &gl_mkrect.o_gr);
+        everyobj(gl_wtree, ROOT, NIL, (EVERYOBJ_CALLBACK)mkrect, 0, 0, MAX_DEPTH);
     }
 }
 

@@ -17,6 +17,9 @@
 #define VGADGETS    (UPARROW | DNARROW | VSLIDE)        /* for vertical scroll bar */
 #define HGADGETS    (LFARROW | RTARROW | HSLIDE)        /* for horizontal scroll bar */
 
+/* a character that stands for a symbol of ours, in window elements only */
+#define SYM_DEPTH   0xff
+
 #include "gemws.h"
 
 void w_getsize(WORD which, WORD w_handle, GRECT *pt);
@@ -48,6 +51,14 @@ void wm_catchup(void);
 void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
              WORD *px, WORD *py, WORD *pw, WORD *ph);
 void wm_new(void);
+extern UBYTE gl_setting[AIS_COUNT];         /* see WSO_SETTING */
+void wm_borders(void);
+void wm_iconplace(GRECT *pt);
+GRECT *wm_toolrect(WORD wh, GRECT *pt);
+BOOL wm_iconify(WORD wh, GRECT *pt, BOOL ours);
+BOOL wm_uniconify(WORD wh, GRECT *pt);
+void wm_iconmove(WORD wh, GRECT *pt);
+void wm_depth(WORD wh);
 
 #if CONF_WITH_3D_OBJECTS
 void w_redraw_desktop(GRECT *pt);

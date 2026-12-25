@@ -126,7 +126,7 @@ WORD appl_exit(void)
 }
 
 
-/* unused
+#if CONF_DESK_STANDALONE
 WORD appl_write(WORD rwid, WORD length, const void *pbuff)
 {
     AP_RWID = rwid;
@@ -134,7 +134,7 @@ WORD appl_write(WORD rwid, WORD length, const void *pbuff)
     AP_PBUFF = (LONG)pbuff;
     return gem_if(AES_CTRL_CODE(APPL_WRITE, 2, 1, 1));
 }
-*/
+#endif
 
 /* unused
 WORD appl_read(WORD rwid, WORD length, void *pbuff)
@@ -146,13 +146,13 @@ WORD appl_read(WORD rwid, WORD length, void *pbuff)
 }
 */
 
-/* unused
+#if CONF_DESK_STANDALONE
 WORD appl_find(const char *pname)
 {
     AP_PNAME = (LONG)pname;
     return gem_if(AES_CTRL_CODE(APPL_FIND, 0, 1, 1));
 }
-*/
+#endif
 
 /* AES 4.0: the first (mode 0) or next (1) program; pname has room for 9 */
 WORD appl_search(WORD mode, char *pname, WORD *ptype, WORD *pid)

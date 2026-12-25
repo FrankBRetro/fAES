@@ -187,7 +187,52 @@ void fun_rebld(char *ptst)
     } /* for */
 
     desk_busy_off();
+#if CONF_DESK_STANDALONE
+    desk_tell_others(ptst);
+#endif
 } /* fun_rebld */
+
+
+#if CONF_DESK_STANDALONE
+/*
+ *  Another desktop, in another workspace, has changed something in a path: that
+ *  comes as a number only
+ */
+ULONG fun_pathsum(const char *path)
+{
+    ULONG sum = 0;
+
+    for ( ; *path; path++)
+        sum = (sum << 5) + (sum >> 27) + (UBYTE)toupper(*path);
+
+    return sum;
+}
+
+
+/*
+ *  SH_WDRAW: the windows of a drive (0 is A:), or all of them (-1)
+ */
+void fun_rebld_drive(WORD drive)
+{
+    WNODE *pwin;
+
+    for (pwin = G.g_wfirst; pwin; pwin = pwin->w_next)
+        if (pwin->w_id && ((drive < 0) || (pwin->w_pnode.p_spec[0] == 'A' + drive)))
+            rebuild_window(pwin);
+}
+
+
+void fun_rebld_sum(ULONG sum)
+{
+    WNODE *pwin;
+
+    for (pwin = G.g_wfirst; pwin; pwin = pwin->w_next)
+        if (pwin->w_id && (fun_pathsum(pwin->w_pnode.p_spec) == sum))
+            rebuild_window(pwin);
+}
+
+
+#endif
 
 
 /*
@@ -383,6 +428,23 @@ static BOOL mark_matching_fnodes(WNODE *pw, char *searchwild)
 
     return TRUE;
 }
+
+
+#if CONF_DESK_STANDALONE
+/*
+ *  For scripts: select what matches in a window.  Returns how many
+ */
+WORD fun_select(WNODE *pw, char *mask)
+{
+    fnodes_found = 0;
+    desk_clear_all();
+    desk_verify(pw->w_id, FALSE);
+    mark_matching_fnodes(pw, mask);
+    desk_verify(pw->w_id, TRUE);
+
+    return fnodes_found;
+}
+#endif
 
 
 /*
