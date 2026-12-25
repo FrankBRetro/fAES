@@ -17,6 +17,12 @@
 
 #define MACVID_MODE     0x0800      /* VsetMode(): this + VIDEL's 4 or MACVID_32BPP */
 #define MACVID_32BPP    5
+#define MACVID_SIZE     0x0010      /* + 1 to 7 times this: a size of its own, else that of the start */
+#define MACVID_SIZES    0x0070
+
+/* the sizes 1 to 7 */
+#define MACVID_WIDTHS   { 640, 800, 1024, 1280, 1440, 1680, 1920 }
+#define MACVID_HEIGHTS  { 480, 600, 768, 800, 900, 1050, 1080 }
 
 /* what the native feature is asked for, added to its number */
 #define MV_INFO         1           /* MACINFO *: the mode to start with, or 0 */

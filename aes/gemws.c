@@ -589,7 +589,7 @@ static void set_palette(WSPACE *w, WSPACE *old)
 /* a mode of SpriNTtoMac: its screens are too big for ST-RAM, and can be anywhere */
 static BOOL mac_mode(WORD mode)
 {
-    return HAS_VIDEL && (mode > 0) && ((mode & ~0x07) == MACVID_MODE);
+    return HAS_VIDEL && (mode > 0) && ((mode & ~(0x07|MACVID_SIZES)) == MACVID_MODE);
 }
 
 

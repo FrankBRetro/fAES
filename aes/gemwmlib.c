@@ -434,6 +434,16 @@ static void w_setcolor(WINDOW *pw, WORD gadget, BOOL istop)
 
     color = istop ? pw->w_tcolor[gadget] : pw->w_bcolor[gadget];
 
+    /* chosen for 16 colours or more, and this workspace has 2 or 4: as at the start */
+    if ((gl_nplanes < 4) && ((color & 0xc00c) != 0))
+    {
+        color = 0x1101;
+        if ((gadget == W_NAME) && istop)
+            color |= 0xa0;
+        else if ((gadget == W_VSLIDE) || (gadget == W_HSLIDE))
+            color |= 0x10;
+    }
+
     obj = &W_ACTIVE[gadget];
     if ((obj->ob_type&0xff) == G_BOXTEXT)
         ((TEDINFO *)(obj->ob_spec))->te_color = color;

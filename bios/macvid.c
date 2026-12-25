@@ -51,7 +51,7 @@ void *macvid_ramtop(void *top)
 
 BOOL macvid_is_mode(WORD mode)
 {
-    return id && (mode > 0) && ((mode & ~VIDEL_BPPMASK) == MACVID_MODE)
+    return id && (mode > 0) && ((mode & ~(VIDEL_BPPMASK|MACVID_SIZES)) == MACVID_MODE)
         && (((mode & VIDEL_BPPMASK) == VIDEL_TRUECOLOR) || ((mode & VIDEL_BPPMASK) == MACVID_32BPP));
 }
 
@@ -62,9 +62,22 @@ static WORD planes(WORD mode)
 }
 
 
+static void size(WORD mode, UWORD *width, UWORD *height)
+{
+    static const UWORD widths[] = MACVID_WIDTHS, heights[] = MACVID_HEIGHTS;
+    WORD n = (mode & MACVID_SIZES) / MACVID_SIZE;
+
+    *width = n ? widths[n-1] : info.width;
+    *height = n ? heights[n-1] : info.height;
+}
+
+
 static void show(void)
 {
-    NFCall(id | MV_SHOW, phys, (LONG)info.width, (LONG)info.height,
+    UWORD width, height;
+
+    size(macvid_mode, &width, &height);
+    NFCall(id | MV_SHOW, phys, (LONG)width, (LONG)height,
             macvid_mode ? (LONG)planes(macvid_mode) : 0L);
 }
 
@@ -98,15 +111,17 @@ BOOL macvid_boot(void)
 
 LONG macvid_size(WORD mode)
 {
-    return muls(info.width, planes(mode) / 8) * info.height;
+    UWORD width, height;
+
+    size(mode, &width, &height);
+    return muls(width, planes(mode) / 8) * height;
 }
 
 
 void macvid_info(UWORD *p, UWORD *width, UWORD *height)
 {
     *p = planes(macvid_mode);
-    *width = info.width;
-    *height = info.height;
+    size(macvid_mode, width, height);
 }
 
 

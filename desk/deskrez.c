@@ -23,6 +23,8 @@
 #include "deskbind.h"
 #include "deskglob.h"
 #include "deskrsrc.h"
+#include "gsxdefs.h"
+#include "intmath.h"
 #include "desk_rsc.h"
 #include "deskapp.h"
 #include "deskfpd.h"
@@ -163,6 +165,98 @@ WORD oldres;
 }
 #endif
 
+#if CONF_WITH_MACVID || CONF_DESK_STANDALONE
+/*
+ * SpriNTtoMac's own screens: any size, 16 or 32 bits.  In characters, as in a
+ * resource file; made here because only the desktop for that machine has it.
+ */
+#define MAC_SIZES       8
+enum
+{
+    MR_ROOT, MR_TITLE, MR_SIZES, MR_SIZE, MR_BITS = MR_SIZE + MAC_SIZES, MR_16, MR_32,
+    MR_OTHER, MR_OK, MR_CANCEL, MR_OBJECTS
+};
+
+static void mac_object(OBJECT *tree, WORD i, WORD parent, UWORD type, UWORD flags, LONG spec,
+                        WORD x, WORD y, WORD w, WORD h)
+{
+    OBJECT *obj = tree + i;
+
+    obj->ob_head = obj->ob_tail = NIL;
+    obj->ob_next = parent;
+    obj->ob_type = type;
+    obj->ob_flags = flags;
+    obj->ob_state = NORMAL;
+    obj->ob_spec = spec;
+    obj->ob_x = x;
+    obj->ob_y = y;
+    obj->ob_width = w;
+    obj->ob_height = h;
+    if (parent == NIL)
+        return;
+    if (tree[parent].ob_head == NIL)
+        tree[parent].ob_head = i;
+    else
+        tree[tree[parent].ob_tail].ob_next = i;
+    tree[parent].ob_tail = i;
+    rsrc_obfix(tree, i);
+}
+
+
+/* returns 0: newmode is the one, -1: cancelled, 1: one of the Falcon's or the ST's */
+static int change_mac_rez(WORD now, WORD *newmode)
+{
+    static const UWORD widths[] = MACVID_WIDTHS, heights[] = MACVID_HEIGHTS;
+    static char text[MAC_SIZES][16];
+    OBJECT tree[MR_OBJECTS];
+    WORD i, size, mode;
+
+    mac_object(tree, MR_ROOT, NIL, G_BOX, FL3DBAK, 69888L, 0, 0, 44, 16);
+    rsrc_obfix(tree, MR_ROOT);
+    tree[MR_ROOT].ob_state = OUTLINED;
+    mac_object(tree, MR_TITLE, MR_ROOT, G_STRING, NONE,
+        (LONG)(for_workspace ? _("Screen of the new workspace") : _("Screen of this workspace")), 1, 1, 42, 1);
+    tree[MR_TITLE].ob_state = 0xff00|WHITEBAK;   /* a line under it, as in the other dialogs */
+    mac_object(tree, MR_SIZES, MR_ROOT, G_IBOX, NONE, 0L, 2, 3, 20, 12);
+    for (i = 0; i < MAC_SIZES; i++)
+    {
+        if (i)
+            sprintf(text[i], "%d x %d", widths[i-1], heights[i-1]);
+        else
+            strcpy(text[i], _("As at start"));
+        mac_object(tree, MR_SIZE + i, MR_SIZES, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)text[i],
+            0, i, 18, 1);
+        tree[MR_SIZE + i].ob_y = i * (gl_hchar + gl_hchar / 2);
+    }
+    mac_object(tree, MR_BITS, MR_ROOT, G_IBOX, NONE, 0L, 24, 3, 18, 4);
+    mac_object(tree, MR_16, MR_BITS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("65,536 colours"), 0, 0, 18, 1);
+    mac_object(tree, MR_32, MR_BITS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("16 million"), 0, 0, 18, 1);
+    tree[MR_32].ob_y = gl_hchar + gl_hchar / 2;
+    mac_object(tree, MR_OTHER, MR_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK, (LONG)_("Falcon or ST..."), 24, 8, 18, 1);
+    mac_object(tree, MR_OK, MR_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK|DEFAULT, (LONG)_("OK"), 24, 13, 8, 1);
+    mac_object(tree, MR_CANCEL, MR_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK|LASTOB, (LONG)_("Cancel"), 34, 13, 8, 1);
+
+    size = now ? (now & MACVID_SIZES) / MACVID_SIZE : 0;
+    tree[MR_SIZE + size].ob_state |= SELECTED;
+    tree[(now && ((now & VIDEL_BPPMASK) == VIDEL_TRUECOLOR)) ? MR_16 : MR_32].ob_state |= SELECTED;
+
+    inf_show(tree, ROOT);
+    if (tree[MR_OTHER].ob_state & SELECTED)
+        return 1;
+    if (!(tree[MR_OK].ob_state & SELECTED))
+        return -1;
+
+    size = inf_gindex(tree, MR_SIZE, MAC_SIZES);
+    mode = MACVID_MODE | max(size, 0) * MACVID_SIZE
+        | ((tree[MR_16].ob_state & SELECTED) ? VIDEL_TRUECOLOR : MACVID_32BPP);
+    if ((mode == now) && !for_workspace)        /* no change */
+        return -1;
+    *newmode = mode;
+
+    return 0;
+}
+#endif
+
 #if CONF_WITH_VIDEL
 /*
  *  change_falcon_rez(): change desktop Falcon resolution
@@ -176,14 +270,22 @@ OBJECT *tree, *obj;
 int i, selected;
 WORD oldmode, oldbase, oldoptions;
 WORD mode, monitor;
-WORD macmode = 0;
 
     oldmode = VsetMode(-1);
-    if (oldmode & MACVID_MODE)      /* the screen of SpriNTtoMac: none of these */
+#if CONF_WITH_MACVID || CONF_DESK_STANDALONE
+    /* 1024x768 with 32 bits, which no Falcon has: this is SpriNTtoMac */
+    if (VgetSize(MACVID_MODE | 3 * MACVID_SIZE | MACVID_32BPP) == 1024L * 768 * 4)
     {
-        macmode = oldmode;
-        oldmode = MACVID_MODE | ((VgetMonitor() == MON_VGA) ? VIDEL_VGA : 0);
+        i = change_mac_rez((oldmode & MACVID_MODE) ? oldmode : 0, newmode);
+        if (i <= 0)
+        {
+            *newres = FALCON_REZ;
+            return i + 1;
+        }
+        if (oldmode & MACVID_MODE)      /* none of these is the one we have */
+            oldmode = MACVID_MODE | ((VgetMonitor() == MON_VGA) ? VIDEL_VGA : 0);
     }
+#endif
     oldbase = oldmode & (VIDEL_VERTICAL|VIDEL_COMPAT|VIDEL_80COL|VIDEL_BPPMASK);
     oldoptions = oldmode & (VIDEL_OVERSCAN|VIDEL_PAL|VIDEL_VGA);
     if (!(oldoptions&VIDEL_VGA))    /* if RGB mode, */
@@ -192,7 +294,7 @@ WORD macmode = 0;
     for (i = 0; i < NUM_FALCON_BUTTONS; i++)
         if (oldbase == falconmode_from_button[i])
             break;
-    selected = macmode ? -1 : i;
+    selected = i;
 
     /* remember monitor type */
     monitor = VgetMonitor();
@@ -237,12 +339,6 @@ WORD macmode = 0;
 
     /* look for button with SELECTED state */
     i = inf_gindex(tree,FREZLIST,NUM_FALCON_BUTTONS);
-    if ((i < 0) && macmode && for_workspace)    /* nothing chosen: another one like this */
-    {
-        *newres = FALCON_REZ;
-        *newmode = macmode;
-        return 1;
-    }
     if (i < 0)                  /* paranoia */
         return 0;
     if ((i == selected) && !for_workspace)      /* no change */

@@ -87,6 +87,7 @@ typedef struct
     WORD    width;                  /* characters of a name in the list */
     WORD    shift;                  /* the first one that is shown */
     WORD    longest;                /* the longest name of the folder */
+    BOOL    drive83;                /* this drive has only 8.3 names */
     WORD    selwidth;               /* characters in the selection field */
     char    line[NM_LTED][LEN_LCOLS];
     char    tmplt[2][LEN_LCOLS];
@@ -497,6 +498,49 @@ static WORD fs_readlong(char *path, char *fname, char *pspec, LONG *pfile)
 
 
 /*
+ *  The user may have typed a long name for a drive with 8.3 names.  Puts what
+ *  is possible of it into 'to', and returns FALSE if that is the same
+ */
+static BOOL fs_shorten(char *to, const char *name)
+{
+    const char *p, *ext = NULL;
+    char c, buf[LEN_ZFNAME];
+    WORD n = 0, most = 8;
+    BOOL changed = FALSE;
+
+    for (p = name; *p; p++)
+        if ((*p == '.') && (p != name))
+            ext = p;
+    for (p = name; *p; p++)
+    {
+        c = *p;
+        if (p == ext)
+        {
+            buf[n++] = '.';
+            most = n + 3;
+            continue;
+        }
+        if (n >= most)
+        {
+            changed = TRUE;
+            continue;
+        }
+        if ((c == ' ') || (c == '.') || (c & 0x80))
+        {
+            c = '_';
+            changed = TRUE;
+        }
+        buf[n++] = toupper((UBYTE)c);
+    }
+    buf[n] = '\0';
+    if (changed)
+        strcpy(to, buf);
+
+    return changed;
+}
+
+
+/*
  *  Make a particular path the active path.  This involves
  *  reading its directory, initializing a file list, and filling
  *  out the information in the path node.  Then sort the files.
@@ -526,6 +570,7 @@ static WORD fs_active(char *ppath, char *pspec, WORD *pcount)
     if (lf)
     {
         ret = fs_readlong(allpath, fname, pspec, &thefile);
+        lf->drive83 = (ret == EINVFN);
         if (ret != EINVFN)
             goto sort;
     }
@@ -1255,6 +1300,14 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
             if (path_changed(locstr))   /* just like TOS, if user has edited */
             {                           /*  the mask, 'OK' does not exit     */
                 ob_change(tree,FSOK,NORMAL,TRUE);/* (so deselect the button) */
+                break;
+            }
+            if (lf && lf->drive83 && fs_shorten(lf->name, fs_getname(ad_fname)))
+            {                           /* the drive would cut it off: show what */
+                fs_putname(tree);       /*  is left of it, for another OK        */
+                ob_draw(tree, FSSELECT, MAX_DEPTH);
+                ob_change(tree, FSOK, NORMAL, TRUE);
+                Bconout(2, 0x07);
                 break;
             }
             FALLTHROUGH;

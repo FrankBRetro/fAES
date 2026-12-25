@@ -136,6 +136,7 @@ static void rebuild_window(WNODE *pwin)
 {
     GRECT gr;
 
+    win_forget(pwin);
     pn_active(&pwin->w_pnode, TRUE);
     desk_verify(pwin->w_id, TRUE);
     win_sinfo(pwin, FALSE);

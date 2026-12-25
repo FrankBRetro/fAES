@@ -431,6 +431,22 @@ void remove_locate_shortcut(WORD curr)
 
 
 /*
+ *  The FNODEs of a window are about to go: its icons must not refer to them any
+ *  more.  The one that was double-clicked is still selected, and act_chg()
+ *  deselects it (see do_wopen()) when the memory of its FNODE may already have
+ *  the names of the new folder in it.
+ */
+void win_forget(WNODE *pw)
+{
+    OBJECT *tree = G.g_screen;
+    WORD obj;
+
+    for (obj = tree[pw->w_root].ob_head; obj > pw->w_root; obj = tree[obj].ob_next)
+        G.g_screeninfo[obj].fnptr = NULL;
+}
+
+
+/*
  *  Open a directory, it may be the root or a subdirectory
  *
  *  Note that we currently force the filename specification in the
@@ -453,6 +469,7 @@ WORD do_diropen(WNODE *pw, WORD new_win, WORD curr_icon,
     }
 
     /* activate path by search and sort of directory */
+    win_forget(pw);
     ret = pn_active(&pw->w_pnode, TRUE);
     if (ret < 0)    /* error reading directory */
     {
