@@ -81,6 +81,7 @@
 #include "gemfslib.h"
 #include "gemrslib.h"
 #include "gemws.h"
+#include "gemplane.h"
 #include "gemfmlib.h"
 #include "gemgrlib.h"
 #include "gemflag.h"
@@ -392,14 +393,24 @@ void ws_romvdi(ULONG entry, VDIPB *pb);         /* gemdosif.S: trap #2 */
 
 static void open_or_close(WORD **pb)
 {
-    WORD op = pb[0][0], h = pb[0][6], i;
+    WORD op = pb[0][0], h = pb[0][6], i, keep[4];
+    WSPACE *w = ws_caller();
+
+    if (op == CLOSE_VWORKSTATION)
+        pl_closed(h);
+    else if (w->ws_planes)
+        pl_opening(w, pb, keep);
 
     spr_vscreen(VS_ROMMEM, (void *)1L);
     ws_romvdi((ULONG)savetrap2, (VDIPB *)pb);
     spr_vscreen(VS_ROMMEM, NULL);
 
     if (op == OPEN_VWORKSTATION)
+    {
         h = pb[0][6];
+        if (w->ws_planes)
+            pl_opened(w, pb, keep);
+    }
     if (!h)
         return;
     for (i = 0; i < NUM_VWKS; i++)
@@ -455,10 +466,13 @@ BOOL ws_vdi(WORD **pb)
         return TRUE;
     }
 
+    w = ws_caller();
+    if (w->ws_planes && pl_vdi(w, pb, direct))
+        return TRUE;
+
     if (direct)
         return FALSE;
 
-    w = ws_caller();
     hidden = (w != ws_front);
 
     switch (ctrl[0])
@@ -1353,6 +1367,18 @@ static WORD open_one(WORD mode)
     WSPACE *mine = ws, *q;
     WORD i, n, dummy;
     LONG textlen;
+    WORD planes = 0;
+
+    /* fewer planes than there are: on the ST in low and medium only */
+    if (!HAS_VIDEL && !HAS_TT_SHIFTER)
+    {
+        planes = mode / WSO_PLANES;
+        mode &= WSO_PLANES - 1;
+        if ((planes < 0) || (mode > 1) || (planes >= ((mode == 0) ? 4 : 2)))
+            planes = 0;
+        if (planes > 2)
+            planes = 2;
+    }
 
     if (!ws_info(&dummy, &dummy, &dummy, &n) || !n)
         return 0;
@@ -1384,6 +1410,7 @@ static WORD open_one(WORD mode)
     bzero(e, sizeof(EXTRA));
     w = &e->e_ws;
     w->ws_vmode = mode;
+    w->ws_planes = planes;
     w->ws_num = n;
 
     if (!mgr_evb[n-1])
@@ -1440,6 +1467,7 @@ static WORD open_one(WORD mode)
     }
 
     ws_use(w);
+    ws_watch = 2;                   /* gemplane.c has to see all calls from now on */
     if (!open_vwk() || !new_palette(w))
     {
         direct = FALSE;
@@ -1458,9 +1486,15 @@ static WORD open_one(WORD mode)
         /* the colours the user has chosen */
         memcpy(w->ws_palette, ws_first.ws_palette, 3L * sizeof(WORD) * w->ws_ncolors);
         memcpy(w->ws_vs.vs_pal, ws_first.ws_vs.vs_pal, hw_size());
+        if (w->ws_planes)
+            pl_palette(w, TRUE);
     }
     else
+    {
         get_palette(w);
+        if (w->ws_planes)
+            pl_palette(w, FALSE);
+    }
     direct = FALSE;
     if (!w->ws_savebuf)
     {
@@ -1778,7 +1812,8 @@ static BOOL ws_close(WSPACE *w)
  * WSO_OPEN:  open one, start 'pcmd' with 'ptail' there (NULL: another
  *            desktop, "": nothing) and show it: returns its number.
  *            n is WSO_MODE + the resolution (as for Setscreen(), on the Falcon
- *            VsetMode()), or 0: that of the caller.  + WSO_TOS: 'pcmd' has it
+ *            VsetMode()), on the ST + WSO_PLANES or twice that for 1 or 2 planes in low
+ *            and 1 in medium, or 0: that of the caller.  + WSO_TOS: 'pcmd' has it
  *            for itself and does what it likes to the machine; it stands still
  *            while another one is shown
  * WSO_SHOW:  show number n
@@ -1802,7 +1837,7 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         ret = n & WSO_TOS;
         if (ret && (!pcmd || !*pcmd))
             return 0;
-        n = ws_open((n & WSO_MODE) ? (n & ~(WSO_MODE|WSO_TOS)) : ws->ws_vmode);
+        n = ws_open((n & WSO_MODE) ? (n & ~(WSO_MODE|WSO_TOS)) : ws->ws_vmode + ws->ws_planes * WSO_PLANES);
         w = ws_nth(n);
         if (!n || !w)
             return 0;

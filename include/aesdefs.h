@@ -669,6 +669,8 @@ typedef struct mform
 #define SHW_WORKSPACE 0x57
 #define WSO_OPEN    0                       /* returns its number or 0 */
 #define WSO_MODE    0x4000                  /* ... or this + resolution, for WSO_OPEN */
+#define WSO_PLANES  0x0100                  /* ... + 1 or 2 times this, on the ST in low and */
+                                            /* medium: use that many of the planes only */
 #define WSO_TOS     0x2000                  /* ... for one TOS program that has the machine */
 #define WSO_SHOW    1
 #define WSO_CLOSE   2                       /* AP_TERM to its programs */

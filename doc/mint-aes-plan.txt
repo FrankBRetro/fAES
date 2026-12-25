@@ -700,6 +700,12 @@ After phase 7, from use (25 December 2026):
  - WSO_FULL: a program with windows gets a workspace in which the machine is its own,
    and comes back from it.  ../sprint/fullscr has the description, a header and an
    example (MIT licence).
+ - Workspaces with fewer planes (aes/gemplane.c), on the ST and STE: 1 plane in 640 x
+   200, 1 or 2 in 320 x 200 (WSO_PLANES).  Programs are told so.  The ROM's VDI still
+   draws in all planes, the others do not matter as the colours repeat; text in the
+   8 x 8 font, copies on the screen and rectangles are drawn here.  STE, 8 MHz, with
+   blitter: a scroll of the whole screen 10.7 ms instead of 20.8, a line of 80
+   characters 4.3 ms instead of 8.8.  tests/planes measures it.
 
 Open questions (to settle in phase 0/1)
 ----------------------------------------

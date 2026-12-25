@@ -30,6 +30,7 @@
 #include "deskinf.h"
 #include "deskfun.h"
 #include "deskrez.h"
+#include "aesdefs.h"
 #include "desksupp.h"
 #include "nls.h"
 
@@ -105,7 +106,7 @@ static int change_st_rez(WORD *newres)
             *newres = ST_HIGH;
             return 1;
         }
-        ret = form_alert(Getrez() ? 1 : 2, (char *)_("[2][Resolution of the|new workspace:|1: 640 x 200, 4 colours|2: 320 x 200, 16 colours][  1  |  2  |Cancel]"));
+        ret = form_alert(Getrez() ? 1 : 2, (char *)_("[2][Resolution of the|new workspace:|1: 640 x 200|2: 320 x 200][  1  |  2  |Cancel]"));
         *newres = 2 - ret;
         return ret != 3;
     }
@@ -370,6 +371,20 @@ WORD workspace_resolution(void)
     for_workspace = FALSE;
     if (!ret)
         return -1;
+
+    /*
+     * the ST: how many of the planes?  Fewer are faster.  Buttons from the left:
+     * 1, 2, or all 4 planes; in medium 1 or both
+     */
+    if (!has_videl && !has_tt_shifter && (newres <= ST_MEDIUM))
+    {
+        if (newres == ST_MEDIUM)
+            ret = form_alert(2, (char *)_("[2][How many colours?|Two are faster, for text.][  2  |  4  ]"));
+        else
+            ret = form_alert(3, (char *)_("[2][How many colours?|Fewer are faster.][  2  |  4  |  16  ]"));
+        if (ret < ((newres == ST_MEDIUM) ? 2 : 3))
+            newres += ret * WSO_PLANES;
+    }
 
     return has_videl ? newmode : newres;
 }

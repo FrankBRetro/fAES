@@ -177,6 +177,7 @@ struct wspace
     WORD    ws_tcol[NUM_ELEM], ws_bcol[NUM_ELEM];
     WORD    ws_indcol, ws_actcol, ws_backcol;
     WORD    ws_vmode;           /* Setscreen()'s or VsetMode()'s number */
+    WORD    ws_planes;          /* 0, or how many of the planes are used: gemplane.c */
     GRECT   ws_mtitle;          /* its menu's title in the menu bar, */
     GRECT   ws_mcycle;          /* and the gadget: g_w is 0 if there is no room */
     WORD    ws_vwk;             /* ws_handle is one of ours to close */
