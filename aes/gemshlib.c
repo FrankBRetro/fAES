@@ -109,6 +109,14 @@ GLOBAL WORD gl_nextrez;
 
 void sh_read(char *pcmd, char *ptail)
 {
+    if (gl_mint && (rlr->p_pid >= gl_poolfirst))
+    {
+        /* each has its own; none if it was not started with shel_write() */
+        strcpy(pcmd, rlr->p_file[0] ? rlr->p_appdir : "");
+        strcat(pcmd, rlr->p_file);
+        memcpy(ptail, rlr->p_tail, CMDTAILSIZE);
+        return;
+    }
     strcpy(pcmd, D.s_cmd);
     memcpy(ptail, ad_stail, CMDTAILSIZE);
 }

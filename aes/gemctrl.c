@@ -363,6 +363,55 @@ static void go_there(AESPD *p)
 #endif
 
 
+#if CONF_WITH_WORKSPACES
+/* what was chosen in the menu for workspaces */
+static void ws_chosen(WSPICK *pick)
+{
+    WSPACE *w = ws_nth(pick->num);
+    AESPD *p;
+    WORD msg[8];
+
+    while (button & 0x0001)
+        ct_wait();
+
+    switch (pick->op)
+    {
+    case WSM_SHOW:
+        if (pick->app && w && (ws_of(pick->app) == w))
+            go_there(pick->app);
+        else if (w)
+            ws_show(w);
+        break;
+    case WSM_NEW:
+    case WSM_CLOSE:
+        /*
+         * the desktop does it: that may need a dialog.  If it has gone from this
+         * workspace another one can open a new one, too.
+         */
+        w = ws;
+        p = ws_desktop(w);
+        if (!p && (pick->op == WSM_CLOSE))
+        {
+            ws_write(WSO_CLOSE, w->ws_num, NULL, NULL);
+            break;
+        }
+        for (w = ws_nth(1); !p && w; w = w->ws_next)
+            p = ws_desktop(w);
+        if (!p)
+            break;
+        if (ws_of(p) != ws)
+            ws_show(ws_of(p));
+        bzero(msg, sizeof(msg));
+        msg[0] = MS_WORKSPACE;
+        msg[1] = rlr->p_pid;
+        msg[3] = (pick->op == WSM_CLOSE);
+        aq_post(p, msg);
+        break;
+    }
+}
+#endif
+
+
 static void hctl_rect(void)
 {
     WORD    title, item;
@@ -376,6 +425,22 @@ static void hctl_rect(void)
     WORD    treehi, treelo, parent;
 #endif
 
+#if CONF_WITH_WORKSPACES
+again:
+    while (gl_mntree && mn_wshit(xrat, yrat))
+    {
+        WSPICK pick;
+
+        mn_wsdo(&pick);
+        if (pick.op != WSM_NONE)
+        {
+            ws_chosen(&pick);
+            return;
+        }
+    }
+    if (ws->ws_mcycle.g_w && inside(xrat, yrat, &ws->ws_mcycle))
+        return;                     /* the mouse is on the gadget: see ws_button() */
+#endif
     if ( gl_mntree )
     {
 #if CONF_WITH_MENU_EXTENSION
@@ -427,7 +492,8 @@ static void hctl_rect(void)
                     if (wm_highest(owner) == NIL)
                         owner->p_ws = mine;
                     ws = mine;
-                    if (owner->p_ws != mine)
+                    /* ... or if it moves with that itself: it is told where to */
+                    if ((owner->p_ws != mine) && !(owner->p_flags & AP_FOLLOW))
                     {
                         do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
                         go_there(owner);
@@ -443,6 +509,10 @@ static void hctl_rect(void)
                 mesag = AC_OPEN;
 #if CONF_WITH_MENU_EXTENSION
                 treehi = treelo = parent = 0;
+#if CONF_WITH_WORKSPACES
+                if (owner->p_flags & AP_FOLLOW)
+                    treehi = ws->ws_num;
+#endif
 #endif
             }
             else
@@ -464,6 +534,10 @@ static void hctl_rect(void)
             ct_msgup(mesag, owner, title, item, 0, 0, 0);
 #endif
         }
+#if CONF_WITH_WORKSPACES
+        else if (mn_wshit(xrat, yrat))  /* the mouse went on to that menu */
+            goto again;
+#endif
     }
 }
 
@@ -598,5 +672,8 @@ void ctlmgr(void)
 #endif
 
         wm_update(END_UPDATE);          /* give up the screen */
+#if CONF_WITH_WORKSPACES
+        ws_menudone();
+#endif
     }
 }

@@ -43,6 +43,7 @@
 #include "gemfmlib.h"
 #include "gemqueue.h"
 #include "string.h"
+#include "nls.h"
 #include "intmath.h"
 #include "gemmnext.h"
 #include "geminit.h"
@@ -130,6 +131,40 @@ static BOOL is_app(AESPD *p)
 }
 
 
+/* TRUE if p is in the current workspace */
+static BOOL here(AESPD *p)
+{
+#if CONF_WITH_WORKSPACES
+    return ws_of(p) == ws;
+#else
+    return TRUE;
+#endif
+}
+
+
+/* the name of a program as in the Desk menu: with two blanks in front */
+static void app_name(AESPD *p, char *d, WORD width)
+{
+    char *s;
+    WORD len = 0;
+
+    if (p->p_title[0])
+    {
+        for (s = p->p_title; *s && (len < width); len++)
+            *d++ = *s++;
+    }
+    else
+    {
+        *d++ = ' ';
+        *d++ = ' ';
+        for (s = p->p_name, len = 2; (s < p->p_name+AP_NAMELEN) && (*s != ' ')
+                                    && *s && (len < width); len++)
+            *d++ = *s++;
+    }
+    *d = '\0';
+}
+
+
 /*
  * MiNT mode: make the list of applications for the Desk menu; the names
  * are cut to 'width' characters.  If there are more than 'room', the one
@@ -138,70 +173,27 @@ static BOOL is_app(AESPD *p)
 static void list_apps(WORD width, WORD room)
 {
     AESPD   *p;
-    char    *d, *s;
-    WORD    i, n, len, count;
-#if CONF_WITH_WORKSPACES
-    WORD    num = 0;                /* first those of this workspace, then the others' */
-    WSPACE  *w;
-#endif
+    WORD    i, n, count;
 
     if (width > DESK_TITLELEN-1)
         width = DESK_TITLELEN-1;
 
     for (i = 0, count = 0; i < totpds; i++)
-        if (is_app(pd_index(i)))
+        if (is_app(pd_index(i)) && here(pd_index(i)))
             count++;
 
     n = 0;
-#if CONF_WITH_WORKSPACES
-next_one:
-    if (num == ws->ws_num)
-        goto done_one;
-    w = num ? ws_nth(num) : ws;
-    if (!w)
-        goto done_one;
-#endif
     for (i = 0; (i < totpds) && (n < room); i++)
     {
         p = pd_index(i);
         if (!is_app(p) || ((count > room) && (p == gl_mnppd)))
             continue;
-#if CONF_WITH_WORKSPACES
-        if (ws_of(p) != w)
+        if (!here(p))               /* the others are in the menu for workspaces */
             continue;
-#endif
 
-        d = desk_text[n];
-        len = 0;
-        if (p->p_title[0])
-        {
-            for (s = p->p_title; *s && (len < width); len++)
-                *d++ = *s++;
-        }
-        else
-        {
-            *d++ = ' ';
-            *d++ = ' ';
-            for (s = p->p_name, len = 2; (s < p->p_name+AP_NAMELEN) && (*s != ' ')
-                                        && *s && (len < width); len++)
-                *d++ = *s++;
-        }
-        *d = '\0';
-#if CONF_WITH_WORKSPACES
-        /* in another workspace: its number, and ! if a dialog is open there */
-        if (num)
-        {
-            desk_text[n][0] = '0' + num;
-            desk_text[n][1] = w->ws_ocnt ? '!' : ' ';
-        }
-#endif
+        app_name(p, desk_text[n], width);
         desk_app[n++] = p;
     }
-#if CONF_WITH_WORKSPACES
-done_one:
-    if (++num < 10)
-        goto next_one;
-#endif
     desk_napps = n;
 }
 
@@ -531,6 +523,354 @@ static WORD menu_pulldown(OBJECT *tree, WORD ititle, OBJECT **pmtree)
 }
 
 
+#if CONF_WITH_WORKSPACES
+/*
+ *  The menu for workspaces, at the right end of the menu bar whoever's that
+ *  is, and next to it, in the corner, a gadget that shows the next one.  The
+ *  menu lists the workspaces with the programs in them, opens and closes them,
+ *  and says how much memory is free.  It is a tree of our own, as the Desk menu
+ *  is; there is one only, as the menu can be down in one workspace only.
+ */
+#define WSM_LINES   40
+#define WSM_WIDTH   22                  /* characters */
+
+static OBJECT   wsm_tree[1+WSM_LINES];
+static char     wsm_text[WSM_LINES][WSM_WIDTH+1];
+static WSPICK   wsm_pick[WSM_LINES];    /* op is WSM_NONE: nothing to choose */
+static WORD     wsm_n;
+static OBJECT   wsm_title;              /* the title, for do_chg() */
+static char     wsm_name[14];
+
+
+static void wsm_drawgadget(void)
+{
+    GRECT *t = &ws->ws_mcycle;
+    WORD x, y, w, h, i;
+
+    /* two screens, the one in front is black */
+    gsx_sclip(&gl_rzero);
+    gsx_attr(FALSE, MD_REPLACE, BLACK);
+    gsx_cline(t->g_x, 0, t->g_x, t->g_h - 1);
+
+    w = t->g_w * 7 / 16;
+    h = t->g_h * 7 / 16;
+    x = t->g_x + t->g_w * 4 / 16;
+    y = t->g_h * 3 / 16;
+    gsx_cline(x, y, x + w, y);
+    gsx_cline(x, y + h, x + w, y + h);
+    gsx_cline(x, y, x, y + h);
+    gsx_cline(x + w, y, x + w, y + h);
+    x += max(t->g_w * 3 / 16, 2);
+    y += max(t->g_h * 3 / 16, 2);
+    for (i = 0; i <= h; i++)
+        gsx_cline(x, y + i, x + w, y + i);
+}
+
+
+/* where they go in the menu bar 'tree', as far as there is room */
+static void wsm_layout(OBJECT *tree)
+{
+    GRECT t;
+    WORD last, chars, room;
+    WORD count, mine, front, unused;
+
+    ws->ws_mtitle.g_w = ws->ws_mcycle.g_w = 0;
+    if (!ws_info(&count, &mine, &front, &unused))
+        return;
+
+    /* to the right of the last title */
+    last = tree[THEACTIVE].ob_tail;
+    if (last == NIL)
+        return;
+    ob_actxywh(tree, last, &t);
+    room = gl_width - (t.g_x + t.g_w);
+
+    r_set(&t, gl_width - gl_wbox, 0, gl_wbox, gl_hbox - 1);
+    if (room < gl_wbox + 3 * gl_wchar)
+        return;
+    rc_copy(&t, &ws->ws_mcycle);
+    room -= gl_wbox + gl_wchar;
+
+    strcpy(wsm_name, " Workspace 1 ");
+    wsm_name[11] = '0' + mine;
+    chars = 13;
+    if (room < chars * gl_wchar)
+    {
+        strcpy(wsm_name, " 1 ");
+        wsm_name[1] = '0' + mine;
+        chars = 3;
+        if (room < chars * gl_wchar)
+            return;
+    }
+    wsm_title.ob_next = wsm_title.ob_head = wsm_title.ob_tail = NIL;
+    wsm_title.ob_type = G_TITLE;
+    wsm_title.ob_flags = LASTOB;
+    wsm_title.ob_state = NORMAL;
+    wsm_title.ob_spec = (LONG)wsm_name;
+    wsm_title.ob_x = gl_width - gl_wbox - chars * gl_wchar;
+    wsm_title.ob_y = 0;
+    wsm_title.ob_width = chars * gl_wchar;
+    wsm_title.ob_height = gl_hbox - 1;
+    ob_actxywh(&wsm_title, ROOT, &ws->ws_mtitle);
+}
+
+
+static void wsm_drawbar(OBJECT *tree)
+{
+    wsm_layout(tree);
+    if (ws->ws_mtitle.g_w)
+    {
+        gsx_sclip(&gl_rzero);
+        ob_draw(&wsm_title, ROOT, MAX_DEPTH);
+    }
+    if (ws->ws_mcycle.g_w)
+        wsm_drawgadget();
+}
+
+
+/* for mn_do(): wait for the mouse to come to us */
+static WORD wsm_wait(MOBLK *mo)
+{
+    if (!ws->ws_mtitle.g_w)
+        return 0;
+    rc_copy(&ws->ws_mtitle, &mo->m_gr);
+    mo->m_out = FALSE;
+
+    return MU_M3;
+}
+
+
+/* TRUE if x, y is on our title (the gadget is ws_button()'s) */
+BOOL mn_wshit(WORD x, WORD y)
+{
+    return ws->ws_mtitle.g_w && inside(x, y, &ws->ws_mtitle);
+}
+
+
+static WORD wsm_line(const char *text, WORD op, WORD num, AESPD *app)
+{
+    OBJECT *obj;
+
+    if (wsm_n >= WSM_LINES)
+        return 0;
+    strlcpy(wsm_text[wsm_n], text, WSM_WIDTH+1);
+    wsm_pick[wsm_n].op = op;
+    wsm_pick[wsm_n].num = num;
+    wsm_pick[wsm_n].app = app;
+    wsm_n++;
+
+    obj = &wsm_tree[wsm_n];
+    bzero(obj, sizeof(OBJECT));
+    obj->ob_next = obj->ob_head = obj->ob_tail = NIL;
+    obj->ob_type = G_STRING;
+    obj->ob_spec = (LONG)wsm_text[wsm_n-1];
+    obj->ob_y = (wsm_n - 1) * gl_hchar;
+    obj->ob_width = wsm_tree[ROOT].ob_width;
+    obj->ob_height = gl_hchar;
+    ob_add(wsm_tree, ROOT, wsm_n);
+
+    return wsm_n;
+}
+
+
+static void wsm_number(char *d, LONG value)
+{
+    char buf[12];
+    WORD n = 0;
+
+    do
+        buf[n++] = '0' + value % 10;
+    while ((value /= 10) > 0);
+    while (n > 0)
+        *d++ = buf[--n];
+    *d = '\0';
+}
+
+
+static void wsm_build(void)
+{
+    static const char dashes[] = "----------------------";
+    OBJECT  *root = wsm_tree;
+    WSPACE  *w;
+    AESPD   *p;
+    char    text[40];
+    LONG    addr, buflen, linelen;
+    WORD    i, num, lines, need, count, mine, front, unused;
+
+    bzero(root, sizeof(OBJECT));
+    root->ob_next = root->ob_head = root->ob_tail = NIL;
+    root->ob_type = G_BOX;
+    root->ob_spec = 0x00ff1100L;        /* as the box of any menu */
+    root->ob_width = WSM_WIDTH * gl_wchar;
+    root->ob_x = gl_width - root->ob_width - MENU_THICKNESS;
+    root->ob_y = gl_hbox;
+    wsm_n = 0;
+
+    /* how many lines fit, see desk_menu() */
+    lines = (gl_height - gl_hbox - MENU_THICKNESS) / gl_hchar;
+    gsx_mret(&addr, &buflen);
+    linelen = (LONG)((root->ob_width + 2*MENU_THICKNESS + 30) / 16) * 2 * gl_nplanes * gl_hchar;
+    lines = min(lines, buflen / linelen - 1);
+    lines = min(lines, WSM_LINES);
+
+    ws_info(&count, &mine, &front, &unused);
+    need = count + 5;                   /* the rest of the menu, and all workspaces */
+    for (num = 1; num < 10; num++)
+    {
+        w = ws_nth(num);
+        if (!w)
+            continue;
+        strcpy(text, "  Workspace 1");
+        text[12] = '0' + num;
+        if (w->ws_ocnt)                 /* a dialog is open there */
+            strcat(text, " !");
+        i = wsm_line(text, WSM_SHOW, num, NULL);
+        if (i && (w == ws))
+            wsm_tree[i].ob_state |= CHECKED;
+
+        /* its programs; the desktop is the workspace itself */
+        for (i = 0; i < totpds; i++)
+        {
+            p = pd_index(i);
+            if (!is_app(p) || (ws_of(p) != w) || (p == ws_desktop(w)))
+                continue;
+            if (need >= lines)
+                break;
+            need++;
+            text[0] = text[1] = ' ';
+            app_name(p, text + 2, WSM_WIDTH - 3);
+            wsm_line(text, WSM_SHOW, num, p);
+        }
+    }
+
+    i = wsm_line(dashes, WSM_NONE, 0, NULL);
+    wsm_tree[i].ob_state |= DISABLED;
+    i = wsm_line(_("  New workspace..."), WSM_NEW, 0, NULL);
+    if (!unused)
+        wsm_tree[i].ob_state |= DISABLED;
+    i = wsm_line(_("  Close workspace"), WSM_CLOSE, mine, NULL);
+    if (mine == 1)                      /* the first one stays */
+        wsm_tree[i].ob_state |= DISABLED;
+    i = wsm_line(dashes, WSM_NONE, 0, NULL);
+    wsm_tree[i].ob_state |= DISABLED;
+
+    strcpy(text, "  ");
+    wsm_number(text + 2, ws_freemem() / 1024);
+    strcat(text, _(" KB free"));
+    wsm_line(text, WSM_NONE, 0, NULL);
+
+    wsm_tree[wsm_n].ob_flags |= LASTOB;
+    root->ob_height = wsm_n * gl_hchar;
+}
+
+
+/*
+ *  The mouse is on our title: pull down the menu.  If the mouse goes to a title of the program the menu is
+ *  closed, and mn_do() comes next.
+ */
+void mn_wsdo(WSPICK *pick)
+{
+    OBJECT  *tree = gl_mntree;
+    GRECT   box;
+    MOBLK   leave, enter, other;
+    LONG    buparm = 0x00010101L;
+    WORD    rets[6], item = NIL, last = NIL;
+    WORD    title;
+    UWORD   which;
+    BOOL    down = FALSE;               /* the menu */
+    BOOL    done = FALSE;
+
+    pick->op = WSM_NONE;
+    rets[0] = xrat;
+    rets[1] = yrat;
+    wsm_layout(tree);                   /* (another workspace may have been here) */
+    ct_mouse(TRUE);
+
+    while (!done)
+    {
+        /* where are we? */
+        last = item;
+        item = NIL;
+        if (inside(rets[0], rets[1], &ws->ws_mtitle) && ws->ws_mtitle.g_w)
+        {
+            if (!down)
+            {
+                wsm_build();
+                do_chg(&wsm_title, ROOT, SELECTED, TRUE, TRUE, TRUE);
+                menu_sr(TRUE, wsm_tree, ROOT);
+                ob_draw(wsm_tree, ROOT, MAX_DEPTH);
+                ob_actxywh(wsm_tree, ROOT, &box);
+                down = TRUE;
+            }
+            rc_copy(&ws->ws_mtitle, &leave.m_gr);
+            leave.m_out = TRUE;
+        }
+        else if (down && inside(rets[0], rets[1], &box))
+        {
+            item = 1 + (rets[1] - box.g_y) / gl_hchar;
+            item = min(item, wsm_n);
+            ob_actxywh(wsm_tree, item, &leave.m_gr);
+            leave.m_out = TRUE;
+            if ((wsm_pick[item-1].op == WSM_NONE) || (wsm_tree[item].ob_state & DISABLED))
+                item = NIL;
+            buparm = (button & 0x0001) ? 0x00010100L : 0x00010101L;
+        }
+        else
+        {
+            title = ob_find(tree, THEACTIVE, 1, rets[0], rets[1]);
+            if (!down || ((title != NIL) && (title != THEACTIVE)))
+                break;
+            /* outside: the menu stays until there is a click */
+            rc_copy(&box, &leave.m_gr);
+            leave.m_out = FALSE;
+        }
+        if (item != last)
+        {
+            if (last != NIL)
+                do_chg(wsm_tree, last, SELECTED, FALSE, TRUE, TRUE);
+            if (item != NIL)
+                do_chg(wsm_tree, item, SELECTED, TRUE, TRUE, TRUE);
+        }
+
+        which = MU_BUTTON | MU_M1;
+        if (down)
+        {
+            /* back to the title, or to one of the program */
+            if (!leave.m_out || !inside(rets[0], rets[1], &ws->ws_mtitle))
+            {
+                rc_copy(&ws->ws_mtitle, &enter.m_gr);
+                enter.m_out = FALSE;
+                which |= MU_M2;
+            }
+            rect_change(tree, &other, THEACTIVE, FALSE);
+            if (!inside(rets[0], rets[1], &other.m_gr))
+                which |= MU_M3;
+        }
+        which = ev_multi(which, &leave, &enter, &other, 0x0L, buparm, NULL, rets);
+
+        if (which & MU_BUTTON)
+        {
+            if (inside(rets[0], rets[1], &ws->ws_mtitle))
+            {
+                buparm ^= 0x00000001;   /* held down as far as the item, or a click */
+                continue;
+            }
+            if (item != NIL)
+                *pick = wsm_pick[item-1];
+            done = TRUE;
+        }
+    }
+
+    if (down)
+    {
+        menu_sr(FALSE, wsm_tree, ROOT);
+        do_chg(&wsm_title, ROOT, SELECTED, FALSE, TRUE, TRUE);
+    }
+    ct_mouse(FALSE);
+}
+#endif
+
+
 WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
 {
     OBJECT  *tree, *p1tree, *smtree;
@@ -575,11 +915,18 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
             rect_change(tree, &p2mor, THEBAR, TRUE);
             main_rect = THEACTIVE;
             leave_flag = FALSE;
+#if CONF_WITH_WORKSPACES
+            mnu_flags |= wsm_wait(&p3mor);
+#endif
             break;
         case OUTSIDE_STATE:
             /* secondary wait for mouse to enter cur_menu */
             mnu_flags |= MU_M2;
             rect_change(mtree, &p2mor, cur_menu, FALSE);
+#if CONF_WITH_WORKSPACES
+            if (!smtree)
+                mnu_flags |= wsm_wait(&p3mor);
+#endif
             /* tertiary wait for mouse to enter submenu (if present) */
             if (smtree)
             {
@@ -655,6 +1002,10 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
          */
         if (ev_which & MU_BUTTON)
         {
+#if CONF_WITH_WORKSPACES
+            if (ws_leaving())       /* a click on the gadget */
+                break;
+#endif
             if (menu_state == START_STATE)
                 continue;
             if (menu_state != INTITLE_STATE)
@@ -663,6 +1014,17 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
         }
 
         /* do menus */
+
+#if CONF_WITH_WORKSPACES
+        /* on to the menu for workspaces: hctl_rect() sees where the mouse is */
+        if (!(ev_which & MU_BUTTON) && !smtree && mn_wshit(rets[0], rets[1]))
+        {
+            if (cur_item != NIL)
+                do_chg(mtree, cur_item, SELECTED, FALSE, FALSE, TRUE);
+            cur_item = NIL;
+            break;
+        }
+#endif
 
         /* save old values      */
         last_title = cur_title;
@@ -1022,6 +1384,15 @@ void mn_bar(OBJECT *tree, WORD showit)
         ob_actxywh(tree, THEACTIVE, &gl_ctwait.m_gr);
         gsx_sclip(&gl_rzero);
         ob_draw(tree, THEBAR, MAX_DEPTH);
+#if CONF_WITH_WORKSPACES
+        wsm_drawbar(tree);
+        /*
+         * wait for all of the bar from here on, but not for the gadget: we hold
+         * the screen as long as the mouse is there, and that is ws_button()'s
+         */
+        if (ws->ws_mcycle.g_w)
+            gl_ctwait.m_gr.g_w = ws->ws_mcycle.g_x - gl_ctwait.m_gr.g_x;
+#endif
         /* ensure the separator line is drawn in black in replace mode */
         gsx_attr(FALSE, MD_REPLACE, BLACK);
         gsx_cline(0, gl_hbox - 1, gl_width - 1, gl_hbox - 1);
@@ -1049,6 +1420,9 @@ void mn_bar(OBJECT *tree, WORD showit)
             return;
         }
         gl_mntree = NULL;
+#if CONF_WITH_WORKSPACES
+        ws->ws_mtitle.g_w = ws->ws_mcycle.g_w = 0;
+#endif
         if (fm_modal())
             ml_mnhold = NULL;
         rc_copy(&gl_rmenu, &gl_ctwait.m_gr);
@@ -1056,17 +1430,6 @@ void mn_bar(OBJECT *tree, WORD showit)
 
     /* make ctlmgr fix up the size of rect it's waiting for by sending fake key */
     post_keybd(ctl_pd->p_cda, 0x0000);
-}
-
-
-/* TRUE if p is in the current workspace */
-static BOOL here(AESPD *p)
-{
-#if CONF_WITH_WORKSPACES
-    return ws_of(p) == ws;
-#else
-    return TRUE;
-#endif
 }
 
 

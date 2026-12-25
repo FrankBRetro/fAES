@@ -40,6 +40,21 @@ void mn_init(void);
 AESPD *mn_deskapp(WORD *item, BOOL *isapp);
 void mn_switchto(AESPD *p);
 WORD mn_register(WORD pid, char *pstr);
+#if CONF_WITH_WORKSPACES
+/* what was chosen in the menu for workspaces */
+typedef struct
+{
+    WORD    op;                 /* WSM_xxx */
+    WORD    num;                /* the workspace, */
+    AESPD   *app;               /* ... a program in it, or NULL */
+} WSPICK;
+#define WSM_NONE    0
+#define WSM_SHOW    1
+#define WSM_NEW     2
+#define WSM_CLOSE   3
+BOOL mn_wshit(WORD x, WORD y);
+void mn_wsdo(WSPICK *pick);
+#endif
 void mn_getownid(AESPD **owner,WORD *id,WORD item);
 
 

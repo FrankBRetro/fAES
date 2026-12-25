@@ -76,6 +76,9 @@ typedef struct fdbstr
 } FDB;
 
 
+#if CONF_WITH_WORKSPACES
+#include "gemws.h"         /* all this is there for each workspace */
+#else
 extern WORD     gl_width;       /* screen width */
 extern WORD     gl_height;      /* screen height */
 
@@ -92,19 +95,19 @@ extern GRECT    gl_clip;        /* global clipping rectangle */
 
 extern WORD     gl_nplanes;     /* number of bit planes */
 extern WORD     gl_handle;      /* physical workstation handle */
-
-extern FDB      gl_src;
-extern FDB      gl_dst;
-
 extern WS       gl_ws;
-extern WORD     contrl[12];
-extern WORD     intin[128];
-extern WORD     ptsin[20];
-
 extern GRECT    gl_rscreen;     /* the entire screen */
 extern GRECT    gl_rfull;       /* the screen except the menu bar */
 extern GRECT    gl_rzero;       /* 0,0,0,0 */
 extern GRECT    gl_rcenter;     /* a box centered in the 'gl_rfull' area */
 extern GRECT    gl_rmenu;       /* the menu bar */
+#endif
+
+extern FDB      gl_src;
+extern FDB      gl_dst;
+
+extern WORD     contrl[12];
+extern WORD     intin[128];
+extern WORD     ptsin[20];
 
 #endif

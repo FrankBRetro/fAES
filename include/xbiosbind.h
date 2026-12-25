@@ -57,6 +57,7 @@
 #define Puntaes() xbios_v_v(39)
 #define Blitmode(a) xbios_w_w(64, a)
 #define EgetShift() xbios_w_v(81)
+#define EsetShift(a) xbios_w_w(80,a)
 #define EsetColor(a,b) xbios_w_ww(83,a,b)
 #define VsetMode(a) xbios_w_w(88,a)
 #define VgetMonitor() xbios_w_v(89)

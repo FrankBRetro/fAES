@@ -551,6 +551,42 @@ BOOL mint_owns(AESPD *p, WORD pid)
 }
 
 
+/*
+ * appl_find(): the AES's id of MiNT process 'id' or, if 'ours', the MiNT
+ * process of the one with our id.  -1 if there is none.  Processes that have
+ * called appl_exit() or not yet appl_init() do not count.
+ */
+WORD mint_find(WORD id, BOOL ours)
+{
+    WORD i;
+    AESPD *p;
+
+    if (!gl_mint)
+        return -1;
+    for (i = 0; i < totpds; i++)
+    {
+        if ((i >= curpid) && (i < gl_poolfirst))
+            continue;                   /* no such accessory */
+        p = pd_index(i);
+        if (i >= gl_poolfirst)
+        {
+            if ((p->p_mintpid < 0) || !(p->p_flags & (AP_OPEN | AP_ACC)))
+                continue;
+        }
+        if (ours ? (p->p_pid == id) : mint_owns(p, id))
+        {
+            if (!ours)
+                return p->p_pid;
+            if (i >= gl_poolfirst)
+                return p->p_mintpid;
+            return in_sm(p) ? sm_pid : carrier;
+        }
+    }
+
+    return -1;
+}
+
+
 /* remove p from a process list; TRUE if it was there */
 static BOOL unlink_pd(AESPD **root, AESPD *p)
 {
@@ -710,6 +746,8 @@ static AESPD *pool_alloc(WORD pid)
     p->p_qaddr = p->p_queue;
     p->p_qindex = 0;
     p->p_appdir[0] = '\0';
+    p->p_file[0] = '\0';
+    bzero(p->p_tail, sizeof(p->p_tail));
     p->p_searchnext = 0;
     p->p_term = 0;
     p->p_wake = 1;
@@ -932,6 +970,9 @@ BOOL mint_reap(void)
 #endif
 
     mint_late = FALSE;
+#if CONF_WITH_WORKSPACES
+    ws_vwks();
+#endif
 
     /* programs started by a process that no longer exists: no CH_EXIT */
     for (i = 0; i < NUM_CHILDREN; i++)
@@ -1112,6 +1153,11 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
     for (slot = 0; slot < NUM_CHILDREN; slot++)
         if (!children[slot].pid)
             break;
+    /* all of them taken: the end of one that nobody wants to hear about */
+    if (slot >= NUM_CHILDREN)
+        for (slot = 0; slot < NUM_CHILDREN; slot++)
+            if (children[slot].ended)
+                break;
     for (i = 0; (pool_free() == 0) && (i < 100); i++)
     {
         pool_check();
@@ -1152,6 +1198,9 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
         return 0;
     p_nameit(p, name);
     p_setappdir(p, path);
+    strlcpy(p->p_file, path + strlen(p->p_appdir), sizeof(p->p_file));
+    if (tail)
+        memcpy(p->p_tail, tail, min((UBYTE)tail[0] + 2, sizeof(p->p_tail)));
     if (isacc)
         p->p_flags |= AP_ACC;
 
@@ -1426,6 +1475,9 @@ LONG dos_exec(WORD mode, const char *pcspec, const char *pcmdln, const char *seg
     carrier = me;
     carrier_parent = -1;
     carrier_cur = p;
+#if CONF_WITH_WORKSPACES
+    ws_home(p);
+#endif
     make_current(p);
     p->p_mntree = NULL;         /* the program's menu bar has gone with it */
     p->p_title[0] = '\0';

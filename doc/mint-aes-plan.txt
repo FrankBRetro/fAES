@@ -501,25 +501,43 @@ With several of them (aes/gemws.c, needs SpriNT) each has a screen in memory,
 a palette and a screen manager of its own, so a dialog or BEG_UPDATE
 stops the programs of its own workspace only.  How it works is said at
 the start of gemws.c.  In short:
- - the kernel keeps _v_bas_ad for each process (GEMDOS 0x1f2), so the VDI in
-   the ROM draws for a hidden program into its own screen; no other VDI needed
+ - the kernel keeps _v_bas_ad for each process, so the VDI in the ROM draws for a
+   hidden program into its own screen; no other VDI needed
+ - each has a resolution of its own.  Which of the TOS's variables depend on
+   it the AES finds out by calling v_opnwk() twice, once in the resolution that
+   is shown and once in the new one, and comparing (learn() in gemws.c).
+   There are 20 to 40 words on an ST, up to 900 with more than 8 planes.  The
+   kernel exchanges them when a program of another workspace gets the
+   processor, and for the VBL and mouse interrupts (GEMDOS 0x1f4).  All
+   ROMs from TOS 1.04 to 4.04 can be used this way without knowing them.
  - calls for what there is only once (pointer, colours, mouse button) are
    taken care of in the AES's trap #2, ws_vdi()
- - the Desk menu lists the programs of all workspaces, those of others with
-   their number, and ! if a dialog is open there; choosing one goes there.
-   Control-Alternate-1 to 9 or -Tab changes, too, also while a dialog is open.
-   An accessory moves to where it is called, if it has no window open
- - the desktop has "New workspace" and "Close workspace" (Options menu), if
-   the AES can do it.  Closing sends AP_TERM; the workspace goes with its last
-   program.  The first one stays.
+ - at the right end of the menu bar, whoever's it is, there is a menu for them
+   (mn_wsdo() in gemmnlib.c): each workspace with its programs, ! if a dialog is
+   open there, "New workspace", "Close workspace" and the free memory.  The
+   gadget in the corner shows the next one, and so does Control-Alternate-Tab;
+   Control-Alternate-1 to 9 shows that one, also while a dialog is open.  If a
+   program's titles leave little room the title is the number only, or missing.
+   The Desk menu lists the programs of its own workspace, as in MultiTOS
+ - the desktop opens and closes them when the AES tells it to (message
+   0x5753), as that needs dialogs: the new one's resolution, for example.
+   Closing sends AP_TERM; the workspace goes with its last program.  The first
+   one stays.  An accessory moves to where it is called, if it has no window open
 For programs: appl_getinfo(0x5753) and shel_write(0x57), see SHW_WORKSPACE
 in include/aesdefs.h.
 Memory on a 4 MB STE: about 32 KB screen, 16 KB for the AES, and a desktop of
 about 100 KB if one is started there.
-Limits for now: all have the resolution of the first.  Programs that write to
-the hardware or to Physbase() draw on the one that is shown.  XBIOS
-Setpalette()/Setcolor() from a hidden program change what is shown.
-Not tried on a real machine.
+Getrez(), VsetMode(-1) and Physbase() tell a program about its own workspace,
+Setscreen() from a hidden one changes its logical screen only, and
+Setpalette(), Setcolor(), EsetPalette(), EsetColor() and VsetRGB() change
+the colours that it gets when it is shown.
+The control panel is one process: it moves to the workspace it is called from,
+and says in its title which one that is (WSO_FOLLOW, WSO_MOVE).  Colours and
+window colours are those of a workspace, the rest is for the machine.
+Limits: programs that write to the hardware draw on the one that is shown.
+An ST with a monochrome monitor has one resolution.  "Change resolution" is
+not possible while there are others.  Accessories, apart from ours, keep the size
+of characters that they had at the start.  Not tried on a real machine.
 
 Faults found by the stress test (tests/stress), all fixed:
  - wind_update() served those who wait last come, first served: with a few busy
@@ -545,9 +563,10 @@ the AES hands over the processor at the end of a call if others wait.
 
 Tests: tests/stress (STRESS.PRG: loads, kills, other people's programs,
 workspaces), tests/wspace (WSTEST.PRG).
-Still to do: a resolution for each workspace (needs a VDI that has its state
-for each of them), Setpalette()/Setcolor() for each, a program that only makes
-VDI calls still leaves little time to the others.
+Still to do: a program that only makes VDI calls leaves little time to the
+others; drawing with the CPU while another workspace has the blitter; the
+desktops should share their code in memory, and tell each other about
+changed files.
 
 Phase 6, first version (23 December 2026): the AES as a program, GEMAES.SYS.
 Build: make -f loadaes.mk UNIQUE=uk GEMAES.SYS.  Start: GEM=C:\GEM\GEMAES.SYS in
@@ -622,6 +641,19 @@ Phases (each ends with AESCONF and AESBENCH runs)
     memory report (make memreport) for the extra per-process RAM.
  6. Loadable build of the same AES for stock TOS + MiNT (GEM.SYS style).
 
+
+After phase 7, from use (25 December 2026):
+ - Virtual workstations of programs that ended without closing them:
+   ws_vwks() in aes/gemws.c, test in tests/vwk.
+ - appl_find() with an id of MiNT's or of ours instead of a name, and NULL:
+   STREX uses it, and it was a bus error.
+ - shel_read() returned the first program's name and tail to all.  Compared
+   with MultiTOS: the same now for all that shel_write() starts; for others
+   it is empty (MultiTOS: whatever was started last).
+ - A program that never reads its messages used up the places for CH_EXIT.
+ - The gadget for the next workspace: ws_button() has it before anybody
+   else, also while a dialog is open or a menu is down; the screen is not locked
+   any more while the mouse rests there.
 
 Open questions (to settle in phase 0/1)
 ----------------------------------------

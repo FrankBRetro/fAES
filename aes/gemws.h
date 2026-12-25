@@ -16,6 +16,7 @@
 #include "struct.h"
 #include "obdefs.h"
 #include "gemlib.h"
+#include "gsxdefs.h"
 
 /*
  * The AES code is there once, but everything that describes a screen is
@@ -32,6 +33,19 @@
  */
 typedef struct wspace WSPACE;
 
+#if CONF_WITH_WORKSPACES
+/* SpriNT's struct vscreen: see spr_vscreen() in its sched.c */
+typedef struct
+{
+    LONG    vs_base;            /* the screen */
+    ULONG   vs_devtab;          /* the largest x and y of the mouse */
+    UWORD   *vs_save;           /* the TOS's variables, while they are not there */
+    WORD    vs_rez;             /* what Getrez() and VsetMode(-1) return */
+    WORD    vs_mode;
+    void    *vs_pal;            /* the colour registers, while it is not shown */
+} VSCREEN;
+#endif
+
 struct wspace
 {
     WSPACE  *ws_next;
@@ -39,8 +53,7 @@ struct wspace
     BOOL    ws_used;            /* a program has been started in it */
 
     /* gemws.c: its screen, and what there is only one of in the machine */
-    LONG    ws_screen;
-    void    *ws_mem;
+    void    *ws_mem;            /* its screen, if it is our memory */
     WORD    ws_nhide;           /* the VDI's count for the mouse pointer */
     WORD    ws_ncolors;
     WORD    *ws_palette;        /* VDI values, 3 for each colour */
@@ -101,6 +114,48 @@ struct wspace
     OBJECT  ws_active[NUM_ELEM];
     WINDOW  ws_win[NUM_WIN];
     ORECT   ws_olist[NUM_ORECT];
+
+#if CONF_WITH_WORKSPACES
+    /* what depends on the resolution (gemgraf.c, gemgsxif.c...) */
+    WORD    ws_width;
+    WORD    ws_height;
+    WORD    ws_wchar;
+    WORD    ws_hchar;
+    WORD    ws_wschar;
+    WORD    ws_hschar;
+    WORD    ws_wbox;
+    WORD    ws_hbox;
+    GRECT   ws_clip;
+    WORD    ws_nplanes;
+    WORD    ws_handle;
+    GRECT   ws_rscreen;
+    GRECT   ws_rfull;
+    GRECT   ws_rzero;
+    GRECT   ws_rcenter;
+    GRECT   ws_rmenu;
+    WORD    ws_mode;
+    WORD    ws_tcolor;
+    WORD    ws_lcolor;
+    WORD    ws_fis;
+    WORD    ws_patt;
+    WORD    ws_font;
+    WORD    ws_wptschar;
+    WORD    ws_hptschar;
+    WORD    ws_wsptschar;
+    WORD    ws_hsptschar;
+    LONG    ws_mlen;
+    GRECT   ws_rfs;
+    WS      ws_vdi;             /* work_out[] of v_opnwk() */
+    FDB     ws_tmp;
+    WORD    ws_adjw, ws_adjh;
+    WORD    ws_tcol[NUM_ELEM], ws_bcol[NUM_ELEM];
+    WORD    ws_indcol, ws_actcol, ws_backcol;
+    WORD    ws_vmode;           /* Setscreen()'s or VsetMode()'s number */
+    GRECT   ws_mtitle;          /* its menu's title in the menu bar, */
+    GRECT   ws_mcycle;          /* and the gadget: g_w is 0 if there is no room */
+    WORD    ws_vwk;             /* ws_handle is one of ours to close */
+    VSCREEN ws_vs;              /* for SpriNT */
+#endif
 };
 
 #if CONF_WITH_WORKSPACES
@@ -142,6 +197,46 @@ extern WSPACE ws_only;          /* no pointer to follow: as fast as before */
 #define gl_awind    (ws->ws_active)
 #define gl_win      (ws->ws_win)
 
+#if CONF_WITH_WORKSPACES
+#define gl_width     (ws->ws_width)
+#define gl_height    (ws->ws_height)
+#define gl_wchar     (ws->ws_wchar)
+#define gl_hchar     (ws->ws_hchar)
+#define gl_wschar    (ws->ws_wschar)
+#define gl_hschar    (ws->ws_hschar)
+#define gl_wbox      (ws->ws_wbox)
+#define gl_hbox      (ws->ws_hbox)
+#define gl_clip      (ws->ws_clip)
+#define gl_nplanes   (ws->ws_nplanes)
+#define gl_handle    (ws->ws_handle)
+#define gl_rscreen   (ws->ws_rscreen)
+#define gl_rfull     (ws->ws_rfull)
+#define gl_rzero     (ws->ws_rzero)
+#define gl_rcenter   (ws->ws_rcenter)
+#define gl_rmenu     (ws->ws_rmenu)
+#define gl_mode      (ws->ws_mode)
+#define gl_tcolor    (ws->ws_tcolor)
+#define gl_lcolor    (ws->ws_lcolor)
+#define gl_fis       (ws->ws_fis)
+#define gl_patt      (ws->ws_patt)
+#define gl_font      (ws->ws_font)
+#define gl_wptschar  (ws->ws_wptschar)
+#define gl_hptschar  (ws->ws_hptschar)
+#define gl_wsptschar (ws->ws_wsptschar)
+#define gl_hsptschar (ws->ws_hsptschar)
+#define gl_mlen      (ws->ws_mlen)
+#define gl_rfs       (ws->ws_rfs)
+#define gl_ws       (ws->ws_vdi)
+#define gl_tmp      (ws->ws_tmp)
+#define adj_wbox    (ws->ws_adjw)
+#define adj_hbox    (ws->ws_adjh)
+#define gl_wtcolor  (ws->ws_tcol)
+#define gl_wbcolor  (ws->ws_bcol)
+#define indbutcol   (ws->ws_indcol)
+#define actbutcol   (ws->ws_actcol)
+#define backgrcol   (ws->ws_backcol)
+#endif
+
 /* the mouse button, as the programs of the current workspace see it */
 #define my_button   (ws_shown() ? button : 0)
 
@@ -158,7 +253,16 @@ BOOL ws_vdi(WORD **pb);                         /* called from gemdosif.S */
 BOOL ws_show(WSPACE *w);
 BOOL ws_key(WORD key, WORD shift);
 BOOL ws_service(void);
+void ws_vwks(void);
+void ws_home(AESPD *p);
 BOOL ws_waiting(void);
+BOOL ws_next(void);
+BOOL ws_leaving(void);
+void ws_menudone(void);
+BOOL ws_button(WORD new);
+LONG ws_freemem(void);
+AESPD *ws_desktop(WSPACE *w);
+#define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
 void ws_ended(WSPACE *w);
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail);
 #endif

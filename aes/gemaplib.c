@@ -110,12 +110,16 @@ WORD ap_find(char *pname)
 {
     AESPD  *p;
 
-    /*
-     * explicitly disallow a NULL filename pointer, since this has
-     * a special meaning for fpdnm()
-     */
+    /* AES 4: the caller; or not a name, but the id of a process */
     if (!pname)
-        return -1;
+        return rlr->p_pid;
+    switch (HIWORD((LONG)pname))
+    {
+    case 0xffff:                    /* MiNT's id: returns ours */
+        return mint_find((WORD)(LONG)pname, FALSE);
+    case 0xfffe:                    /* our id: returns MiNT's */
+        return mint_find((WORD)(LONG)pname, TRUE);
+    }
 
     p = fpdnm(pname, 0);
     return p ? p->p_pid : -1;

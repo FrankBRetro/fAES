@@ -11,5 +11,6 @@
 #define _DESKREZ_H
 
 int change_resolution(WORD *newres,WORD *newmode);
+WORD workspace_resolution(void);
 
 #endif  /* _DESKREZ_H */

@@ -76,10 +76,12 @@
 GLOBAL WORD  intout[45];
 GLOBAL WORD  ptsout[12];
 
+#if !CONF_WITH_WORKSPACES
 static FDB   gl_tmp;
+static LONG  gl_mlen;
+#endif
 static PFVOID old_mcode;
 static PFVOID old_bcode;
-static LONG  gl_mlen;
 static BOOL  gl_graphic;
 #define gl_bigbuf   (ws->ws_bigbuf)     /* for a menu too large for the buffer, or NULL */
 

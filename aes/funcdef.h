@@ -18,6 +18,8 @@
 
 #define OPEN_WORKSTATION        1
 #define CLOSE_WORKSTATION       2
+#define OPEN_VWORKSTATION       100
+#define CLOSE_VWORKSTATION      101
 #define CLEAR_WORKSTATION       3
 
 #define ESCAPE_FUNCTION         5

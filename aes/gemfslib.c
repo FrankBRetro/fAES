@@ -52,7 +52,9 @@
 #define MAX_FSPATH  126             /* the longest that MiNT takes */
 #define MAX_FSFILES 3000L           /* MiNT mode: don't take all the memory */
 
+#if !CONF_WITH_WORKSPACES
 static GRECT gl_rfs;
+#endif
 
 static const char gl_fsobj[4] = {FTITLE, FILEBOX, SCRLBAR, 0x0};
 

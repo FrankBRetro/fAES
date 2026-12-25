@@ -119,6 +119,7 @@ struct evb                  /* event block */
 #define AP_ACC      0x0040      /* MiNT mode: an accessory, with a process of its own */
 #define AP_LONGN    0x0020      /* MiNT mode: takes long file names (shel_write(9)) */
 #define AP_LOST     0x0080      /* MiNT mode: a redraw had no room in the queue (wm_lost()) */
+#define AP_FOLLOW   0x0100      /* workspaces: an accessory that moves with its window */
 #define AP_HADMENU  0x0010      /* MiNT mode: has shown a menu bar (mn_background()) */
 
 #define DESK_TITLELEN 24        /* longest name in the Desk menu, with the null */
@@ -169,6 +170,8 @@ struct aespd                /* process descriptor */
 #if CONF_WITH_WORKSPACES
         struct wspace *p_ws;    /* its workspace (gemws.h); NULL: the first one */
 #endif
+        char    p_file[34];         /* MiNT mode, for shel_read(): the name of the */
+        char    p_tail[128];            /* executable, and what it was started with */
         char    p_title[DESK_TITLELEN]; /* MiNT mode: its name in the Desk menu, set */
                                 /* with menu_register(), or empty: use p_name */
 };

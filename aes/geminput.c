@@ -64,7 +64,6 @@ static WORD     gl_bpend;       /* number of pending events desiring */
                                 /*  more than a single click         */
 
 /* Prototypes: */
-static void post_button(AESPD *pd, WORD new, WORD numclicks);
 static void post_mouse(AESPD *pd, WORD x, WORD y);
 
 
@@ -340,6 +339,16 @@ void bchange(LONG fdata)
     WORD i;
     AESPD *p;
 
+#if CONF_WITH_WORKSPACES
+    /*
+     * The gadget for the next workspace is looked at here, before anybody gets
+     * the click: it works while a program has the screen locked for a long
+     * time, and while a dialog is open.
+     */
+    if (ws_button(new))
+        return;
+#endif
+
     /* see if this button event causes an ownership change to or from ctrlmgr */
     if (!gl_ctmown && (new == MB_DOWN) && (button == 0))
         gl_mowner = chkown();
@@ -498,7 +507,7 @@ static void post_mouse(AESPD *pd, WORD x, WORD y)
  *  Routine to walk the list of button events and remove
  *  the ones that are satisfied
  */
-static void post_button(AESPD *pd, WORD new, WORD numclicks)
+void post_button(AESPD *pd, WORD new, WORD numclicks)
 {
     EVB     *e1, *e;
     UWORD   clicks;

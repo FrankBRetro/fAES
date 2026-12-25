@@ -187,6 +187,21 @@ static void set_colour(WORD n, WORD r, WORD g, WORD b)
     vdi(14, 0, 4);
 }
 
+/* what the hardware has for colour 2 */
+static WORD register2(void)
+{
+    long sp = Super(0L), vdo = 0, *jar = *(long **)0x5a0;
+    WORD v;
+
+    for (; jar && jar[0]; jar += 2)
+        if (jar[0] == 0x5f56444fL)
+            vdo = jar[1];
+    v = *(volatile WORD *)((vdo >> 16) == 3 ? 0xffff9808L : (vdo >> 16) == 2 ? 0xffff8404L : 0xffff8244L);
+    Super((void *)sp);
+    return v;
+}
+
+
 static WORD red_of(WORD n)
 {
     vintin[0] = n; vintin[1] = 0;
@@ -300,6 +315,10 @@ static int copy(WORD parent)
         case 4:                 /* colours */
             set_colour(1, 1000, 0, 0);
             r[0] = red_of(1);
+            break;
+        case 9:                 /* ... with the XBIOS */
+            Setcolor(2, 0x0123);
+            r[0] = register2();
             break;
         case 5:                 /* the pointer */
             vdi(123, 0, 0);
@@ -469,6 +488,15 @@ int main(int argc, char **argv)
         ask(id, 4, msg);
         sprintf(s, "red of colour 1 here %d before, %d after; there %d", before_red, red_of(1), msg[4]);
         line(red_of(1) == before_red && msg[4] > 900, "colours", s);
+
+        before_red = register2();
+        n = ask(id, 9, msg);
+        r[0] = register2();
+        wsdo(1, 2, NULL, NULL);
+        r[1] = register2();
+        wsdo(1, 1, NULL, NULL);
+        sprintf(s, "here %04x before, %04x after; there %04x; here again %04x", before_red & 0xffff, r[0] & 0xffff, r[1] & 0xffff, register2() & 0xffff);
+        line(n && r[0] == before_red && r[1] != before_red && register2() == before_red, "Setcolor", s);
 
         ask(id, 5, msg);
         wait_msg(msg, 3000L);       /* a picture now shows our pointer */

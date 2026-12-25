@@ -653,8 +653,11 @@ typedef struct mform
  */
 #define SHW_WORKSPACE 0x57
 #define WSO_OPEN    0                       /* returns its number or 0 */
+#define WSO_MODE    0x4000                  /* ... or this + resolution, for WSO_OPEN */
 #define WSO_SHOW    1
 #define WSO_CLOSE   2                       /* AP_TERM to its programs */
+#define WSO_MOVE    3                       /* the caller, without a window, goes there */
+#define WSO_FOLLOW  4                       /* accessories: see ws_write() */
 #define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */
 #define SHW_XDIR    0x0400                  /* LONG[3]: default directory */

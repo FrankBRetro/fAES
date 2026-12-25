@@ -140,7 +140,7 @@ static const WORD gl_3dflags[NUM_ELEM] =
 static const char empty_name[] = "";
 #endif
 
-#if CONF_WITH_WINDOW_COLOURS
+#if CONF_WITH_WINDOW_COLOURS && !CONF_WITH_WORKSPACES
 /*
  * default TEDINFO colour words for window gadgets
  */
@@ -168,7 +168,7 @@ static const TEDINFO gl_asamp =
 #define wind_msg    (ws->ws_windmsg)
 
 
-#if CONF_WITH_3D_OBJECTS
+#if CONF_WITH_3D_OBJECTS && !CONF_WITH_WORKSPACES
 /*
  * adjusted width & height of window elements
  */

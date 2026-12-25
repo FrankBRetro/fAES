@@ -244,6 +244,10 @@ _aestrap:
         jeq     look
         cmpi.w  #123,d2
         jeq     look
+        cmpi.w  #100,d2
+        jeq     look
+        cmpi.w  #101,d2
+        jeq     look
         cmpi.w  #2,_ws_watch
         jcs     to_vdi
 look:
@@ -259,6 +263,25 @@ to_vdi:
 #endif
         move.l  savetrap2,-(sp)
         rts
+
+#if CONF_WITH_WORKSPACES
+// void ws_romvdi(ULONG entry, VDIPB *pb): as trap #2, but for this handler
+        .globl  _ws_romvdi
+        .extern _ws_longframe
+_ws_romvdi:
+        move.l  4(sp),a0
+        move.l  8(sp),d1
+        movem.l d2-d7/a2-a6,-(sp)
+        tst.w   _ws_longframe
+        jeq     1f
+        move.w  #0x0088,-(sp)
+1:      pea     2f
+        move.w  sr,-(sp)
+        moveq   #0x73,d0
+        jmp     (a0)
+2:      movem.l (sp)+,d2-d7/a2-a6
+        rts
+#endif
 
 trapaes:
 #if CONF_DEBUG_AES_STACK
@@ -513,6 +536,8 @@ savesr:
 save_etv_critic:
         .ds.l    1      // save area for character-mode critical error vector
 
+        .globl  _savetrap2
+_savetrap2:
 savetrap2:
         .ds.l    1
 

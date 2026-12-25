@@ -40,6 +40,8 @@ UBYTE bootflags;                /* 0: nothing is to be skipped */
 int has_blitter;
 WORD bootdev;
 int has_videl;
+int has_tt_shifter;
+WORD ws_longframe;              /* gemdosif.S: 68010 and up */
 
 /* the cookie jar, or NULL */
 static struct cookie *jar;
@@ -63,12 +65,15 @@ static BOOL get_cookie(ULONG tag, ULONG *value)
 /* called from gem_main() */
 void aesprg_init(void)
 {
-    ULONG vdo = 0;
+    ULONG vdo = 0, cpu = 0;
 
     bootdev = *(volatile WORD *)0x446;     /* _bootdev; supervisor mode */
     jar = (struct cookie *)Setexc(0x5a0/4, (LONG)-1);
     get_cookie(COOKIE_VDO, &vdo);
     has_videl = (vdo >> 16) == 3;
+    has_tt_shifter = (vdo >> 16) == 2;
+    get_cookie(0x5f435055UL, &cpu);         /* _CPU */
+    ws_longframe = cpu != 0;
     /* TOS before 1.02 has no Blitmode(): it returns the opcode or 0 */
     has_blitter = (Blitmode(-1) & 2) ? 1 : 0;
 }

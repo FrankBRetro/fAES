@@ -34,6 +34,7 @@
 #include "rectfunc.h"
 
 
+#if !CONF_WITH_WORKSPACES     /* else: see gemws.h */
 GLOBAL WORD     gl_width;       /* screen width */
 GLOBAL WORD     gl_height;      /* screen height */
 
@@ -51,25 +52,28 @@ GLOBAL GRECT    gl_clip;        /* global clipping rectangle */
 GLOBAL WORD     gl_nplanes;     /* number of bit planes */
 GLOBAL WORD     gl_handle;      /* physical workstation handle */
 
-GLOBAL FDB      gl_src;
-GLOBAL FDB      gl_dst;
-
 GLOBAL WS       gl_ws;          /* work_out[] for physical workstation */
-GLOBAL WORD     contrl[12];
-GLOBAL WORD     intin[128];
-GLOBAL WORD     ptsin[20];
 
 GLOBAL GRECT    gl_rscreen;     /* the entire screen */
 GLOBAL GRECT    gl_rfull;       /* the screen except the menu bar */
 GLOBAL GRECT    gl_rzero;       /* 0,0,0,0 */
 GLOBAL GRECT    gl_rcenter;     /* a box centered in the 'gl_rfull' area */
 GLOBAL GRECT    gl_rmenu;       /* the menu bar */
+#endif
+
+GLOBAL FDB      gl_src;
+GLOBAL FDB      gl_dst;
+
+GLOBAL WORD     contrl[12];
+GLOBAL WORD     intin[128];
+GLOBAL WORD     ptsin[20];
 
 
 /*
  * the following are used to save the currently-set values for
  * various VDI attributes, in order to save unnecessary VDI calls
  */
+#if !CONF_WITH_WORKSPACES
 static WORD     gl_mode;        /* text writing mode (vswr_mode) */
 static WORD     gl_tcolor;      /* text colour (vst_color) */
 static WORD     gl_lcolor;      /* line colour (vsl_color) */
@@ -82,6 +86,7 @@ static WORD     gl_hptschar;    /* height of character (normal font) */
 
 static WORD     gl_wsptschar;   /* width of character (small font) */
 static WORD     gl_hsptschar;   /* height of character (small font) */
+#endif
 
 /*
  *  Character heights of the AES's normal and small fonts, as returned by

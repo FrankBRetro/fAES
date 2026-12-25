@@ -24,7 +24,9 @@ void ob_setxywh(OBJECT *tree, WORD obj, GRECT *pt);
 void ob_offset(OBJECT *tree, WORD obj, WORD *pxoff, WORD *pyoff);
 
 #if CONF_WITH_3D_OBJECTS
+#if !CONF_WITH_WORKSPACES
 extern WORD backgrcol;
+#endif
 
 void init_3d(void);
 WORD ob_sysvar(WORD mode, WORD which, WORD in1, WORD in2, WORD *out1, WORD *out2);

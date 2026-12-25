@@ -46,4 +46,6 @@ void cancel_button(LONG p);
 void amouse(EVB *e, LONG pmo);
 
 
+void post_button(AESPD *pd, WORD new, WORD numclicks);
+
 #endif

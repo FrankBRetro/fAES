@@ -749,6 +749,22 @@ void set_aes_background(UBYTE patcol)
 #endif
 
 
+#if CONF_WITH_BACKGROUNDS
+void aes_background(void)
+{
+    if (bgfound)        /* we found a 'Q' line */
+    {
+        WORD n = (gl_nplanes > 2) ? 2 : gl_nplanes-1;
+        set_aes_background(bg[n]&0xff);
+    }
+}
+#else
+void aes_background(void)
+{
+}
+#endif
+
+
 /*
  *  This function is called from accdesk_start (in gemstart.S) which
  *  is itself called from gem_main() below.
@@ -833,11 +849,7 @@ void run_accs_and_desktop(void)
      * set colour of root DESKTOP object: this affects the colour
      * background when a program is launched
      */
-    if (bgfound)        /* we found a 'Q' line */
-    {
-        WORD n = (gl_nplanes > 2) ? 2 : gl_nplanes-1;
-        set_aes_background(bg[n]&0xff);
-    }
+    aes_background();
 #endif
 
     wm_start();                     /* initialise window vars */

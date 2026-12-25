@@ -32,6 +32,8 @@
  */
 
 #include <osbind.h>
+#include <mint/cookie.h>
+#include <mint/falcon.h>
 #include <mintbind.h>
 #include <signal.h>
 #include <stdio.h>
@@ -471,9 +473,26 @@ static int windows(void)
     return n;
 }
 
+/* bytes free in all: the pieces, not only the largest */
 static long avail(void)
 {
-    return Mxalloc(-1L, 0) ;
+    static char b[4096];
+    char *q, *k;
+    long n = 0, sum = 0;
+    int fd = Fopen("U:\\KERN\\MEMMAP", 0);
+
+    if (fd < 0)
+        return Mxalloc(-1L, 0);
+    n = Fread(fd, sizeof(b) - 1L, b);
+    Fclose(fd);
+    b[n > 0 ? n : 0] = 0;
+    for (q = b; (q = strstr(q, "K free")) != NULL; q++)
+    {
+        for (k = q; k > b && k[-1] >= '0' && k[-1] <= '9'; k--)
+            ;
+        sum += atol(k);
+    }
+    return sum * 1024;
 }
 
 static void base83(const char *path, char *name)
@@ -640,6 +659,29 @@ static WORD wsdo(WORD op, WORD n, char *cmd, const char *args)
     return aes(121, 3, 1, 2);
 }
 
+/* what this monitor can show, by chance; 0: the resolution we have */
+static int any_mode(void)
+{
+    static const int tt[] = { 0, 1, 2, 4, 7 };
+    static const int bits[] = { 0x08, 0x09, 0x0a, 0x0b, 0x01, 0x02, 0x03, 0x04 };
+    long vdo = 0;
+    int now;
+
+    if (Getcookie(0x5f56444fL, &vdo) != C_FOUND)
+        vdo = 0;
+    if ((vdo >> 16) == 3)
+    {
+        now = VsetMode(-1);
+        return 0x4000 | (now & 0x30) | bits[rand() % 8] | ((rand() & 1) ? 0x100 : 0);
+    }
+    if ((vdo >> 16) == 2)
+        return 0x4000 | tt[rand() % 5];
+    if (Getrez() == 2)
+        return 0;
+    return 0x4000 | (rand() & 1);
+}
+
+
 static void test_spaces(int secs, int n)
 {
     static char s[200], arg[20];
@@ -674,7 +716,7 @@ static void test_spaces(int secs, int n)
             if (pid[k] > 0)
                 continue;
             sprintf(arg, "%d %d", no++, apid);
-            num[k] = wsdo(0, 0, "C:\\STRESS.PRG", arg);
+            num[k] = wsdo(0, any_mode(), "C:\\STRESS.PRG", arg);
             if (num[k] <= 0)
             {
                 bad++;

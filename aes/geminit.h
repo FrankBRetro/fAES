@@ -31,4 +31,6 @@ void set_mouse_to_arrow(void);
 void set_mouse_to_hourglass(void);
 void wait_for_accs(WORD bitmask);
 
+void aes_background(void);
+
 #endif

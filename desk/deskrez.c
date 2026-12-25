@@ -31,6 +31,7 @@
 #include "deskfun.h"
 #include "deskrez.h"
 #include "desksupp.h"
+#include "nls.h"
 
 #include "bdosbind.h"
 #include "xbiosbind.h"
@@ -84,6 +85,9 @@ static const WORD falconmode_from_button[] =        /*     VGA           RGB    
 
 #endif /* CONF_WITH_VIDEL */
 
+/* the dialog is for a new workspace: it may have the resolution we have */
+static BOOL for_workspace;
+
 /*
  *  change_st_rez(): change desktop ST resolution
  *  returns:    0   user cancelled change
@@ -91,6 +95,21 @@ static const WORD falconmode_from_button[] =        /*     VGA           RGB    
  */
 static int change_st_rez(WORD *newres)
 {
+#if CONF_DESK_STANDALONE
+    if (for_workspace)
+    {
+        WORD ret;
+
+        if (Getrez() == ST_HIGH)
+        {
+            *newres = ST_HIGH;
+            return 1;
+        }
+        ret = form_alert(Getrez() ? 1 : 2, (char *)_("[2][Resolution of the|new workspace:|1: 640 x 200, 4 colours|2: 320 x 200, 16 colours][  1  |  2  |Cancel]"));
+        *newres = 2 - ret;
+        return ret != 3;
+    }
+#endif
     if (fun_alert(1,STRESOL) != 1)
         return 0;
 
@@ -134,7 +153,7 @@ WORD oldres;
     i = inf_gindex(tree,TTREZSTL,NUM_TT_BUTTONS);
     if (i < 0)                  /* paranoia */
         return 0;
-    if (i == selected)          /* no change */
+    if ((i == selected) && !for_workspace)      /* no change */
         return 0;
 
     *newres = ttrez_from_button[i];
@@ -182,7 +201,7 @@ WORD mode, monitor;
      * if we're not compiling with 16-bit support in the VDI,
      * hide the Truecolor header text
      */
-#if !CONF_WITH_VDI_16BIT
+#if !CONF_WITH_VDI_16BIT && !CONF_DESK_STANDALONE     /* (that has the VDI of the ROM) */
     obj = tree + FREZTEXT;          /* this hides the "TC" header text */
     obj->ob_flags |= HIDETREE;
 #endif
@@ -194,7 +213,7 @@ WORD mode, monitor;
             if ((monitor == MON_VGA) && (mode&VIDEL_80COL))
                 obj->ob_flags |= HIDETREE;
             /* hide all TC modes if we're not compiling with 16-bit VDI */
-#if !CONF_WITH_VDI_16BIT
+#if !CONF_WITH_VDI_16BIT && !CONF_DESK_STANDALONE     /* (that has the VDI of the ROM) */
             obj->ob_flags |= HIDETREE;
 #endif
         }
@@ -212,14 +231,14 @@ WORD mode, monitor;
     i = inf_gindex(tree,FREZLIST,NUM_FALCON_BUTTONS);
     if (i < 0)                  /* paranoia */
         return 0;
-    if (i == selected)          /* no change */
+    if ((i == selected) && !for_workspace)      /* no change */
         return 0;
 
     mode = falconmode_from_button[i] | oldoptions;
     if (!(oldoptions&VIDEL_VGA))    /* if RGB mode, */
         mode ^= VIDEL_VERTICAL;     /* invert the bit returned */
 
-    if (Srealloc(-1L) < VgetSize(mode)) {
+    if (!for_workspace && (Srealloc(-1L) < VgetSize(mode))) {
         malloc_fail_alert();
         return 0;
     }
@@ -331,3 +350,27 @@ int change_resolution(WORD *newres,WORD *newmode)
 
     return change_st_rez(newres);
 }
+
+
+#if CONF_DESK_STANDALONE
+/*
+ *  workspace_resolution(): which resolution is a new workspace to have?
+ *
+ *  returns:    -1  user cancelled
+ *              else the resolution, on the Falcon the video mode
+ */
+WORD workspace_resolution(void)
+{
+    WORD newres = 0, newmode = 0, ret;
+
+    if (has_tt_shifter && (Getrez() == TT_HIGH))
+        return TT_HIGH;
+    for_workspace = TRUE;
+    ret = change_resolution(&newres, &newmode);
+    for_workspace = FALSE;
+    if (!ret)
+        return -1;
+
+    return has_videl ? newmode : newres;
+}
+#endif
