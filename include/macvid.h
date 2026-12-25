@@ -32,6 +32,7 @@
 #define MV_TRNFM        24
 #define MV_MOUSE        25
 #define MV_MOUSEOFF     26
+#define MV_POLY         27          /* returns 0 if it was not done */
 
 typedef struct {
     WORD width;

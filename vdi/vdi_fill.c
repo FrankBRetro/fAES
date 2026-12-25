@@ -441,6 +441,28 @@ void clc_flit(const VwkAttrib *attr, const VwkClip *clipper, const Point *point,
     int i;
     WORD y;                     /* current scan line */
 
+#if CONF_WITH_MACVID
+    if (MAC_DRAWS)
+    {
+        MACOP op;
+
+        mac_screen(&op);
+        op.mode = attr->wrt_mode;
+        op.x1 = attr->clip ? clipper->xmn_clip : 0;
+        op.y1 = end + 1;
+        op.x2 = attr->clip ? clipper->xmx_clip : 32767;
+        op.y2 = start;
+        op.fg = mac_pixel(CUR_WORK->ext, attr->color);
+        op.bg = mac_pixel(CUR_WORK->ext, 0);
+        op.src = attr->patptr;
+        op.mask = attr->patmsk;
+        op.extra = vectors;
+        op.aux = point;
+        if (macvid_op(MV_POLY, &op))
+            return;
+    }
+#endif
+
     for (y = start; y > end; y--) {
         /* Initialize the pointers and counters. */
         intersections = 0;  /* reset counter */
