@@ -491,6 +491,16 @@ static void do_key_repeat(void)
         return;
     }
 
+    /*
+     * If nobody has fetched the last one yet, do not add more: a program that
+     * is busy would get them all long after the key was let go
+     */
+    if (!mouse_packet[0] && (ikbdiorec.head != ikbdiorec.tail))
+    {
+        kb_ticks = kb_repeat;
+        return;
+    }
+
     /* Play the key click sound */
     if (conterm & 1)
         keyclick(kb_last.k.scancode);
