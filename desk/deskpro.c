@@ -70,6 +70,20 @@ static WORD tos_resolution(BOOL medium)
 #endif
 
 
+/* does the AES start this program alongside us? TOS programs only with TOSRUN */
+static BOOL runs_alongside(WORD isgraf)
+{
+    char *p = NULL;
+
+    if ((WORD)global[1] != -1)
+        return FALSE;
+    if (isgraf)
+        return TRUE;
+    shel_envrn((char *)&p, "TOSRUN=");
+    return p && *p;
+}
+
+
 static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
 {
     WORD ret;
@@ -101,11 +115,11 @@ static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
 #endif
     if (!ret)
         desk_busy_off();
-    else if (isgraf && ((WORD)global[1] == -1))
+    else if (runs_alongside(isgraf))
     {
         /*
          * a multitasking AES (AES 4.0 under MiNT: global[1] = -1) has
-         * started the GEM program already, alongside us: the desktop
+         * started the program already, alongside us: the desktop
          * keeps running (returning FALSE means "don't exit")
          */
         desk_busy_off();

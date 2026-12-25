@@ -967,14 +967,12 @@ WORD shel_find(char *ppath)
 */
 
 
-/* unused
 WORD shel_envrn(char *ppath, const char *psrch)
 {
     SH_PATH = (LONG)ppath;
     SH_SRCH = (LONG)psrch;
     return gem_if(AES_CTRL_CODE(SHEL_ENVRN, 0, 1, 2));
 }
-*/
 
 
 /* unused

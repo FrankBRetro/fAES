@@ -173,9 +173,9 @@ WORD shel_write(WORD doex, WORD isgr, WORD iscr, char *pcmd, char *ptail);
 WORD appl_getinfo(WORD type, WORD *out1, WORD *out2, WORD *out3, WORD *out4);
 WORD shel_get(void *pbuffer, WORD len);
 WORD shel_put(const void *pdata, WORD len);
+WORD shel_envrn(char *ppath, const char *psrch);
 /*
 WORD shel_find(char *ppath);
-WORD shel_envrn(char *ppath, const char *psrch);
 WORD shel_rdef(char *lpcmd, char *lpdir);
 */
 #if WITH_CLI
