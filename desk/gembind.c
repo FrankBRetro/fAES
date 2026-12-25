@@ -903,6 +903,21 @@ WORD rsrc_rcfix(RSHDR *hdr)
 */
 
 
+#if CONF_DESK_STANDALONE
+/* AES 4.0 and later */
+WORD appl_getinfo(WORD type, WORD *out1, WORD *out2, WORD *out3, WORD *out4)
+{
+    int_in[0] = type;
+    gem_if(AES_CTRL_CODE(130, 1, 5, 0));
+    *out1 = int_out[1];
+    *out2 = int_out[2];
+    *out3 = int_out[3];
+    *out4 = int_out[4];
+    return (WORD)RET_CODE;
+}
+#endif
+
+
 /*
  *  Shell Manager
  */

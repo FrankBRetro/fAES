@@ -16,10 +16,11 @@
 extern WORD  intout[];
 extern WORD  ptsout[];
 
-extern WORD  gl_moff;
+#include "gemws.h"
 
 void gsx_malloc(void);
 void gsx_mfree(void);
+LONG gsx_savesize(void);
 
 void gsx_mret(LONG *pmaddr, LONG *pmlen);
 void gsx_0code(WORD code);

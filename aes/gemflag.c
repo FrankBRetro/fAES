@@ -98,7 +98,19 @@ void amutex(EVB *e, LONG ls)
     if (tak_flag(sy))
         azombie(e, 0);
     else
-        evinsert(e, &sy->sy_wait);
+    {
+        /*
+         * behind those who wait already: unsync() takes the first, and
+         * with several busy programs the oldest would never get its turn
+         */
+        EVB *q = FAKE_EVB(&sy->sy_wait);
+
+        while (q->e_link)
+            q = q->e_link;
+        q->e_link = e;
+        e->e_pred = q;
+        e->e_link = NULL;
+    }
 }
 
 
@@ -127,6 +139,8 @@ void unsync(SPB *sy)
         {
             /* next off the wait list */
             sy->sy_wait = p->e_link;
+            if (p->e_link)      /* it may be cancelled (its program is killed) */
+                p->e_link->e_pred = p->e_pred;
             sy->sy_owner = p->e_pd;
             /* restart counting semaphore */
             sy->sy_tas = 1;

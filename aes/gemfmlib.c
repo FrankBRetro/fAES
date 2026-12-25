@@ -51,13 +51,11 @@
 
 
 /* Global variables: */
-WORD     ml_ocnt;    /* Needs to be 0 initially! */
 
 
 /* Local variables: */
-OBJECT          *ml_mnhold; /* the menu bar, while fm_own() has it off */
-static GRECT    ml_ctrl;
-static AESPD    *ml_pmown;
+#define ml_ctrl     (ws->ws_mlctrl)
+#define ml_pmown    (ws->ws_pmown)
 static char     alert_str[256]; /* must be long enough for longest alert in gem.rsc */
 
 /*

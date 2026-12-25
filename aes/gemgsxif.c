@@ -75,16 +75,13 @@
 
 GLOBAL WORD  intout[45];
 GLOBAL WORD  ptsout[12];
-GLOBAL WORD  gl_moff;                /* counting semaphore   */
-                                     /*  == 0 implies ON     */
-                                     /*  >  0 implies OFF    */
 
 static FDB   gl_tmp;
 static PFVOID old_mcode;
 static PFVOID old_bcode;
 static LONG  gl_mlen;
 static BOOL  gl_graphic;
-static void  *gl_bigbuf;     /* for a menu too large for the buffer, or NULL */
+#define gl_bigbuf   (ws->ws_bigbuf)     /* for a menu too large for the buffer, or NULL */
 
 
 /* Some local Prototypes: */
@@ -113,21 +110,31 @@ void gsx_malloc(void)
     ULONG   mlen;
 
     mlen = gsx_mcalc();                     /* need side effects now     */
-    gl_tmp.fd_addr = dos_alloc_anyram(mlen);
+    ws->ws_savebuf = dos_alloc_anyram(mlen);
 }
+
+
+
+#if CONF_WITH_WORKSPACES
+/* the size of that buffer, for another workspace */
+LONG gsx_savesize(void)
+{
+    return gl_mlen;
+}
+#endif
 
 
 
 void gsx_mfree(void)
 {
-    dos_free(gl_tmp.fd_addr);
+    dos_free(ws->ws_savebuf);
 }
 
 
 
 void gsx_mret(LONG *pmaddr, LONG *pmlen)
 {
-     *pmaddr = (LONG)gl_tmp.fd_addr;
+     *pmaddr = (LONG)ws->ws_savebuf;
      *pmlen = gl_mlen;
 }
 
@@ -326,7 +333,6 @@ static void bb_set(BOOL save, GRECT *r)
     WORD pxyarray[8], *pts1, *pts2;
     WORD sx, sy, sw, sh, oldsx;
     LONG            size;
-    void            *oldaddr;
 
     /* extract x/y/w/h from GRECT */
     r_get(r, &sx, &sy, &sw, &sh);
@@ -354,10 +360,8 @@ static void bb_set(BOOL save, GRECT *r)
     }
 
     gsx_fix_screen(&gl_src);
-    /* gl_tmp.fd_addr was set by gsx_malloc() */
-    oldaddr = gl_tmp.fd_addr;
-    if (gl_bigbuf)
-        gl_tmp.fd_addr = gl_bigbuf;
+    /* ws_savebuf was set by gsx_malloc() */
+    gl_tmp.fd_addr = gl_bigbuf ? gl_bigbuf : ws->ws_savebuf;
     gl_tmp.fd_stand = TRUE;
     gl_tmp.fd_wdwidth = sw / 16;
     gl_tmp.fd_w = sw;
@@ -391,7 +395,6 @@ static void bb_set(BOOL save, GRECT *r)
     vro_cpyfm(S_ONLY, pxyarray, psrc, pdst);
     gsx_mon();
 
-    gl_tmp.fd_addr = oldaddr;
     if (!save && gl_bigbuf)
     {
         dos_free(gl_bigbuf);

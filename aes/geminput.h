@@ -16,8 +16,7 @@
 extern WORD     button, xrat, yrat, kstate, mclick, mtrans;
 extern WORD     pr_button, pr_xrat, pr_yrat, pr_mclick;
 
-extern AESPD    *gl_mowner;
-extern AESPD    *ctl_pd;
+#include "gemws.h"
 
 extern WORD     gl_bclick;
 extern WORD     gl_bdesired;

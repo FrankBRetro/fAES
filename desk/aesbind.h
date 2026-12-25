@@ -170,6 +170,7 @@ WORD rsrc_obfix(OBJECT *tree, WORD obj);
  */
 /* WORD shel_read(char *pcmd, char *ptail); */
 WORD shel_write(WORD doex, WORD isgr, WORD iscr, char *pcmd, char *ptail);
+WORD appl_getinfo(WORD type, WORD *out1, WORD *out2, WORD *out3, WORD *out4);
 WORD shel_get(void *pbuffer, WORD len);
 WORD shel_put(const void *pdata, WORD len);
 /*

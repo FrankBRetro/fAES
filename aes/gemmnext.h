@@ -39,6 +39,7 @@ extern SMIB *gl_submenu;
 extern SMIB *gl_submenu_hwm;
 
 void mnext_init(void);
+void mn_detachall(void);
 WORD mn_attach(WORD flag, OBJECT *tree, WORD item, MENU *mdata);
 WORD mn_istart(WORD flag, OBJECT *tree, WORD menu, WORD start);
 WORD mn_popup(MENU *menu, WORD xpos, WORD ypos, MENU *mdata);

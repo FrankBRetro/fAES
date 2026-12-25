@@ -10,9 +10,7 @@
 #ifndef GEMCTRL_H
 #define GEMCTRL_H
 
-extern MOBLK    gl_ctwait;
-extern BOOL     gl_ctmown;
-extern WORD     appl_msg[8];
+#include "gemws.h"
 
 void ct_chgown(AESPD *mpd, GRECT *pr);
 void ct_mouse(WORD grabit);

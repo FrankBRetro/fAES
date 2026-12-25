@@ -1295,6 +1295,15 @@
 #endif
 
 /*
+ * Set CONF_WITH_WORKSPACES to 1 to include several screens (workspaces),
+ * each with its own windows, menu bar and programs (see aes/gemws.h).
+ * They need the SpriNT kernel.
+ */
+#ifndef CONF_WITH_WORKSPACES
+# define CONF_WITH_WORKSPACES 0
+#endif
+
+/*
  * Set CONF_WITH_MENU_EXTENSION to 1 to include AES support for
  * menu_popup(), menu_attach(), menu_istart(), menu_settings().
  *

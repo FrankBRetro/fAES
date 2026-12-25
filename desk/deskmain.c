@@ -372,6 +372,81 @@ static BOOL multitasking(void)
 #endif
 
 
+#if CONF_DESK_STANDALONE
+/*
+ *  An AES with workspaces (SpriNT with our AES): two items more in the Options
+ *  menu.  They are not in the resource, as with any other AES they make no
+ *  sense: the menu tree is copied, with them at its end.  Called before
+ *  rsrc_obfix(), so all coordinates are in characters.
+ */
+static WORD ws_open_item, ws_close_item;    /* object numbers, 0 if not there */
+static OBJECT *ws_menu;
+
+static BOOL has_workspaces(WORD *mine)
+{
+    WORD count, front, unused;
+
+    if (!multitasking() || ((UWORD)global[0] < 0x0400))
+        return FALSE;
+
+    return appl_getinfo(AI_WORKSPACE, &count, mine, &front, &unused) == 1;
+}
+
+static void add_workspace_items(void)
+{
+    OBJECT *old = desk_rs_trees[ADMENU], *tree;
+    WORD n, mine, box, i;
+
+    ws_open_item = ws_close_item = 0;
+    ws_menu = NULL;
+    if (!has_workspaces(&mine))
+        return;
+
+    for (n = 0; !(old[n].ob_flags & LASTOB); n++)
+        ;
+    n++;
+    tree = dos_alloc_anyram((n + 2) * sizeof(OBJECT));
+    if (!tree)
+        return;
+    memcpy(tree, old, n * sizeof(OBJECT));
+    tree[n-1].ob_flags &= ~LASTOB;
+
+    /* what comes below "Change resolution" moves down */
+    box = RESITEM;
+    do
+    {
+        box = tree[box].ob_next;
+        if (tree[box].ob_tail == NIL)
+            tree[box].ob_y += 2;
+    } while (tree[box].ob_tail == NIL);
+    tree[box].ob_height += 2;
+
+    for (i = 0; i < 2; i++)
+    {
+        tree[n+i] = tree[RESITEM];
+        tree[n+i].ob_y += 1 + i;
+    }
+    tree[n].ob_next = n + 1;
+    tree[RESITEM].ob_next = n;
+    tree[n].ob_spec = (LONG)_("  New workspace");
+    tree[n+1].ob_spec = (LONG)_("  Close workspace");
+    tree[n+1].ob_flags |= LASTOB;
+    ws_open_item = n;
+    if (mine > 1)                   /* the first one stays */
+        ws_close_item = n + 1;
+    else
+    {
+        tree[n].ob_next = tree[n+1].ob_next;
+        for (i = tree[n].ob_next; i != box; i = tree[i].ob_next)
+            tree[i].ob_y--;
+        tree[box].ob_height--;
+    }
+
+    desk_rs_trees[ADMENU] = ws_menu = tree;
+}
+#endif
+
+
 #define MAXBUSY 6               /* names in the alert below */
 
 /*
@@ -907,6 +982,28 @@ static WORD do_optnmenu(WORD item)
     rebld = FALSE;
 
     curr = win_isel(G.g_screen, G.g_croot, 0);
+
+#if CONF_DESK_STANDALONE
+    if (item && (item == ws_open_item))
+    {
+        /* another desktop, in a workspace of its own */
+        desk_busy_on();
+        ret = shel_write(SHW_WORKSPACE, WSO_OPEN, 0, NULL, NULL);
+        desk_busy_off();
+        if (!ret)
+            form_alert(1, (char *)_("[1][There is not enough memory|for another workspace.][  OK  ]"));
+        return FALSE;
+    }
+    if (item && (item == ws_close_item))
+    {
+        /* asks the programs in it to end, and us, with AP_TERM */
+        WORD mine;
+
+        if (has_workspaces(&mine) && !shel_write(SHW_WORKSPACE, WSO_CLOSE, mine, NULL, NULL))
+            still_running(-1);
+        return FALSE;
+    }
+#endif
 
     switch(item)
     {
@@ -1566,6 +1663,10 @@ static void cnx_get(void)
             pws->h_save = G.g_desk.g_h;
         }
 
+#if CONF_DESK_STANDALONE
+        if (ws_close_item)      /* not the first workspace: it starts without */
+            continue;
+#endif
         if (pws->pth_save[0])
         {
             WORD obid = obj_get_obid(pws->pth_save[0]);
@@ -1689,8 +1790,9 @@ static void adjust_menu(OBJECT *obj_array)
         OBJECT *item;
 
         /* find widest object under this menu heading */
-        for (k = dropbox->ob_head, item = OBJ(k); k <= dropbox->ob_tail; k++, item++)
+        for (k = dropbox->ob_head; k != j; k = item->ob_next)
         {
+            item = OBJ(k);
             int l = strlen((char *)item->ob_spec);
             if (m < l)
                 m = l;
@@ -1699,8 +1801,9 @@ static void adjust_menu(OBJECT *obj_array)
         dropbox->ob_x = (mbar->ob_x + title->ob_x) & 0x00ff;
 
         /* set up separator lines */
-        for (k = dropbox->ob_head, item = OBJ(k), m++; k <= dropbox->ob_tail; k++, item++)
+        for (k = dropbox->ob_head, m++; k != j; k = item->ob_next)
         {
+            item = OBJ(k);
             if (*(char *)(item->ob_spec) == '-')
                 item->ob_spec = (LONG)(separator+MAXLEN_SEPARATOR-m);
         }
@@ -1712,8 +1815,11 @@ static void adjust_menu(OBJECT *obj_array)
             m = (m-1) | ((CHAR_WIDTH-1)<<8);
         }
 
-        for (k = dropbox->ob_head, item = OBJ(k); k <= dropbox->ob_tail; k++, item++)
+        for (k = dropbox->ob_head; k != j; k = item->ob_next)
+        {
+            item = OBJ(k);
             item->ob_width = m;
+        }
         dropbox->ob_width = m;
 
         j = dropbox->ob_next;
@@ -1954,6 +2060,10 @@ static WORD desk_xlate_fix(void)
     /* translate strings in objects */
     xlate_obj_array(desk_rs_obj, RS_NOBS);
 
+#if CONF_DESK_STANDALONE
+    add_workspace_items();
+#endif
+
     /* copies menu item strings to RAM */
     if (copy_menu_items() < 0)
         return -1;
@@ -1981,6 +2091,15 @@ static WORD desk_xlate_fix(void)
     {
         rsrc_obfix(desk_rs_obj, i);
     }
+#if CONF_DESK_STANDALONE
+    if (ws_menu)
+        for (i = 0; ; i++)
+        {
+            rsrc_obfix(ws_menu, i);
+            if (ws_menu[i].ob_flags & LASTOB)
+                break;
+        }
+#endif
 
 #if CONF_WITH_3D_OBJECTS
     adjust_3d_positions();
@@ -2241,6 +2360,10 @@ BOOL deskmain(void)
         dos_free(G.g_atext);        /* the anode text buffer */
         dos_free(G.g_cnxsave);      /* the context save area */
         dos_free(desk_rs_obj);      /* the RAM copies of the Emudesk resource objects */
+#if CONF_DESK_STANDALONE
+        if (ws_menu)
+            dos_free(ws_menu);      /* the menu with items for workspaces */
+#endif
         dos_free(desk_rs_strings);  /* the RAM copies of the EmuDesk menu item strings */
         desk_busy_off();
         rc = FALSE;                 /* _deskstart will call us again immediately */
@@ -2248,8 +2371,16 @@ BOOL deskmain(void)
     else
 #endif
     {
-        cnx_put();
-        app_save(FALSE);
+#if CONF_DESK_STANDALONE
+        /* what is kept in memory is for the desktop of the first workspace */
+        WORD mine;
+
+        if (!has_workspaces(&mine) || (mine == 1))
+#endif
+        {
+            cnx_put();
+            app_save(FALSE);
+        }
         rc = TRUE;                  /* _deskstart will terminate the process */
     }
 

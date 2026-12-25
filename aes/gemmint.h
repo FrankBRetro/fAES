@@ -23,6 +23,7 @@
  */
 extern UWORD gl_mint;
 extern BOOL gl_sprint;
+extern BOOL mint_late;
 
 /*
  * MiNT version needed by the AES in MiNT mode: Psemaphore() needs 0.92.
@@ -56,7 +57,9 @@ WORD mint_poolsize(void);
 void mint_setaccs(WORD n);
 BOOL mint_accs_ready(UWORD bitmask);
 AESPD *mint_extpd(WORD i);
-void mint_grow(WORD me);
+BOOL mint_grow(WORD me);
+void mint_wakesm(void);
+void mint_forget(AESPD *p);
 
 /*
  * The AES lock: in MiNT mode, held by the process executing AES code.

@@ -465,9 +465,89 @@ background.  Compared with the AES of TOS 4.04, on its VDI: 256 colours are
 identical, Truecolor but for the lowest bit of green in white.
 
 Still to do: shel_read() gives the program that was started last, not each
-program its own; menu_attach()/menu_istart() are not tested; the title
-of an inactive window is grey here and black in MultiTOS.
+program its own; the title of an inactive window is grey here and black in MultiTOS.
 
+Compared with Atari's AES 4.1 (24 December 2026, tests/aesdeep): AESDEEP
+writes down what an AES answers to forms, alerts, objects, windows, menus,
+popups, events and the recorder, with a mouse and keyboard moved by the
+emulator (run.py).  atari4.txt is what Atari's answers; compare.py lists the
+differences we keep.  Changed after it, all as in Atari's:
+ - WM_UNTOPPED when another window is opened or topped, WM_ONTOP when the
+   window above has gone; before, WM_UNTOPPED came with the click, whether
+   or not the window was topped (MiNT mode, never waits: aq_post())
+ - wind_set(WF_BOTTOM), WF_BEVENT; wind_get(WF_OWNER) gives the real
+   neighbours; a slider can be at 0; what is not used is 0
+ - wind_find() on the menu bar: -1; evnt_multi(): no key, no clicks: 0
+ - menu_popup(): a disabled line cannot be chosen, and a click beside the
+   popup does not write in front of the tree any more
+ - file name fields (F) accept "-"
+menu_attach(ME_INQUIRE) ends the program on Atari's AES 4.1 and is not
+compared (letter q runs it).
+
+
+
+Phase 7 (24/25 December 2026): re-entrancy and workspaces
+---------------------------------------------------------
+
+What belongs to one screen is in one structure, WSPACE (aes/gemws.h): the
+windows, the menu bar, the owner of the mouse and the keyboard, the
+wind_update() lock, the state of an open dialog, the mouse pointer.  "ws" is
+the one of the running process, ws_front the one on the monitor.  The old
+names (gl_wtop, wind_spb...) are macros for its members.  Without
+CONF_WITH_WORKSPACES (the ROMs) there is one of them, not reached through a
+pointer; GEMAES.SYS has it switched on (loadaes.mk).
+
+With several of them (aes/gemws.c, needs SpriNT) each has a screen in memory,
+a palette and a screen manager of its own, so a dialog or BEG_UPDATE
+stops the programs of its own workspace only.  How it works is said at
+the start of gemws.c.  In short:
+ - the kernel keeps _v_bas_ad for each process (GEMDOS 0x1f2), so the VDI in
+   the ROM draws for a hidden program into its own screen; no other VDI needed
+ - calls for what there is only once (pointer, colours, mouse button) are
+   taken care of in the AES's trap #2, ws_vdi()
+ - the Desk menu lists the programs of all workspaces, those of others with
+   their number, and ! if a dialog is open there; choosing one goes there.
+   Control-Alternate-1 to 9 or -Tab changes, too, also while a dialog is open.
+   An accessory moves to where it is called, if it has no window open
+ - the desktop has "New workspace" and "Close workspace" (Options menu), if
+   the AES can do it.  Closing sends AP_TERM; the workspace goes with its last
+   program.  The first one stays.
+For programs: appl_getinfo(0x5753) and shel_write(0x57), see SHW_WORKSPACE
+in include/aesdefs.h.
+Memory on a 4 MB STE: about 32 KB screen, 16 KB for the AES, and a desktop of
+about 100 KB if one is started there.
+Limits for now: all have the resolution of the first.  Programs that write to
+the hardware or to Physbase() draw on the one that is shown.  XBIOS
+Setpalette()/Setcolor() from a hidden program change what is shown.
+Not tried on a real machine.
+
+Faults found by the stress test (tests/stress), all fixed:
+ - wind_update() served those who wait last come, first served: with a few busy
+   programs the first one never got its turn
+ - a program with a full message queue could lock up everybody: whoever
+   draws holds the screen while it waits to send WM_REDRAW, and the
+   program waits for the screen.  Redraws are never waited for now
+   (post_redraw(), wm_lost()), and are put together also in a full queue
+ - handing on the screen left a wrong pointer in the list of those who wait
+   (unsync()): it did harm when a waiting program was killed
+ - the end of a program could go unnoticed for its parent (no CH_EXIT), or
+   the message was lost if the queue was full; the same for AP_TERM
+ - a program killed while another one held the screen was cleaned up late or
+   not at all while the others were busy
+ - the table for menu_attach() belonged to the first program that used it and
+   went with it
+ - writing to a program that ends waited for ever
+ - the lock count of a killed program was inherited
+ - AESPDs are given back when programs have ended; they left the free memory
+   in pieces
+And in SpriNT: programs that keep waking each other left no time to the rest;
+the AES hands over the processor at the end of a call if others wait.
+
+Tests: tests/stress (STRESS.PRG: loads, kills, other people's programs,
+workspaces), tests/wspace (WSTEST.PRG).
+Still to do: a resolution for each workspace (needs a VDI that has its state
+for each of them), Setpalette()/Setcolor() for each, a program that only makes
+VDI calls still leaves little time to the others.
 
 Phase 6, first version (23 December 2026): the AES as a program, GEMAES.SYS.
 Build: make -f loadaes.mk UNIQUE=uk GEMAES.SYS.  Start: GEM=C:\GEM\GEMAES.SYS in

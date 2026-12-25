@@ -566,6 +566,8 @@ typedef struct mform
 #define WF_COLOR    18
 #define WF_DCOLOR   19
 #define WF_OWNER    20
+#define WF_BEVENT   24
+#define WF_BOTTOM   25
 
 /* request type: wind_calc() */
 #define WC_BORDER   0
@@ -644,6 +646,16 @@ typedef struct mform
 #define NM_APTERM   0x0001                  /*  understands AP_TERM */
 #define NM_LONGNAME 0x0100                  /*  fsel_input() may return long names: ours */
 #define SHW_AESMSG  10                      /* message to the AES */
+/*
+ * our own, for workspaces: only if appl_getinfo(AI_WORKSPACE) returns 1
+ * (how many there are, the caller's, the one shown, the next number or 0).
+ * shel_write(SHW_WORKSPACE, WSO_xxx, number, program, command line)
+ */
+#define SHW_WORKSPACE 0x57
+#define WSO_OPEN    0                       /* returns its number or 0 */
+#define WSO_SHOW    1
+#define WSO_CLOSE   2                       /* AP_TERM to its programs */
+#define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */
 #define SHW_XDIR    0x0400                  /* LONG[3]: default directory */
 #define SHW_XENV    0x0800                  /* LONG[4]: environment */

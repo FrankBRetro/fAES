@@ -33,7 +33,7 @@
 #define BOTTOM  3
 
 
-static ORECT *rul;
+#define rul (ws->ws_rul)
 static ORECT gl_mkrect;
 
 
@@ -44,8 +44,8 @@ void or_start(void)
     rul = NULL;
     for (i = 0; i < NUM_ORECT; i++)
     {
-        D.g_olist[i].o_link = rul;
-        rul = &D.g_olist[i];
+        ws->ws_olist[i].o_link = rul;
+        rul = &ws->ws_olist[i];
     }
 }
 
@@ -139,7 +139,7 @@ static void mkrect(OBJECT *tree, WORD wh)
     ORECT   *new;
     ORECT   *r, *p;
 
-    pwin = &D.w_win[wh];
+    pwin = &gl_win[wh];
 
     /* get the new rect that is used for breaking this windows rects */
     new = &gl_mkrect;
@@ -168,7 +168,7 @@ void newrect(OBJECT *tree, WORD wh)
     ORECT   *r, *new;
     ORECT   *r0;
 
-    pwin = &D.w_win[wh];
+    pwin = &gl_win[wh];
     r0 = pwin->w_rlist;
 
     /* dump rectangle list */

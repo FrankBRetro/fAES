@@ -33,6 +33,7 @@
 #include "gemfmlib.h"
 #include "gemevlib.h"
 #include "gemwmlib.h"
+#include "gemqueue.h"
 #include "gemmnlib.h"
 #include "gemmint.h"
 #include "gemgsxif.h"
@@ -50,7 +51,6 @@
  */
 #define DROP_SHADOW_SIZE    2   /* size of drop shadow on windows */
 
-GLOBAL WORD     gl_wtop;
 
 /*
  * MiNT mode, as in MultiTOS: the active program (the one whose menu bar is
@@ -58,15 +58,13 @@ GLOBAL WORD     gl_wtop;
  * then not active: gl_wtop is NIL, and that window is in w_idle.  Else
  * w_idle is NIL.
  */
-static WORD     w_idle;
-static BOOL     w_late;     /* wm_sleep(), wm_wake() during a dialog: not drawn yet */
-GLOBAL OBJECT   *gl_awind;
+#define w_late      (ws->ws_late)
 
-static OBJECT *gl_newdesk;      /* current desktop background pattern */
-static WORD gl_newroot;         /* current object within gl_newdesk   */
+#define gl_newdesk  (ws->ws_newdesk)
+#define gl_newroot  (ws->ws_newroot)
 
-static OBJECT W_TREE[NUM_WIN];
-static OBJECT W_ACTIVE[NUM_ELEM];
+#define W_TREE      (ws->ws_tree)
+#define W_ACTIVE    (ws->ws_active)
 
 
 static const WORD gl_watype[NUM_ELEM] =
@@ -150,8 +148,8 @@ static WORD gl_wtcolor[NUM_ELEM];   /* when window is topped */
 static WORD gl_wbcolor[NUM_ELEM];   /* when window is untopped */
 #endif
 
-static TEDINFO gl_aname;
-static TEDINFO gl_ainfo;
+#define gl_aname    (ws->ws_aname)
+#define gl_ainfo    (ws->ws_ainfo)
 
 /*
  * te_color defines for topped/untopped window names
@@ -167,9 +165,8 @@ static const TEDINFO gl_asamp =
     NULL, NULL, NULL, IBM, 0, TE_LEFT, UNTOPPED_COLOR, 0, 1, 80, 80
 };
 
-static WORD wind_msg[8];
+#define wind_msg    (ws->ws_windmsg)
 
-static OBJECT *gl_wtree;
 
 #if CONF_WITH_3D_OBJECTS
 /*
@@ -219,7 +216,7 @@ static void w_setup(AESPD *ppd, WORD w_handle, WORD kind)
     WORD i;
     MAYBE_UNUSED(i);
 
-    pwin = &D.w_win[w_handle];
+    pwin = &gl_win[w_handle];
     pwin->w_owner = ppd;
     pwin->w_flags = VF_INUSE;
     pwin->w_kind = kind;
@@ -242,7 +239,7 @@ static void w_setup(AESPD *ppd, WORD w_handle, WORD kind)
 static GRECT *w_getxptr(WORD which, WORD w_handle)
 {
     /* FIXME: Probably remove the GRECT typecasts in this function */
-    WINDOW *pwin = &D.w_win[w_handle];
+    WINDOW *pwin = &gl_win[w_handle];
 
     switch(which)
     {
@@ -309,7 +306,7 @@ static void do_walk(WORD wh, OBJECT *tree, WORD obj, WORD depth, GRECT *pc)
         pc = &gl_rfull;
 
     /* walk owner rectangle list */
-    for (po = D.w_win[wh].w_rlist; po; po = po->o_link)
+    for (po = gl_win[wh].w_rlist; po; po = po->o_link)
     {
         rc_copy(&po->o_gr, &t);
         /* intersect owner rectangle with clip rectangles */
@@ -337,7 +334,7 @@ void w_setactive(void)
 
     wh = w_top();
     w_getsize(WS_WORK, wh, &d);
-    ppd = D.w_win[wh].w_owner;
+    ppd = gl_win[wh].w_owner;
 
     if (w_idle != NIL)      /* the keyboard is the active program's, */
     {                       /* the mouse whoever's it is over        */
@@ -518,7 +515,7 @@ void w_bldactive(WORD w_handle)
     if (w_handle == NIL)
         return;
 
-    pw = &D.w_win[w_handle];
+    pw = &gl_win[w_handle];
 
     istop = (gl_wtop == w_handle);  /* set if it is on top */
     kind = pw->w_kind;              /* get the kind of window */
@@ -754,7 +751,7 @@ void w_bldactive(WORD w_handle)
     if (w_handle == NIL)
         return;
 
-    pw = &D.w_win[w_handle];
+    pw = &gl_win[w_handle];
 
     istop = (gl_wtop == w_handle);  /* set if it is on top */
     kind = pw->w_kind;              /* get the kind of window */
@@ -911,12 +908,59 @@ static WORD w_union(ORECT *po, GRECT *pt)
 }
 
 
+/*
+ * MiNT mode: send a redraw message without waiting.  We hold the screen,
+ * and the owner of the window may be waiting for it, with a full queue:
+ * the area is then kept until there is room (wm_lost()).
+ */
+static void post_redraw(AESPD *ppd, WORD wh, const GRECT *pt)
+{
+    WORD msg[8];
+    WINDOW *pwin = &gl_win[wh];
+
+    if (!ppd)
+        return;
+
+    msg[0] = WM_REDRAW;
+    msg[1] = rlr->p_pid;
+    msg[2] = 0;
+    msg[3] = wh;
+    rc_copy(pt, (GRECT *)&msg[4]);
+    if (aq_post(ppd, msg))
+        return;
+
+    if (pwin->w_lost.g_w)
+        rc_union(pt, &pwin->w_lost);
+    else
+        rc_copy(pt, &pwin->w_lost);
+    ppd->p_flags |= AP_LOST;
+}
+
+
+/* process p has read a message: send it what had no room */
+void wm_lost(AESPD *p)
+{
+    WORD wh;
+    GRECT t;
+
+    p->p_flags &= ~AP_LOST;
+    for (wh = 0; wh < NUM_WIN; wh++)
+    {
+        if ((gl_win[wh].w_owner != p) || !gl_win[wh].w_lost.g_w)
+            continue;
+        rc_copy(&gl_win[wh].w_lost, &t);
+        gl_win[wh].w_lost.g_w = 0;
+        post_redraw(p, wh, &t);
+    }
+}
+
+
 static void w_redraw(WORD w_handle, GRECT *pt)
 {
     GRECT   t, d;
     AESPD   *ppd;
 
-    ppd = D.w_win[w_handle].w_owner;
+    ppd = gl_win[w_handle].w_owner;
 
     /* make sure work rect and word rect intersect */
     rc_copy(pt, &t);
@@ -924,10 +968,14 @@ static void w_redraw(WORD w_handle, GRECT *pt)
     if (rc_intersect(&t, &d))
     {
         /* make sure window owns a rectangle */
-        if (w_union(D.w_win[w_handle].w_rlist, &d))
+        if (w_union(gl_win[w_handle].w_rlist, &d))
         {
             /* intersect redraw rect with union of owner rects */
-            if (rc_intersect(&d, &t))
+            if (!rc_intersect(&d, &t))
+                return;
+            if (gl_mint)
+                post_redraw(ppd, w_handle, &t);
+            else
                 ap_sendmsg(wind_msg, WM_REDRAW, ppd, w_handle, t.g_x, t.g_y, t.g_w, t.g_h);
         }
     }
@@ -1083,7 +1131,7 @@ WORD wm_highest(AESPD *p)
     WORD wh, best = NIL;
 
     for (wh = W_TREE[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = W_TREE[wh].ob_next)
-        if (D.w_win[wh].w_owner == p)
+        if (gl_win[wh].w_owner == p)
             best = wh;
 
     return best;
@@ -1160,7 +1208,7 @@ static void draw_change(WORD w_handle, GRECT *pt)
     BOOL    moved;
     WORD    oldtop, clrold, wasclr;
 
-    wasclr = !(D.w_win[w_handle].w_flags & VF_BROKEN);
+    wasclr = !(gl_win[w_handle].w_flags & VF_BROKEN);
 
     /* save old size */
     w_getsize(WS_CURR, w_handle, &c);
@@ -1169,7 +1217,7 @@ static void draw_change(WORD w_handle, GRECT *pt)
     /* set new sizes */
     w_setsize(WS_CURR, w_handle, pt);
     pw = w_getxptr(WS_WORK, w_handle);
-    wm_calc(WC_WORK, D.w_win[w_handle].w_kind,
+    wm_calc(WC_WORK, gl_win[w_handle].w_kind,
                 pt->g_x, pt->g_y, pt->g_w, pt->g_h,
                 &pw->g_x, &pw->g_y, &pw->g_w, &pw->g_h);
 
@@ -1179,7 +1227,7 @@ static void draw_change(WORD w_handle, GRECT *pt)
      * a wind_set(WF_CURRXYWH) is done for a window that has been
      * created but not yet opened.
      */
-    if ((D.w_win[w_handle].w_flags & VF_ISOPEN) == 0)
+    if ((gl_win[w_handle].w_flags & VF_ISOPEN) == 0)
         return;
 
     /* update rectangle lists */
@@ -1224,7 +1272,7 @@ static void draw_change(WORD w_handle, GRECT *pt)
             if (oldtop != NIL)
             {
                 w_cpwalk(oldtop, 0, MAX_DEPTH, TRUE);
-                clrold = !(D.w_win[oldtop].w_flags & VF_BROKEN);
+                clrold = !(gl_win[oldtop].w_flags & VF_BROKEN);
             }
             else
                 clrold = TRUE;
@@ -1367,12 +1415,12 @@ void wm_init(void)
     w_nilit(NUM_WIN, W_TREE);
     for (i = 0; i < NUM_WIN; i++)
     {
-        D.w_win[i].w_flags = 0x0;
-        D.w_win[i].w_rlist = NULL;
+        gl_win[i].w_flags = 0x0;
+        gl_win[i].w_rlist = NULL;
         W_TREE[i].ob_type = G_IBOX;
     }
     W_TREE[ROOT].ob_type = G_BOX;
-    tree = rs_trees[DESKTOP];
+    tree = ws_rsctree(DESKTOP);
     W_TREE[ROOT].ob_spec = tree->ob_spec;
 
     /* init window element objects */
@@ -1389,7 +1437,7 @@ void wm_init(void)
     W_ACTIVE[ROOT].ob_state = SHADOWED;
 
     /* init rectangle list */
-    D.w_win[0].w_rlist = po = get_orect();
+    gl_win[0].w_rlist = po = get_orect();
     po->o_link = NULL;
     rc_copy(&gl_rfull, &po->o_gr);
     w_setup(ppd, DESKWH, NONE);
@@ -1402,8 +1450,6 @@ void wm_init(void)
     gl_wtop = NIL;
     w_idle = NIL;
     w_late = FALSE;
-    gl_wtree = W_TREE;
-    gl_awind = W_ACTIVE;
     gl_newdesk = NULL;
 
     /* init tedinfo parts of title and info lines */
@@ -1477,7 +1523,7 @@ WORD wm_create(WORD kind, GRECT *pt)
 {
     WORD i;
 
-    for (i = 0; (i < NUM_WIN) && (D.w_win[i].w_flags & VF_INUSE); i++)
+    for (i = 0; (i < NUM_WIN) && (gl_win[i].w_flags & VF_INUSE); i++)
         ;
     if (i < NUM_WIN)
     {
@@ -1502,12 +1548,34 @@ static WINDOW *get_pwin(WORD w_handle)
     if ((w_handle < 0) || (w_handle >= NUM_WIN))
         return NULL;
 
-    pwin = &D.w_win[w_handle];
+    pwin = &gl_win[w_handle];
 
     if (!(pwin->w_flags & VF_INUSE))
         return NULL;
 
     return pwin;
+}
+
+
+/*
+ * MiNT mode, as Atari's AES 4: tell the owner of an open window that it
+ * is not on top any more because another one was opened or topped
+ * (WM_UNTOPPED), or that it is on top now because the one above it has
+ * gone (WM_ONTOP).  This must not wait: it is often the program's own
+ * window, and its message queue may be full.
+ */
+static void tell_top(WORD type, WORD wh)
+{
+    WORD msg[8];
+
+    if (!gl_mint || (wh == NIL) || !gl_win[wh].w_owner)
+        return;
+
+    memset(msg, 0, sizeof(msg));
+    msg[0] = type;
+    msg[1] = rlr->p_pid;
+    msg[3] = wh;
+    aq_post(gl_win[wh].w_owner, msg);
 }
 
 
@@ -1518,6 +1586,7 @@ BOOL wm_open(WORD w_handle, GRECT *pt)
 {
     WINDOW *pwin;
     GRECT   t;
+    WORD    oldtop;
 
     pwin = get_pwin(w_handle);
     if (!pwin)                      /* window doesn't exist */
@@ -1528,9 +1597,11 @@ BOOL wm_open(WORD w_handle, GRECT *pt)
     rc_copy(pt, &t);
     wm_update(BEG_UPDATE);
 
+    oldtop = gl_wtop;
     pwin->w_flags |= VF_ISOPEN;
     w_obadd(W_TREE, ROOT, w_handle);
     draw_change(w_handle, &t);
+    tell_top(WM_UNTOPPED, oldtop);
     w_setsize(WS_PREV, w_handle, pt);
 
     wm_update(END_UPDATE);
@@ -1546,7 +1617,7 @@ static BOOL other_app(WORD wh, AESPD *p)
 
     if (wh == NIL)
         return FALSE;
-    q = D.w_win[wh].w_owner;
+    q = gl_win[wh].w_owner;
 
     return q && (q != p) && q->p_mntree;
 }
@@ -1567,13 +1638,28 @@ static WORD window_below(WORD wh)
 }
 
 
+/* the open window above window 'wh', or NIL */
+static WORD window_above(WORD wh)
+{
+    WORD next;
+
+    if (wh == DESKWH)
+        return W_TREE[ROOT].ob_head;
+    if (!(gl_win[wh].w_flags & VF_ISOPEN))
+        return NIL;
+    next = W_TREE[wh].ob_next;
+
+    return (next == ROOT) ? NIL : next;
+}
+
+
 /*
  *  Closes a window from an open state
  */
 BOOL wm_close(WORD w_handle)
 {
     WINDOW *pwin;
-    WORD    next;
+    WORD    next, oldtop;
     GRECT   t;
 
     pwin = get_pwin(w_handle);
@@ -1608,8 +1694,11 @@ BOOL wm_close(WORD w_handle)
         }
     }
 
+    oldtop = gl_wtop;
     draw_change(w_handle, &t);
     pwin->w_flags &= ~VF_ISOPEN;
+    if (w_handle == oldtop)
+        tell_top(WM_ONTOP, gl_wtop);
 
     wm_update(END_UPDATE);
 
@@ -1638,6 +1727,7 @@ BOOL wm_delete(WORD w_handle)
     w_setsize(WS_WORK, w_handle, &gl_rfull);
     pwin->w_flags = 0;
     pwin->w_owner = NULL;
+    pwin->w_lost.g_w = 0;
 
     return TRUE;
 }
@@ -1669,6 +1759,7 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
     MAYBE_UNUSED(gadget);
 
     pwin = get_pwin(w_handle);
+    poutwds[0] = poutwds[1] = poutwds[2] = poutwds[3] = 0;
 
     switch(w_field)
     {
@@ -1713,7 +1804,7 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
 #if AES_VERSION >= 0x330
         if (gl_mint)    /* AES 4.0: and its owner, and the window below */
         {
-            poutwds[1] = D.w_win[poutwds[0]].w_owner->p_pid;
+            poutwds[1] = gl_win[poutwds[0]].w_owner->p_pid;
             poutwds[2] = (w_idle != NIL) ? w_idle : window_below(poutwds[0]);
         }
 #endif
@@ -1743,14 +1834,15 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
 #if AES_VERSION >= 0x330
     case WF_OWNER:
         poutwds[0] = pwin->w_owner->p_pid;
-        poutwds[1] = (pwin->w_flags & VF_ISOPEN) != 0;
-        /*
-         * TODO: currently returns top-most and bottom-most window.
-         * A full implementation should walk the entire object tree
-         * to find the window immediately above and below.
-         */
-        poutwds[2] = gl_wtop;
-        poutwds[3] = W_TREE[ROOT].ob_head;
+        poutwds[1] = (w_handle == DESKWH) || (pwin->w_flags & VF_ISOPEN);
+        poutwds[2] = window_above(w_handle);
+        poutwds[3] = window_below(w_handle);
+        break;
+    case WF_BEVENT:
+        poutwds[0] = (pwin->w_flags & VF_BEVENT) != 0;
+        break;
+    case WF_BOTTOM:
+        poutwds[0] = W_TREE[ROOT].ob_head;
         break;
 #endif
     default:
@@ -1770,6 +1862,7 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
 static void wm_mktop(WORD w_handle)
 {
     GRECT   t, p;
+    WORD    oldtop = gl_wtop;
 
     w_idle = NIL;
     ob_order(gl_wtree, w_handle, NIL);
@@ -1777,6 +1870,42 @@ static void wm_mktop(WORD w_handle)
     w_getsize(WS_CURR, w_handle, &t);
     draw_change(w_handle, &t);
     w_setsize(WS_PREV, w_handle, &p);
+    if (oldtop != w_handle)
+        tell_top(WM_UNTOPPED, oldtop);
+}
+
+
+/*
+ *  Put a window below all the others (WF_BOTTOM)
+ */
+static void wm_mkbottom(WORD w_handle)
+{
+    GRECT   t;
+    WORD    oldtop = gl_wtop;
+
+    if (W_TREE[ROOT].ob_head == w_handle)       /* already there */
+        return;
+
+    ob_order(gl_wtree, w_handle, 0);
+    everyobj(gl_wtree, ROOT, NIL, (EVERYOBJ_CALLBACK)newrect, 0, 0, MAX_DEPTH);
+
+    if (w_idle != NIL)                          /* no window is active */
+        w_idle = W_TREE[ROOT].ob_tail;
+    else
+        gl_wtop = W_TREE[ROOT].ob_tail;
+    if (gl_mint && (gl_wtop != oldtop))
+        mn_followtop();
+    w_setactive();
+
+    if (gl_wtop != oldtop)
+        w_cpwalk(gl_wtop, 0, MAX_DEPTH, TRUE);
+    w_getsize(WS_CURR, w_handle, &t);
+    t.g_w += DROP_SHADOW_SIZE;
+    t.g_h += DROP_SHADOW_SIZE;
+    w_update(DESKWH, &t, DESKWH, FALSE);
+
+    if (gl_wtop != oldtop)
+        tell_top(WM_ONTOP, gl_wtop);
 }
 
 
@@ -1815,8 +1944,8 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         FALLTHROUGH;
     case WF_HSLIDE:
     case WF_VSLIDE:
-        if (pinwds[0] < 1)
-            pinwds[0] = 1;
+        if (pinwds[0] < 0)
+            pinwds[0] = 0;
         else if (pinwds[0] > 1000)
             pinwds[0] = 1000;
     }
@@ -1847,6 +1976,16 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         {
             wm_mktop(w_handle);
         }
+        break;
+    case WF_BOTTOM:
+        if ((w_handle != DESKWH) && (pwin->w_flags & VF_ISOPEN))
+            wm_mkbottom(w_handle);
+        break;
+    case WF_BEVENT:
+        if (pinwds[0] & 1)
+            pwin->w_flags |= VF_BEVENT;
+        else
+            pwin->w_flags &= ~VF_BEVENT;
         break;
     case WF_NEWDESK:
         pwin->w_owner = rlr;
@@ -2051,9 +2190,9 @@ void wm_new(void)
     /* Delete windows: */
     for (wh = 1; wh < NUM_WIN; wh++)
     {
-        if (D.w_win[wh].w_flags & VF_ISOPEN)
+        if (gl_win[wh].w_flags & VF_ISOPEN)
             wm_close(wh);
-        if (D.w_win[wh].w_flags & VF_INUSE)
+        if (gl_win[wh].w_flags & VF_INUSE)
             wm_delete(wh);
     }
 }
@@ -2081,7 +2220,7 @@ void w_redraw_desktop(GRECT *pt)
     }
     else
     {
-        tree = rs_trees[DESKTOP];
+        tree = ws_rsctree(DESKTOP);
         root = ROOT;
     }
 

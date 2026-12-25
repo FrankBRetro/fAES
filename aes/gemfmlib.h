@@ -10,8 +10,7 @@
 #ifndef GEMFMLIB_H
 #define GEMFMLIB_H
 
-extern WORD   ml_ocnt;
-extern OBJECT *ml_mnhold;
+#include "gemws.h"
 
 BOOL fm_modal(void);
 void fm_setown(AESPD *p, const GRECT *pr);

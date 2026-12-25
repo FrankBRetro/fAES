@@ -26,6 +26,8 @@
 #include "gemdisp.h"
 #include "geminput.h"
 #include "gemaplib.h"
+#include "gemwmlib.h"
+#include "gemqueue.h"
 #include "gemevlib.h"
 
 
@@ -41,7 +43,7 @@ WORD    gl_ticktime;
  */
 static void ev_rets(WORD rets[])
 {
-    if (mtrans > 1)
+    if ((mtrans > 1) && ws_shown())
     {
         rets[0] = pr_xrat;
         rets[1] = pr_yrat;
@@ -51,10 +53,11 @@ static void ev_rets(WORD rets[])
     {
         rets[0] = xrat;
         rets[1] = yrat;
-        rets[2] = button;
+        rets[2] = my_button;
     }
-    rets[3] = kstate;
-    mtrans = 0;
+    rets[3] = ws_shown() ? kstate : 0;
+    if (ws_shown())
+        mtrans = 0;
 }
 
 
@@ -114,6 +117,10 @@ void ev_mesag(WORD *mebuff)
     }
 
     ap_rdwr(MU_MESAG, rlr, 16, mebuff);
+    if (rlr->p_flags & AP_LOST)
+        wm_lost(rlr);
+    if (rlr->p_term)
+        aq_term(rlr, rlr->p_term);
 }
 
 
@@ -173,6 +180,7 @@ WORD ev_multi(WORD flags, MOBLK *pmo1, MOBLK *pmo2, LONG tmcount,
     /* say nothing has happened yet */
     what = 0;
     which = 0;
+    prets[4] = prets[5] = 0;    /* no key, no clicks */
 
     /* do a pre-check for a keystroke & then clear out the forkq */
     chkkbd();
@@ -191,7 +199,7 @@ WORD ev_multi(WORD flags, MOBLK *pmo1, MOBLK *pmo2, LONG tmcount,
     }
 
     /* if we own the mouse then do quick chks */
-    if (rlr == gl_mowner)
+    if ((rlr == gl_mowner) && ws_shown())
     {
         /* quick check button */
         if (flags & MU_BUTTON)

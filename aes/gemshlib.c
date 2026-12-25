@@ -326,7 +326,7 @@ static void sd_finish(BOOL ok, WORD apid, WORD err)
 
 static WORD sd_start(WORD mode, WORD isgem, WORD isover)
 {
-    WORD i, msg[8];
+    WORD i, reason;
     AESPD *p;
     BOOL full;
 
@@ -361,9 +361,7 @@ static WORD sd_start(WORD mode, WORD isgem, WORD isover)
     sd.n = 0;
     sd.deadline = sd_ticks() + SD_TIMEOUT;
 
-    bzero(msg, sizeof(msg));
-    msg[0] = AP_TERM;
-    msg[5] = (mode == SHW_RESCHNG) ? AP_RESCHG : AP_TERM;
+    reason = (mode == SHW_RESCHNG) ? AP_RESCHG : AP_TERM;
     for (i = 0; i < totpds; i++)
     {
         p = pd_index(i);
@@ -376,11 +374,11 @@ static WORD sd_start(WORD mode, WORD isgem, WORD isover)
             sd.pid[sd.n] = p->p_mintpid;
             sd.pd[sd.n++] = p;
         }
-        aq_post(p, msg);
+        aq_term(p, reason);
     }
 
     full = (mode == SHW_RESCHNG) || (isgem == 2);
-    mn_acclose(full, msg[5]);
+    mn_acclose(full, reason);
 
     return 1;
 }
@@ -532,6 +530,11 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
             sd_finish(FALSE, rlr->p_pid, msg[1]);
         return 1;
 
+#if CONF_WITH_WORKSPACES
+    case SHW_WORKSPACE:
+        return ws_write(isgem, isover, pcmd, ptail);
+#endif
+
     case SHW_SHUTDOWN:
     case SHW_RESCHNG:
         return sd_start(mode, isgem, isover);
@@ -676,7 +679,7 @@ static void sh_draw(const char *lcmd, BOOL clear)
 {
     OBJECT *tree;
 
-    tree = rs_trees[DESKTOP];
+    tree = ws_rsctree(DESKTOP);
     gsx_sclip(&gl_rscreen);
 
     if (clear)
@@ -1022,8 +1025,6 @@ static void set_default_desktop(SHELL *psh)
  * of the current drive, then the AES PATH) and started with Pexec(),
  * so it only reaches the AES through trap #2.
  */
-#define DISK_DESKTOP    "EMUDESK.PRG"
-
 static WORD sh_run_disk_desktop(SHELL *psh)
 {
     char tail[2];

@@ -10,19 +10,17 @@
 #ifndef GEMINIT_H
 #define GEMINIT_H
 
+#include "gemws.h"
+
 #define DEF_DESKTOP "EMUDESK"   /* default desktop */
 
 extern char     *ad_envrn;
 
 extern MFORM    *mouse_cursor[];
 
-extern MFORM    gl_mouse;
-#if CONF_WITH_GRAF_MOUSE_EXTENSION
-extern MFORM    gl_prevmouse;
-#endif
-
 extern WORD     totpds;
 void ev_init(EVB evblist[], WORD cnt);
+BOOL ev_remove(EVB evblist[], WORD cnt);
 extern WORD     num_accs;
 
 extern THEGLO   D;

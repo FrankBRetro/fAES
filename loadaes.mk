@@ -20,7 +20,7 @@ AESPRG_SRC = gemstart.S $(filter-out gemstart.S,$(aes_src)) aesext.c
 AESPRG_OBJ = $(addprefix obj/aesprg/,$(patsubst %.c,%.o,$(patsubst %.S,%.o,$(AESPRG_SRC) $(AESPRG_UTIL_SRC)))) \
              obj/aesprg/version.o
 AESPRG_CFLAGS = $(MULTILIBFLAGS) $(CFLAGS_COMPILE) $(INC) -Iaes -DWITH_AES=1 -DWITH_DESK=0 -DWITH_CLI=0 \
-                -DTARGET_1024 -DCONF_AES_LOADABLE=1
+                -DTARGET_1024 -DCONF_AES_LOADABLE=1 -DCONF_WITH_WORKSPACES=1
 
 GEMAES.SYS: $(AESPRG_OBJ)
 	$(LD) $(AESPRG_OBJ) -lgcc -Wl,-Map=gemaes.map -o $@ -s

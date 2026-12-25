@@ -43,7 +43,7 @@
 #define VALIDATE_A (VALIDATE_N+4)               /* 0..9 are omitted */
 #define VALIDATE_n "0..9a..zA..Z \x80..\xff"
 #define VALIDATE_a (VALIDATE_n+4)               /* 0..9 are omitted */
-#define VALIDATE_F ":?*a..zA..Z0..9_\x80..\xff"
+#define VALIDATE_F ":?*a..zA..Z0..9_-\x80..\xff"
 #define VALIDATE_f (VALIDATE_F+3)               /* :?* are omitted */
 #define VALIDATE_P ".?*a..zA..Z0..9_\\:\x80..\xff"
 #define VALIDATE_p (VALIDATE_P+3)               /* .?* are omitted */

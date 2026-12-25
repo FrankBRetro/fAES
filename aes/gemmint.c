@@ -65,10 +65,12 @@
 
 UWORD gl_mint;                  /* MiNT version, or 0 */
 BOOL  gl_sprint;                /* the kernel is SpriNT, with spr_sleep() */
+BOOL  mint_late;                /* mint_reap() had to leave a dead process for later */
 WORD  gl_poolfirst;             /* index of the first pool AESPD (= totpds without MiNT) */
 
 UDA   *gl_execuda;              /* UDA of the process calling dos_exec() */
 
+static volatile WORD *resched;  /* SpriNT: not 0: others are waiting for the processor */
 static WORD lock_depth;         /* nested aes_lock() calls by the owner */
 
 /*
@@ -93,6 +95,8 @@ typedef struct {
     WORD  parent;               /* MiNT pid of the shel_write() caller */
     AESPD *ppd;                 /* AESPD of the caller, gets CH_EXIT */
     WORD  apid;                 /* AES id given to the program */
+    BOOL  ended;                /* it has ended, the caller has not been told yet */
+    WORD  code;                 /* ... its exit code */
 } CHILD;
 
 #define NUM_CHILDREN    MINT_MAX_PDS
@@ -117,7 +121,9 @@ static WORD  sm_wake, carrier_wake;     /* see wake_flag() */
 
 /*
  * the pool's AESPDs after the first MINT_NUM_PDS, allocated by the screen
- * manager process, which lives as long as the AES (see mint_grow())
+ * manager process, which lives as long as the AES, and freed by it when
+ * programs have ended: they would leave the free memory in pieces (see
+ * mint_grow())
  */
 #define MINT_SPARE_PDS  2               /* keep this many free ones ready */
 static AESPROCESS *pool_ext[MINT_MAX_PDS-MINT_NUM_PDS];
@@ -290,6 +296,35 @@ static __inline__ void spr_wake(WORD *own)
 }
 
 
+/* SpriNT, 0x1f3: where it says that it wants to switch to another process */
+static __inline__ LONG spr_resched(void)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.w  #0x1f3,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #2,sp"
+         : "=r"(retval)
+         :
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
+static __inline__ void Syield(void)
+{
+    __asm__ volatile (
+        "move.w  #0xff,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #2,sp"
+         :
+         :
+         : "d0", "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+}
+
+
 /*
  * look up a cookie through the public interface
  */
@@ -326,6 +361,7 @@ void mint_init(void)
 
     gl_mint = 0;
     gl_sprint = FALSE;
+    resched = NULL;
     lock_depth = 0;
     num_ext = 0;
     acc_pds = 0;
@@ -358,7 +394,12 @@ void mint_init(void)
     /* an older SpriNT does not know the call: EINVFN */
     sm_wake = carrier_wake = 1;
     if (mint_cookie(COOKIE_SPRINT, &version) && (spr_sleep(NULL, NULL, -1, 0) >= 0))
+    {
+        LONG where = spr_resched();     /* an older one does not have it */
+
         gl_sprint = TRUE;
+        resched = (where > 0) ? (volatile WORD *)where : NULL;
+    }
 }
 
 
@@ -427,6 +468,8 @@ void aes_lock(void)
     rc = Psemaphore(SEM_LOCK, AES_SEMAPHORE, -1L);
     if (rc == -1L)
         lock_depth++;
+    else
+        lock_depth = 0;         /* the last owner may have been killed */
 }
 
 
@@ -534,6 +577,9 @@ static BOOL unlink_pd(AESPD **root, AESPD *p)
  */
 static void make_current(AESPD *p)
 {
+#if CONF_WITH_WORKSPACES
+    ws_use(ws_of(p));
+#endif
     if (rlr == p)
         return;
     if (!unlink_pd(&rlr, p))
@@ -565,17 +611,35 @@ static WORD pool_free(void)
 
 /*
  * called by the dispatcher before MiNT process 'me' sleeps: if it is the
- * screen manager's and few AESPDs are free, add some to the pool
+ * screen manager's and few AESPDs are free, add some to the pool.  Returns
+ * TRUE if an AES process may have become ready.
  */
-void mint_grow(WORD me)
+BOOL mint_grow(WORD me)
 {
     AESPROCESS *a;
     AESPD *p;
     WORD n;
 
-    if (!pool_low || (me != sm_pid))
-        return;
+    if (me != sm_pid)
+        return FALSE;
+#if CONF_WITH_WORKSPACES
+    if ((pool_low || ws_waiting()) && ws_service())
+        return TRUE;
+#endif
+    if (!pool_low)
+        return FALSE;
     pool_low = FALSE;
+
+    /* give back what is not needed any more, from the end */
+    while ((num_ext > 0) && (pool_free() > MINT_SPARE_PDS))
+    {
+        a = pool_ext[num_ext-1];
+        if ((a->a_pd.p_mintpid != -1) || !ev_remove(a->a_evb, EVBS_PER_PD))
+            break;
+        num_ext--;
+        totpds--;
+        dos_free(a);
+    }
 
     for (n = pool_free(); (n < MINT_SPARE_PDS) && (num_ext < MINT_MAX_PDS-MINT_NUM_PDS); n++)
     {
@@ -593,6 +657,8 @@ void mint_grow(WORD me)
         pool_ext[num_ext++] = a;
         totpds++;
     }
+
+    return FALSE;
 }
 
 
@@ -600,11 +666,16 @@ void mint_grow(WORD me)
  * an AESPD was taken from the pool, or none was free: have the screen
  * manager process look after it
  */
+void mint_wakesm(void)
+{
+    if (gl_sprint && (sm_pid >= 0) && !sm_wake)
+        spr_wake(&sm_wake);
+}
+
 static void pool_check(void)
 {
     pool_low = TRUE;
-    if (gl_sprint && (sm_pid >= 0) && !sm_wake)
-        spr_wake(&sm_wake);
+    mint_wakesm();
 }
 
 
@@ -640,6 +711,7 @@ static AESPD *pool_alloc(WORD pid)
     p->p_qindex = 0;
     p->p_appdir[0] = '\0';
     p->p_searchnext = 0;
+    p->p_term = 0;
     p->p_wake = 1;
     p->p_mntree = NULL;
     p->p_title[0] = '\0';
@@ -653,6 +725,9 @@ static AESPD *pool_alloc(WORD pid)
 
     p->p_mintpid = pid;
     p->p_pid = i;
+#if CONF_WITH_WORKSPACES
+    p->p_ws = ws;               /* mint_launch(), mint_trap_enter() */
+#endif
 
     return p;
 }
@@ -720,12 +795,18 @@ WORD mint_trap_enter(WORD opcode, AESPB *pb)
         }
         else if (!p)
         {
+#if CONF_WITH_WORKSPACES
+            ws = ws_caller();
+#endif
             /* none free: the screen manager is adding one, wait 1 s at most */
             for (i = 0; ((p = pool_alloc(pid)) == NULL) && (i < 100) && (sm_pid >= 0); i++)
             {
                 aes_unlock();
                 Fselect_sleep(SLEEP_MS);
                 aes_lock();
+#if CONF_WITH_WORKSPACES
+                ws = ws_caller();
+#endif
             }
             if (p)
                 mint_name(p, pid);
@@ -770,9 +851,20 @@ void mint_trap_exit(void)
         p->p_stat = 0;
         p->p_mintpid = -1;
         p->p_pid = 0x7fff;      /* not found by fpdnm(NULL, pid) */
+        pool_check();
+#if CONF_WITH_WORKSPACES
+        ws_ended(ws_of(p));
+#endif
     }
 
     aes_unlock();
+
+    /*
+     * supervisor code is not interrupted: a program that makes one AES call
+     * after the other would leave little time to the rest
+     */
+    if (resched && *resched)
+        Syield();
 }
 
 
@@ -835,6 +927,11 @@ BOOL mint_reap(void)
     AESPD *p, *head;
     WORD i;
     BOOL done = FALSE;
+#if CONF_WITH_WORKSPACES
+    WSPACE *mine = ws;
+#endif
+
+    mint_late = FALSE;
 
     /* programs started by a process that no longer exists: no CH_EXIT */
     for (i = 0; i < NUM_CHILDREN; i++)
@@ -850,8 +947,14 @@ BOOL mint_reap(void)
             continue;
         if (Pkill_null(p->p_mintpid) >= 0)
             continue;                   /* still running */
+#if CONF_WITH_WORKSPACES
+        ws_use(ws_of(p));
+#endif
         if (wind_spb.sy_tas && (wind_spb.sy_owner != p))
-            continue;                   /* try again later */
+        {
+            mint_late = TRUE;           /* try again with the next wait */
+            continue;
+        }
 
         p->p_mintpid = -2;              /* being cleaned up */
         head = rlr;
@@ -865,11 +968,34 @@ BOOL mint_reap(void)
         p->p_stat = 0;
         p->p_pid = 0x7fff;
         p->p_mintpid = -1;              /* free */
+        pool_check();
+#if CONF_WITH_WORKSPACES
+        ws_ended(ws_of(p));
+#endif
         done = TRUE;
     }
+#if CONF_WITH_WORKSPACES
+    ws_use(mine);
+#endif
 
     return done;
 }
+
+
+#if CONF_WITH_WORKSPACES
+/* AES process p, a screen manager, is to go: with dispatching off */
+void mint_forget(AESPD *p)
+{
+    AESPD *head = rlr;
+
+    rlr = p;
+    ap_cleanup(p);
+    rlr = head;
+    if (!unlink_pd(&rlr, p))
+        if (!unlink_pd(&drl, p))
+            unlink_pd(&nrl, p);
+}
+#endif
 
 
 /*
@@ -889,11 +1015,16 @@ BOOL mint_children(WORD me)
     {
         if (!c->pid || (c->parent != me))
             continue;
-        rc = Pwaitpid_nohang(c->pid);
-        if (rc == 0)
-            continue;                   /* still running */
-        if ((rc < 0) && (Pkill_null(c->pid) >= 0))
-            continue;                   /* not collectable here, still exists */
+        if (!c->ended)
+        {
+            rc = Pwaitpid_nohang(c->pid);
+            if (rc == 0)
+                continue;               /* still running */
+            if ((rc < 0) && (Pkill_null(c->pid) >= 0))
+                continue;               /* not collectable here, still exists */
+            c->ended = TRUE;
+            c->code = (rc > 0) ? (WORD)rc : 0;  /* exit code, if collected */
+        }
 
         if (c->ppd && mint_owns(c->ppd, me) && (c->ppd->p_flags & AP_OPEN))
         {
@@ -901,9 +1032,13 @@ BOOL mint_children(WORD me)
             msg[1] = 0;                 /* from the AES */
             msg[2] = 0;
             msg[3] = c->apid;
-            msg[4] = (rc > 0) ? (WORD)rc : 0;   /* exit code, if collected */
+            msg[4] = c->code;
             msg[5] = msg[6] = msg[7] = 0;
-            aq_post(c->ppd, msg);
+            if (!aq_post(c->ppd, msg))
+            {
+                mint_late = TRUE;       /* no room in its queue: later */
+                continue;
+            }
             done = TRUE;
         }
         c->pid = 0;
@@ -1024,6 +1159,7 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
     children[slot].parent = Pgetpid();
     children[slot].ppd = rlr;
     children[slot].apid = p->p_pid;
+    children[slot].ended = FALSE;
 
     return p->p_pid;
 }
@@ -1227,7 +1363,7 @@ BOOL mint_sleep(WORD me)
     }
 
     /* chkkbd() leaves the keys alone in these cases */
-    if (gl_play || (gl_mowner->p_cda->c_q.c_cnt >= KBD_SIZE))
+    if (gl_play || (ws_front->ws_mowner->p_cda->c_q.c_cnt >= KBD_SIZE))
         keys = -1;
     else
         keys = kstate & 0x000f;
@@ -1240,7 +1376,17 @@ BOOL mint_sleep(WORD me)
     relock(depth);
     indisp = 1;
 
-    return (why == 0) || (why & SPR_EV_EXIT);
+    /*
+     * This is said once.  Our child may have ended: look now, since we may
+     * have something to run when we return.  And somebody has to clean up.
+     */
+    if (why & SPR_EV_EXIT)
+    {
+        mint_children(me);
+        mint_late = TRUE;
+    }
+
+    return (why == 0);
 }
 
 

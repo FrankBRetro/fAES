@@ -37,6 +37,8 @@
 #include "gemasm.h"
 #include "rectfunc.h"
 #include "gemctrl.h"
+#include "gemqueue.h"
+#include "string.h"
 #include "gemmint.h"
 
 
@@ -46,16 +48,12 @@
 /*
  * Global variables
  */
-MOBLK   gl_ctwait;      /* MOBLK telling if menu bar is waiting */
                         /*  to be entered or exited by ctrl mgr */
-BOOL    gl_ctmown;
 
-WORD    appl_msg[8];
 
 /*
  * Local variables
  */
-static WORD gl_tmpmoff;
 
 /*
  * array used to convert from window object # to window message code
@@ -104,7 +102,7 @@ static void ct_msgup(WORD message, AESPD *owner, WORD wh, WORD m1, WORD m2, WORD
     /*
      * if close on a hotclose window, return immediately
      */
-    if ((message == WM_CLOSED) && (D.w_win[wh].w_kind & HOTCLOSE))
+    if ((message == WM_CLOSED) && (gl_win[wh].w_kind & HOTCLOSE))
     {
         button = 0;     /* we fake button up, otherwise a slow click will */
         return;         /*  cause us to stay in ctlmgr(), eating keys     */
@@ -127,7 +125,7 @@ static void ct_msgup(WORD message, AESPD *owner, WORD wh, WORD m1, WORD m2, WORD
  */
 static void handle_arrow_msg(WORD w_handle, WORD gadget)
 {
-    WINDOW *pwin = &D.w_win[w_handle];
+    WINDOW *pwin = &gl_win[w_handle];
     AESPD *p = pwin->w_owner;
     WORD action;
 
@@ -168,7 +166,7 @@ static void perform_untop(WORD wh)
         return;
 
     /* send msg, wait for button up */
-    ct_msgup(WM_UNTOPPED, D.w_win[wh].w_owner, wh, 0, 0, 0, 0);
+    ct_msgup(WM_UNTOPPED, gl_win[wh].w_owner, wh, 0, 0, 0, 0);
 
     for (i = 0; i < num_accs; i++)
         dsptch();
@@ -178,7 +176,7 @@ static void perform_untop(WORD wh)
 static void hctl_window(WORD w_handle, WORD mx, WORD my)
 {
     GRECT   t, f;
-    WINDOW  *pwin = &D.w_win[w_handle];
+    WINDOW  *pwin = &gl_win[w_handle];
     WORD    x, y, w, h;
     WORD    wm, hm;
     WORD    elev_x, elev_y;
@@ -191,7 +189,8 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
 
     if (w_handle != gl_wtop)
     {
-        perform_untop(gl_wtop);
+        if (!gl_mint)       /* else its owner is told when it happens */
+            perform_untop(gl_wtop);
         /*
          * went down on inactive window so tell owner to bring it to top
          */
@@ -335,11 +334,43 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
 }
 
 
+#if CONF_WITH_WORKSPACES
+/* show the workspace of program p, and p there if no dialog is in the way */
+static void go_there(AESPD *p)
+{
+    WSPACE *w = ws_of(p), *mine = ws;
+    WORD msg[8], wh;
+
+    while (button & 0x0001)
+        ct_wait();
+    if (!ws_show(w))
+        return;
+    ws_use(w);
+    if (!wind_spb.sy_tas)
+        mn_switchto(p);
+    wh = wm_highest(p);
+    ws_use(mine);
+
+    if (wh != NIL)
+    {
+        bzero(msg, sizeof(msg));
+        msg[0] = WM_TOPPED;
+        msg[1] = rlr->p_pid;
+        msg[3] = wh;
+        aq_post(p, msg);
+    }
+}
+#endif
+
+
 static void hctl_rect(void)
 {
     WORD    title, item;
     WORD    mesag;
     AESPD   *owner;
+#if CONF_WITH_WORKSPACES
+    WSPACE  *mesag_ws;
+#endif
 #if CONF_WITH_MENU_EXTENSION
     OBJECT *tree;
     WORD    treehi, treelo, parent;
@@ -364,6 +395,13 @@ static void hctl_rect(void)
                 {
                     /* MiNT mode, a running application: switch to it */
                     do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
+#if CONF_WITH_WORKSPACES
+                    if (owner && (ws_of(owner) != ws))
+                    {
+                        go_there(owner);
+                        return;
+                    }
+#endif
                     if (owner)
                     {
                         mn_switchto(owner);
@@ -379,9 +417,27 @@ static void hctl_rect(void)
                     return;
                 }
                 mn_getownid(&owner,&item,item); /* get accessory owner & menu id */
+#if CONF_WITH_WORKSPACES
+                /* it moves here, unless it has a window where it is */
+                if ((mesag_ws = ws_of(owner)) != ws)
+                {
+                    WSPACE *mine = ws;
+
+                    ws = mesag_ws;
+                    if (wm_highest(owner) == NIL)
+                        owner->p_ws = mine;
+                    ws = mine;
+                    if (owner->p_ws != mine)
+                    {
+                        do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
+                        go_there(owner);
+                        return;
+                    }
+                }
+#endif
                 do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
 
-                if (gl_wtop >= 0)
+                if (!gl_mint && (gl_wtop >= 0))
                     perform_untop(gl_wtop);
 
                 mesag = AC_OPEN;
@@ -466,12 +522,12 @@ void ct_mouse(WORD grabit)
  */
 static void hctl_desktop(void)
 {
-    AESPD *owner = D.w_win[0].w_owner;
+    AESPD *owner = gl_win[0].w_owner;
 
     if (!owner || !owner->p_mntree)
         return;
     mn_switchto(owner);
-    if ((owner == gl_mnppd) && (gl_wtop != NIL) && (D.w_win[gl_wtop].w_owner != owner))
+    if ((owner == gl_mnppd) && (gl_wtop != NIL) && (gl_win[gl_wtop].w_owner != owner))
         perform_untop(wm_sleep());
 }
 

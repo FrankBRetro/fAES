@@ -1,0 +1,299 @@
+global  version 0400 count -1
+getinfo  0: 1  6 1 0 0
+getinfo  1: 1  4 1 0 0
+getinfo  2: 1  3 16 1 1
+getinfo  3: 1  3 0 0 0
+getinfo  4: 0  0 0 0 0
+getinfo  5: 0  0 0 0 0
+getinfo  6: 0  0 0 0 0
+getinfo  7: 0  0 0 0 0
+getinfo  8: 0  0 0 0 0
+getinfo  9: 0  0 0 0 0
+getinfo 10: 0  0 0 0 0
+getinfo 11: 0  0 0 0 0
+getinfo 12: 0  0 0 0 0
+edit    type           returns 4 [abc] [] []
+edit    append         returns 4 [abcabc] [] []
+edit    backspace      returns 4 [ax] [] []
+edit    insert         returns 4 [axbc] [] []
+edit    delete         returns 4 [ac] [] []
+edit    escape         returns 4 [x] [] []
+edit    too long       returns 4 [aaaaabbc] [] []
+edit    insert in full returns 4 [abcdefgx] [] []
+edit    left at start  returns 4 [xabc] [] []
+edit    right at end   returns 4 [abcx] [] []
+edit    tab            returns 4 [] [123] []
+edit    digits only    returns 4 [] [123] []
+edit    template char  returns 4 [] [1 2 3] []
+edit    full date      returns 4 [] [112231] []
+edit    back over /    returns 4 [] [13] []
+edit    down and up    returns 4 [ax] [1] []
+edit    up at first    returns 4 [ax] [] []
+edit    tab at last    returns 4 [a] [] [X]
+edit    shift tab      returns 4 [a] [] [X]
+edit    dot            returns 4 [] [] [A       B]
+edit    dot, back      returns 4 [] [] [A      B]
+edit    name chars     returns 4 [] [] [AB-]
+edit    full name      returns 4 [] [] [AAAAAAAABC]
+edit    home           returns 4 [abcx] [] []
+edit    shift left     returns 4 [abc4x] [] []
+edit    shift home     returns 4 [abc7x] [] []
+edit    insert key     returns 4 [abcx] [] []
+edit    end: del, bs   returns 4 [ab] [] []
+edit    start: bs      returns 4 [abc] [] []
+edit    start field 0  returns 4 [abc] [] []
+oedit   init field 1: 1 pos 3
+oedit   end: 1 3
+oedit   init field 2: 1 pos 0
+oedit   end: 1 0
+oedit   init field 3: 1 pos 0
+oedit   end: 1 0
+oedit   key 1e61 at 3: 1 pos 4 [abca]
+oedit   key 3920 at 4: 1 pos 5 [abca ]
+oedit   key 0e08 at 5: 1 pos 4 [abca]
+oedit   key 4b00 at 4: 1 pos 3 [abca]
+oedit   key 4d00 at 3: 1 pos 4 [abca]
+oedit   key 537f at 4: 1 pos 4 [abca]
+oedit   key 011b at 4: 1 pos 0 []
+oedit   key 0f09 at 0: 1 pos 1 [	]
+formkb  field 1 key 1e61: 1 next 0 char 1e61 state 0
+formkb  field 1 key 1c0d: 0 next 4 char 0000 state 1
+formkb  field 1 key 720d: 0 next 4 char 0000 state 1
+formkb  field 1 key 0f09: 1 next 2 char 0000 state 0
+formkb  field 1 key 5000: 1 next 2 char 0000 state 0
+formkb  field 1 key 4800: 1 next 1 char 0000 state 0
+formkb  field 1 key 011b: 1 next 0 char 011b state 0
+formkb  field 1 key 6100: 1 next 0 char 6100 state 0
+formkb  field 1 key 6200: 1 next 0 char 6200 state 0
+formkb  field 2 key 1e61: 1 next 0 char 1e61 state 0
+formkb  field 2 key 1c0d: 0 next 4 char 0000 state 1
+formkb  field 2 key 720d: 0 next 4 char 0000 state 1
+formkb  field 2 key 0f09: 1 next 3 char 0000 state 0
+formkb  field 2 key 5000: 1 next 3 char 0000 state 0
+formkb  field 2 key 4800: 1 next 1 char 0000 state 0
+formkb  field 2 key 011b: 1 next 0 char 011b state 0
+formkb  field 2 key 6100: 1 next 0 char 6100 state 0
+formkb  field 2 key 6200: 1 next 0 char 6200 state 0
+formkb  field 3 key 1e61: 1 next 0 char 1e61 state 0
+formkb  field 3 key 1c0d: 0 next 4 char 0000 state 1
+formkb  field 3 key 720d: 0 next 4 char 0000 state 1
+formkb  field 3 key 0f09: 1 next 3 char 0000 state 0
+formkb  field 3 key 5000: 1 next 3 char 0000 state 0
+formkb  field 3 key 4800: 1 next 2 char 0000 state 0
+formkb  field 3 key 011b: 1 next 0 char 011b state 0
+formkb  field 3 key 6100: 1 next 0 char 6100 state 0
+formkb  field 3 key 6200: 1 next 0 char 6200 state 0
+formbt  exit button: 0 next 5 state 1
+formbt  touchexit, 1 click: 0 next 6 state 1
+formbt  touchexit, 2 clicks: 0 next 8006 state 0
+formbt  edit field: 1 next 2
+formbt  the box: 1 next 0
+formbt  disabled: 1 next 0 state 8
+mouse   radio, exit    returns 0005 states 010010
+mouse   check 3x, touch returns 0006 states 100101
+mouse   off and on     returns 0005 states 100010
+mouse   disabled, 2x   returns 0006 states 100001
+alert   return, def 1  1
+alert   return, def 2  2
+alert   return, def 3  3
+alert   enter, def 2   2
+alert   def 0, click B 2
+menubar inquire: 1
+menu    first            message 10 4 16 bar 15  title state 1
+menu    disabled         nothing 0 0 0 0 0  title state 0
+menu    beside it        nothing 0 0 0 0 0  title state 0
+menu    held down        message 10 4 19 bar 15  title state 1
+icheck  1 state 4
+icheck  1 state 0
+ienable 1 state 8
+ienable 1 state 0
+ienable title: 1 state 8
+ienable title: 1 state 0
+menuset 1: 200 10000 250 0 16
+attach  1
+attach  item: flags 0800 type 801c
+istart  set 1: 1
+istart  get: 1
+istart  set 2: 2
+istart  get: 2
+istart  set 3: 3
+istart  get: 3
+menu    sub-menu, two    message 10 4 2 sub 0  title state 1
+menu    its own item     message 10 4 18 bar 15  title state 1
+menu    back to first    nothing 0 0 0 0 0  title state 1
+attach  item: flags 0800 type 801c
+popup   first line     1 item 1 tree 1 menu 0 scroll 0 box 200 60
+popup   third line     1 item 3 tree 1 menu 0 scroll 0 box 200 60
+popup   disabled       0 item 0 tree 0 menu 0 scroll 0 box 200 60
+popup   starts at 5    1 item 6 tree 1 menu 0 scroll 0 box 200 48
+popup   beside it      0 item 0 tree 0 menu 0 scroll 0 box 200 60
+popup   off the right  1 item 2 tree 1 menu 0 scroll 0 box 600 60
+find    3
+find    depth 0: 0
+find    outside: -1
+find    hidden: 0
+offset  1: 194 56
+order   1
+order   0: -1 2 1
+order   1: 0 -1 -1
+order   2: 3 -1 -1
+order   3: 4 -1 -1
+order   4: 5 -1 -1
+order   5: 6 -1 -1
+order   6: 1 -1 -1
+order   1
+order   0: -1 6 1
+order   1: 0 -1 -1
+order   2: 3 -1 -1
+order   3: 4 -1 -1
+order   4: 5 -1 -1
+order   5: 1 -1 -1
+order   6: 2 -1 -1
+delete  1
+delete  0: -1 6 1
+delete  1: 0 -1 -1
+delete  2: 3 -1 -1
+delete  3: 5 -1 -1
+delete  4: 5 -1 -1
+delete  5: 1 -1 -1
+delete  6: 2 -1 -1
+add     1
+add     0: -1 6 1
+add     1: 0 -1 -1
+add     2: 3 4 4
+add     3: 5 -1 -1
+add     4: 2 -1 -1
+add     5: 1 -1 -1
+add     6: 2 -1 -1
+delete  the root: 1
+change  1 state 1
+change  the same: 1 state 1
+calc    kind 000 border: 1  99 49 202 82
+calc    kind 000 work:   1  101 51 198 78
+calc    kind 001 border: 1  99 35 202 96
+calc    kind 001 work:   1  101 65 198 64
+calc    kind 00b border: 1  99 35 202 96
+calc    kind 00b work:   1  101 65 198 64
+calc    kind fff border: 1  99 24 229 121
+calc    kind fff work:   1  101 76 171 39
+calc    kind 1c1 border: 1  99 35 229 96
+calc    kind 1c1 work:   1  101 65 171 64
+wind    desktop          get  4: 1  0 11 640 189
+wind    desktop          get  5: 1  -1 10 642 191
+wind    desktop          get  6: 1  -1 10 642 191
+wind    desktop          get  7: 1  0 11 640 189
+wind    desktop          get 20: 1  owner me open 1 above other below -1
+wind    no such window   get  4: 0  0 0 0 0
+wind    get 99: 0
+wind    open             get  4: 1  41 56 271 59
+wind    open             get  5: 1  40 30 300 100
+wind    open             get  6: 1  40 30 300 100
+wind    open             get  7: 1  40 30 300 100
+wind    open             get  8: 1  0 0 0 0
+wind    open             get  9: 1  0 0 0 0
+wind    open             get 15: 1  -1 0 0 0
+wind    open             get 16: 1  -1 0 0 0
+wind    open             get 20: 1  owner me open 1 above -1 below 0
+wind    open             get 24: 1  0 0 0 0
+wind    open             get 25: 1  A
+rects   open             some area 15989 within 41 56 312 115
+msgs    open             none
+wind    move: 1
+wind    moved            get  4: 1  61 66 221 49
+wind    moved            get  5: 1  60 40 250 90
+wind    moved            get  6: 1  40 30 300 100
+wind    moved again      get  6: 1  60 40 250 90
+msgs    moved            none
+wind    slide -5: set 1
+wind    slide            get  8: 1  -1 0 0 0
+wind    slide            get 16: 1  -1 0 0 0
+wind    slide 0: set 1
+wind    slide            get  8: 1  0 0 0 0
+wind    slide            get 16: 1  0 0 0 0
+wind    slide 500: set 1
+wind    slide            get  8: 1  500 0 0 0
+wind    slide            get 16: 1  500 0 0 0
+wind    slide 1200: set 1
+wind    slide            get  8: 1  1000 0 0 0
+wind    slide            get 16: 1  1000 0 0 0
+msgs    second opened    (30: A 0 0 0 0)
+wind    lower            get 20: 1  owner me open 1 above B below 0
+wind    upper            get 20: 1  owner me open 1 above -1 below A
+wind    set WF_BEVENT: 1
+wind    lower            get 24: 1  1 0 0 0
+wind    lower            get 24: 1  0 0 0 0
+wind    top              get 10: 1  B owner me below A
+wind    top              get 10: 1  B owner me below A
+rects   lower            some area 5831 within 81 76 200 125
+rects   upper            some area 16632 within 201 75 399 159
+find    upper 1
+find    lower 1
+find    desktop 0
+find    menu bar -1
+wind    to the bottom: 1
+wind    then on top: the first
+wind    then at the bottom: the second
+rects   first now        some area 10829 within 81 76 302 125
+rects   second now       some area 7855 within 201 75 399 159
+msgs    bottom           (31: A 0 0 0 0)
+wind    topped: the second
+msgs    topped           (30: A 0 0 0 0)
+rects   off the screen   some area 16632 within 581 175 779 259
+wind    off the screen   get  5: 1  580 160 200 100
+msgs    back             none
+close   1
+msgs    closed           (31: A 0 0 0 0)
+wind    closed           get  5: 1  0 0 0 0
+open    again 1
+wind    again            get  6: 1  200 60 200 100
+close   1
+delete  1
+close   a deleted one: 0
+delete  a deleted one: 0
+msgs    closer           (22: A 60 30 300 110)
+msgs    fuller           (23: A 60 30 300 110)
+msgs    arrow up         (24: A 2 0 0 0)
+msgs    arrow down       (24: A 3 0 0 0)
+msgs    arrow left       (24: A 6 0 0 0)
+msgs    arrow right      (24: A 7 0 0 0)
+msgs    page down        (24: A 1 0 0 0)
+msgs    page right       (24: A 5 0 0 0)
+msgs    slider           (26: A 1000 30 300 110)
+msgs    mover            (28: A 90 40 300 110)
+msgs    sizer            (27: A 60 30 329 121)
+msgs    sizer, tiny      (27: A 60 30 114 92)
+bevent  off: message 21 A
+bevent  on top: B
+bevent  on: button 0 0
+bevent  on top: B
+bevent  off again: message 21 A
+bevent  on top: B
+bevent  the top one: button 0 0
+bevent  on top: B
+windnew before: find 1
+windnew after: find 0
+windnew top 1
+windnew close an old one: 0
+windnew close the other: 0
+windnew a new one: 1
+multi   a key            01 at 300 100 button 0 keys 0 key 1e61 clicks 0
+multi   shift key        01 at 300 100 button 0 keys 2 key 1e41 clicks 0
+multi   F1               01 at 300 100 button 0 keys 0 key 3b00 clicks 0
+multi   a click          02 at 300 100 button 1 keys 0 key 0000 clicks 1
+multi   two clicks       02 at 300 100 button 1 keys 0 key 0000 clicks 1
+multi   held, 2 wanted   02 at 300 100 button 1 keys 0 key 0000 clicks 1
+multi   into rect 1      04 at 120 80 button 0 keys 0 key 0000 clicks 0
+multi   out of rect 2    08 at 220 120 button 0 keys 0 key 0000 clicks 0
+multi   only the timer   20 at 300 120 button 0 keys 0 key 0000 clicks 0
+multi   out, at once     08 at 300 120 button 0 keys 0 key 0000 clicks 0
+multi   not down (256)   02 at 300 120 button 0 keys 0 key 0000 clicks 1
+dclick  set 0: 0
+dclick  get: 0
+dclick  set 2: 2
+record  12, not more than asked for: 1
+record  event 3 value 1e610000
+record  event 1 value 00010001
+record  event 1 value 00000001
+record  event 3 value 1f730000
+record  event 3 value 1f730000
+DONE

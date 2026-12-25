@@ -328,7 +328,7 @@ WORD fm_alert(WORD defbut, char *palstr)
 #endif
 
     /* init tree pointer    */
-    tree = rs_trees[DIALERT];
+    tree = ws_rsctree(DIALERT);
 
 #if CONF_WITH_3D_OBJECTS
     color = (backgrcol < gl_ws.ws_ncolors) ? backgrcol : WHITE;

@@ -107,6 +107,11 @@ void forker(void)
     FPD *f;
     AESPD *oldrl;
     FPD g;
+#if CONF_WITH_WORKSPACES
+    WSPACE *mine = ws;
+
+    ws = ws_front;              /* the mouse and the keyboard are there */
+#endif
 
     oldrl = rlr;
     rlr = (AESPD *) -1;
@@ -156,6 +161,9 @@ void forker(void)
     }
 
     rlr = oldrl;
+#if CONF_WITH_WORKSPACES
+    ws = mine;
+#endif
 }
 
 
@@ -170,8 +178,12 @@ void chkkbd(void)
     achar = 0;
 
     /* only get a key if there's room in the buffer */
-    if (gl_mowner->p_cda->c_q.c_cnt < KBD_SIZE)
+    if (ws_front->ws_mowner->p_cda->c_q.c_cnt < KBD_SIZE)
         achar = gsx_char();     /* returns 0 if no key available */
+#if CONF_WITH_WORKSPACES
+    if (achar && ws_key(achar, kstat))
+        achar = 0;              /* it was to show another workspace */
+#endif
 
     if (achar || (kstat != kstate))
     {
@@ -257,6 +269,9 @@ void mint_dispatch(WORD me)
                 *pp = p->p_link;        /* move it to the head of rlr */
                 p->p_link = rlr;
                 rlr = p;
+#if CONF_WITH_WORKSPACES
+                ws_use(ws_of(p));
+#endif
                 switchto(p->p_uda);
             }
         }
@@ -265,7 +280,7 @@ void mint_dispatch(WORD me)
          * every few waits, or when the kernel says so (SpriNT), clean up
          * after processes that died
          */
-        if (housekeeping || (!gl_sprint && (++naps >= 8)))
+        if (housekeeping || mint_late || (!gl_sprint && (++naps >= 8)))
         {
             naps = 0;
             housekeeping = FALSE;
@@ -273,7 +288,8 @@ void mint_dispatch(WORD me)
                 continue;
         }
 
-        mint_grow(me);
+        if (mint_grow(me))
+            continue;
         housekeeping = mint_sleep(me);
     }
 }

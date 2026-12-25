@@ -33,6 +33,7 @@
 #include "gemmint.h"
 #include "geminit.h"
 #include "gemevlib.h"
+#include "rectfunc.h"
 #include "gemmnext.h"
 #include "gemmnlib.h"
 #include "gemoblib.h"
@@ -94,7 +95,7 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         pglobal->ap_version = gl_mint ? 0x0400 : AES_VERSION;  /* version number     */
         pglobal->ap_count = gl_mint ? -1 : 1;                  /* # concurrent procs */
         pglobal->ap_id = rlr->p_pid;
-        tree = rs_trees[DESKTOP];
+        tree = ws_rsctree(DESKTOP);
         pglobal->ap_private = tree[ROOT].ob_spec;
         pglobal->ap_planes = gl_nplanes;
         pglobal->ap_3resv = (LONG)&D;
@@ -365,6 +366,9 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         break;
     case WIND_FIND:
         ret = wm_find(WM_MX, WM_MY);
+        /* as Atari's AES 4: the menu bar is not part of the desktop */
+        if (gl_mint && (ret == DESKWH) && inside(WM_MX, WM_MY, &gl_rmenu))
+            ret = -1;
         break;
     case WIND_UPDATE:
         wm_update(WM_BEGUP);

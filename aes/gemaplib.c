@@ -31,6 +31,7 @@
 #include "gemgsxif.h"
 #include "gemwmlib.h"
 #include "gemmnlib.h"
+#include "gemmnext.h"
 #include "gemdosif.h"
 #include "gemasm.h"
 #include "gemdisp.h"
@@ -252,6 +253,10 @@ WORD ap_getinfo(WORD type, WORD *pout1, WORD *pout2, WORD *pout3, WORD *pout4)
         if (ap_cookie(COOKIE_AKP, &akp))
             *pout1 = (akp >> 8) & 0xff;
         return 1;
+#if CONF_WITH_WORKSPACES
+    case AI_WORKSPACE:      /* ours: see gemws.c */
+        return ws_info(pout1, pout2, pout3, pout4);
+#endif
     default:
         return 0;
     }
@@ -414,6 +419,7 @@ WORD ap_trecd(EVNTREC *pbuff,WORD length)
 void ap_cleanup(AESPD *p)
 {
     WORD wh;
+    EVB *e;
 
     acancel(0xffff);                    /* events not yet completed */
     while (p->p_evlist)                 /* events completed, not yet seen */
@@ -423,12 +429,15 @@ void ap_cleanup(AESPD *p)
 
     for (wh = 1; wh < NUM_WIN; wh++)
     {
-        if ((D.w_win[wh].w_flags & VF_INUSE) && (D.w_win[wh].w_owner == p))
+        if ((gl_win[wh].w_flags & VF_INUSE) && (gl_win[wh].w_owner == p))
             wm_delete(wh);              /* closes it first if open */
     }
 
     mn_handover(p);
     mn_unregister();
+#if CONF_WITH_MENU_EXTENSION
+    mn_detachall();
+#endif
     fm_gone(p);
 
     if (gl_mowner == p)
@@ -442,8 +451,18 @@ void ap_cleanup(AESPD *p)
     while (wind_spb.sy_owner == p)
         unsync(&wind_spb);
 
+    /* those who wait to send it a message: 0, it is not there */
+    while ((e = p->p_qnq) != NULL)
+    {
+        e->e_flag |= NOCANCEL;
+        p->p_qnq = e->e_link;
+        if (e->e_link)
+            e->e_link->e_pred = e->e_pred;
+        azombie(e, 0);
+    }
+
     p->p_qindex = 0;
-    p->p_flags &= ~AP_OPEN;
+    p->p_flags &= ~(AP_OPEN | AP_LOST);
 }
 
 

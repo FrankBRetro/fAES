@@ -41,6 +41,7 @@
 #include "aesvars.h"
 #include "gemdos.h"
 #include "gemlib.h"
+#include "gemmint.h"
 #include "gemevlib.h"
 #include "gemgrlib.h"
 #include "gemgsxif.h"
@@ -62,7 +63,7 @@ GLOBAL SMIB *gl_submenu_hwm;        /* high water mark of gl_submenu[] */
 #define SUBMENU_MARKER          0x03        /* right arrow */
 #define SUBMENU_MARKER_OFFSET   2           /* from end of string */
 
-static WORD keystate;
+#define keystate    (ws->ws_keystate)
 static void *blitsave;
 
 /*
@@ -107,6 +108,32 @@ void mnext_init(void)
     settings.delay = INIT_DELAY_VALUE;
     settings.speed = INIT_SPEED_VALUE;
     settings.height = clamp_height(INIT_HEIGHT_VALUE);
+
+    /*
+     * MiNT mode: the table is for all programs, so it must not belong to the
+     * first one that attaches a submenu, but to the process of the AES, now
+     */
+    if (gl_mint)
+    {
+        gl_submenu = dos_alloc_anyram(NUM_SMIBS*sizeof(SMIB));
+        if (gl_submenu)
+            bzero(gl_submenu, NUM_SMIBS*sizeof(SMIB));
+        gl_submenu_hwm = gl_submenu;
+    }
+}
+
+/* MiNT mode: the current process ends: forget its submenus */
+void mn_detachall(void)
+{
+    SMIB *submenu;
+
+    for (submenu = gl_submenu; submenu < gl_submenu_hwm; submenu++)
+        if (submenu->s_owner == rlr)
+        {
+            submenu->s_usage = 0;
+            submenu->s_tree = NULL;
+            submenu->s_owner = NULL;
+        }
 }
 
 /*
@@ -291,9 +318,14 @@ static WORD handle_popup(MENU *menu)
             break;
     }
 
+    /* beside the lines, or a disabled one: nothing chosen */
+    if ((obj < 0) || (obj == menu->mn_menu))
+        return -1;
+    if (tree[obj].ob_state & DISABLED)
+        return -1;
+
     /* deselect the selected object, for next time */
-    if (obj)
-        tree[obj].ob_state &= ~SELECTED;
+    tree[obj].ob_state &= ~SELECTED;
 
     return obj;
 }
@@ -516,6 +548,7 @@ static BOOL attach_submenu(OBJECT *tree, WORD item, MENU *mdata)
     /* update submenu array */
     submenu->s_usage++;
     submenu->s_tree = mdata->mn_tree;
+    submenu->s_owner = rlr;
     submenu->s_menu = mdata->mn_menu;
     submenu->s_start = mdata->mn_item;
 

@@ -17,8 +17,7 @@
 #define VGADGETS    (UPARROW | DNARROW | VSLIDE)        /* for vertical scroll bar */
 #define HGADGETS    (LFARROW | RTARROW | HSLIDE)        /* for horizontal scroll bar */
 
-extern WORD     gl_wtop;
-extern OBJECT   *gl_awind;
+#include "gemws.h"
 
 void w_getsize(WORD which, WORD w_handle, GRECT *pt);
 void w_drawdesk(GRECT *pc);
@@ -44,6 +43,7 @@ void wm_update(WORD beg_update);
 WORD wm_highest(AESPD *p);
 WORD wm_sleep(void);
 void wm_wake(void);
+void wm_lost(AESPD *p);
 void wm_catchup(void);
 void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
              WORD *px, WORD *py, WORD *pw, WORD *ph);

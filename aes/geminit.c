@@ -133,11 +133,6 @@ GLOBAL char     *ad_envrn;              /* initialized in GEMSTART      */
 
 GLOBAL MFORM    *mouse_cursor[NUM_MOUSE_CURSORS];
 
-GLOBAL MFORM    gl_mouse;
-#if CONF_WITH_GRAF_MOUSE_EXTENSION
-GLOBAL MFORM    gl_prevmouse;           /* previous AES  mouse form */
-#endif
-
 GLOBAL AESPD    *rlr, *drl, *nrl;
 GLOBAL EVB      *eul, *dlr, *zlr;
 
@@ -145,10 +140,14 @@ GLOBAL UBYTE    indisp;
 
 GLOBAL WORD     fpt, fph, fpcnt;                /* forkq tail, head,    */
                                                 /*   count              */
-GLOBAL SPB      wind_spb;
 GLOBAL WORD     curpid;
 
 GLOBAL THEGLO   D;
+
+/* what belongs to one screen, see gemws.h */
+#if !CONF_WITH_WORKSPACES
+GLOBAL WSPACE   ws_only;
+#endif
 
 
 
@@ -214,6 +213,57 @@ void ev_init(EVB evblist[], WORD cnt)
         evblist[i].e_nextp = eul;
         eul = &evblist[i];
     }
+}
+
+
+/*
+ * Take the 'cnt' event blocks of evblist out of use, so that their memory can
+ * be freed.  If a process waits with one of them, it gets another one instead.
+ * With dispatching off.  Returns FALSE if there are not enough others.
+ */
+#define IN_LIST(e)  (((e) >= evblist) && ((e) < evblist + cnt))
+
+BOOL ev_remove(EVB evblist[], WORD cnt)
+{
+    EVB *e, *f, **pe;
+    WORD others = 0, mine = 0;
+
+    for (e = eul; e; e = e->e_nextp)
+        if (IN_LIST(e))
+            mine++;
+        else
+            others++;
+    if (others < cnt - mine)
+        return FALSE;
+
+    for (pe = &eul; (e = *pe) != NULL; )
+    {
+        if (IN_LIST(e))
+        {
+            *pe = e->e_nextp;
+            e->e_pd = NULL;                 /* it was not in use */
+        }
+        else
+            pe = &e->e_nextp;
+    }
+
+    for (e = evblist; e < evblist + cnt; e++)
+    {
+        if (!e->e_pd)
+            continue;
+        f = eul;
+        eul = f->e_nextp;
+        *f = *e;
+        for (pe = &e->e_pd->p_evlist; *pe && (*pe != e); pe = &(*pe)->e_nextp)
+            ;
+        if (*pe)
+            *pe = f;
+        f->e_pred->e_link = f;              /* or the start of the list, see FAKE_EVB() */
+        if (f->e_link)
+            f->e_link->e_pred = f;
+    }
+
+    return TRUE;
 }
 
 
@@ -732,6 +782,9 @@ void run_accs_and_desktop(void)
     D.g_scrap[0] = dos_gdrv() + 'A';/* set up scrap dir path */
 
     gsx_init();                     /* do gsx open work station */
+#if CONF_WITH_WORKSPACES
+    ws_start();
+#endif
 
 #if CONF_WITH_MENU_EXTENSION
     mnext_init();                   /* initialise menu library extension variables */
@@ -809,6 +862,10 @@ void run_accs_and_desktop(void)
     disable_interrupts();
     gl_ticktime = gsx_tick(tiksav, &dummy);
     enable_interrupts();
+
+#if CONF_WITH_WORKSPACES
+    ws_stop();
+#endif
 
     /* close workstation    */
     gsx_wsclose();
@@ -905,6 +962,9 @@ void gem_main(void)
 
     mn_init();                      /* initialise variables for menu_register() */
 
+#if CONF_WITH_WORKSPACES
+    ws_init();
+#endif
     mint_init();                    /* detect MiNT (sets gl_mint) */
 
     num_accs = count_accs();        /* puts ACC names in acc[].name */
@@ -986,7 +1046,11 @@ void gem_main(void)
         rlr->p_msg.action = -1;
         rlr->p_mintpid = -1;
         rlr->p_searchnext = 0;
+        rlr->p_term = 0;
         rlr->p_mntree = NULL;
+#if CONF_WITH_WORKSPACES
+        rlr->p_ws = NULL;
+#endif
         rlr->p_title[0] = '\0';
     }
     curpid = 0;

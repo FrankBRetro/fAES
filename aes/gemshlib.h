@@ -16,6 +16,8 @@ extern WORD     gl_changerez;
 extern WORD     gl_nextrez;
 
 void sh_read(char *pcmd, char *ptail);
+#define DISK_DESKTOP    "EMUDESK.PRG"
+
 WORD sh_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *ptail);
 WORD sh_get(void *pbuffer, WORD len);
 

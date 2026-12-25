@@ -64,15 +64,13 @@
 
 #define SUBMENU_STATE   5   /* mouse position: inside submenu item */
 
-GLOBAL OBJECT   *gl_mntree;
-GLOBAL AESPD    *gl_mnppd;
 
 /*
  * MiNT mode: the active program, normally gl_mnppd.  A program that removes its
  * menu bar to set another one stays the active one in between, although
  * another program's menu bar is shown then.
  */
-static AESPD    *mn_active;
+#define mn_active   (ws->ws_mnactive)
 
 static AESPD    *desk_ppd[NUM_ACCS];
 static char     acc_title[NUM_ACCS][DESK_TITLELEN]; /* MiNT mode */
@@ -142,6 +140,10 @@ static void list_apps(WORD width, WORD room)
     AESPD   *p;
     char    *d, *s;
     WORD    i, n, len, count;
+#if CONF_WITH_WORKSPACES
+    WORD    num = 0;                /* first those of this workspace, then the others' */
+    WSPACE  *w;
+#endif
 
     if (width > DESK_TITLELEN-1)
         width = DESK_TITLELEN-1;
@@ -150,11 +152,24 @@ static void list_apps(WORD width, WORD room)
         if (is_app(pd_index(i)))
             count++;
 
-    for (i = 0, n = 0; (i < totpds) && (n < room); i++)
+    n = 0;
+#if CONF_WITH_WORKSPACES
+next_one:
+    if (num == ws->ws_num)
+        goto done_one;
+    w = num ? ws_nth(num) : ws;
+    if (!w)
+        goto done_one;
+#endif
+    for (i = 0; (i < totpds) && (n < room); i++)
     {
         p = pd_index(i);
         if (!is_app(p) || ((count > room) && (p == gl_mnppd)))
             continue;
+#if CONF_WITH_WORKSPACES
+        if (ws_of(p) != w)
+            continue;
+#endif
 
         d = desk_text[n];
         len = 0;
@@ -172,8 +187,21 @@ static void list_apps(WORD width, WORD room)
                 *d++ = *s++;
         }
         *d = '\0';
+#if CONF_WITH_WORKSPACES
+        /* in another workspace: its number, and ! if a dialog is open there */
+        if (num)
+        {
+            desk_text[n][0] = '0' + num;
+            desk_text[n][1] = w->ws_ocnt ? '!' : ' ';
+        }
+#endif
         desk_app[n++] = p;
     }
+#if CONF_WITH_WORKSPACES
+done_one:
+    if (++num < 10)
+        goto next_one;
+#endif
     desk_napps = n;
 }
 
@@ -1031,6 +1059,17 @@ void mn_bar(OBJECT *tree, WORD showit)
 }
 
 
+/* TRUE if p is in the current workspace */
+static BOOL here(AESPD *p)
+{
+#if CONF_WITH_WORKSPACES
+    return ws_of(p) == ws;
+#else
+    return TRUE;
+#endif
+}
+
+
 /*
  *  MiNT mode: show the menu bar of a process other than 'gone', as
  *  MultiTOS does when the menu bar's owner removes it or leaves: the
@@ -1049,16 +1088,16 @@ BOOL mn_showother(AESPD *gone)
     wm_wake();
     p = NULL;
     if (gl_wtop != NIL)
-        p = D.w_win[gl_wtop].w_owner;
+        p = gl_win[gl_wtop].w_owner;
     if (!p || (p == gone) || !p->p_mntree)
     {
         p = pd_index(0);
-        if (!p->p_mntree)
+        if (!p->p_mntree || !here(p))
         {
             for (i = 0, p = NULL; i < totpds; i++)
             {
                 AESPD *q = pd_index(i);
-                if (((i < curpid) || (q->p_mintpid >= 0)) && (q != gone) && q->p_mntree)
+                if (((i < curpid) || (q->p_mintpid >= 0)) && (q != gone) && q->p_mntree && here(q))
                 {
                     p = q;
                     break;
@@ -1093,7 +1132,7 @@ BOOL mn_background(OBJECT *tree)
     rlr->p_flags |= AP_HADMENU;
     if (first || !mn_shown() || (gl_mnppd == rlr) || (mn_active != gl_mnppd))
         return FALSE;
-    if ((gl_wtop != NIL) && (D.w_win[gl_wtop].w_owner == rlr))
+    if ((gl_wtop != NIL) && (gl_win[gl_wtop].w_owner == rlr))
         return FALSE;
     rlr->p_mntree = tree;
 
@@ -1111,7 +1150,7 @@ void mn_followtop(void)
 
     if (gl_wtop == NIL)
         return;
-    p = D.w_win[gl_wtop].w_owner;
+    p = gl_win[gl_wtop].w_owner;
     if (!p || !p->p_mntree)
         return;
     mn_active = p;
@@ -1162,7 +1201,9 @@ void mn_cleanup(void)
     mn_unregister();
 
 #if CONF_WITH_MENU_EXTENSION
-    if (gl_submenu)
+    if (gl_mint)                    /* others go on using it, see mnext_init() */
+        mn_detachall();
+    else if (gl_submenu)
     {
         dos_free(gl_submenu);
         gl_submenu = NULL;

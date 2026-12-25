@@ -56,10 +56,10 @@ static GRECT gl_rfs;
 
 static const char gl_fsobj[4] = {FTITLE, FILEBOX, SCRLBAR, 0x0};
 
-static char *ad_fsnames;    /* holds filenames in currently-displayed directory */
-static LONG *g_fslist;      /* offsets of filenames within ad_fsnames */
-static LONG nm_files;       /* total number of slots in g_fslist[] */
-static LONG fs_size;        /* bytes at ad_fsnames */
+#define ad_fsnames  (ws->ws_fsnames)    /* holds filenames in currently-displayed directory */
+#define g_fslist    (ws->ws_fslist)      /* offsets of filenames within ad_fsnames */
+#define nm_files    (ws->ws_nmfiles)       /* total number of slots in g_fslist[] */
+#define fs_size     (ws->ws_fssize)        /* bytes at ad_fsnames */
 
 /*
  * MiNT mode, long names: for programs that have said with shel_write(9)
@@ -96,7 +96,7 @@ typedef struct
     UWORD   xattr[32];
 } FSLONG;
 
-static FSLONG *lf;                  /* NULL: 8.3 names */
+#define lf  ((FSLONG *)ws->ws_fslong)                  /* NULL: 8.3 names */
 
 static const char fs_lobj[NM_LTED] =
 {
@@ -202,7 +202,7 @@ static __inline__ LONG Dpathconf(const char *name, WORD mode)
 void fs_start(void)
 {
 #if CONF_WITH_3D_OBJECTS
-    OBJECT *obj, *tree = rs_trees[FSELECTR];
+    OBJECT *obj, *tree = ws_rsctree(FSELECTR);
     TEDINFO *ted;
     WORD i, row;
 
@@ -295,7 +295,7 @@ void fs_start(void)
 
     ob_center(tree, &gl_rfs);
 #else
-    OBJECT *tree = rs_trees[FSELECTR];
+    OBJECT *tree = ws_rsctree(FSELECTR);
     WORD diff;
 
     ob_center(tree, &gl_rfs);
@@ -864,7 +864,7 @@ static void fs_format(OBJECT *tree, WORD currtop, WORD count)
 static void fs_sel(WORD sel, WORD state)
 {
     if (sel)
-        ob_change(rs_trees[FSELECTR], F1NAME + sel - 1, state, TRUE);
+        ob_change(ws_rsctree(FSELECTR), F1NAME + sel - 1, state, TRUE);
 }
 
 
@@ -1028,7 +1028,7 @@ static WORD path_changed(char *path)
     OBJECT *obj;
     TEDINFO *ted;
 
-    obj = rs_trees[FSELECTR] + FSDIRECT;
+    obj = ws_rsctree(FSELECTR) + FSDIRECT;
     ted = (TEDINFO *)obj->ob_spec;
 
     if (strncmp(path,ted->te_ptext,ted->te_txtlen-1))
@@ -1107,7 +1107,7 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
      *  mask
      */
     memblk = NULL;
-    lf = NULL;
+    ws->ws_fslong = NULL;
     size = LEN_FSWORK;
     if (gl_mint && (rlr->p_flags & AP_LONGN))
         size += sizeof(FSLONG);
@@ -1131,7 +1131,7 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     mask = locold + LEN_FSPATH;
     if (size > LEN_FSWORK)
     {
-        lf = (FSLONG *)(mask + LEN_FSPATH);
+        ws->ws_fslong = (FSLONG *)(mask + LEN_FSPATH);
         bzero(lf, sizeof(FSLONG));
     }
 
@@ -1139,7 +1139,7 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     strcpy(locold,locstr);
 
     /* init strings in form */
-    tree = rs_trees[FSELECTR];
+    tree = ws_rsctree(FSELECTR);
     if (lf)
         fs_long(tree);
     obj = tree + FTITLE;
@@ -1438,7 +1438,7 @@ WORD fs_input(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     *pbutton = inf_what(tree, FSOK);
     if (lf)
         fs_short(tree);
-    lf = NULL;
+    ws->ws_fslong = NULL;
     dos_free(memblk);
 
     return TRUE;

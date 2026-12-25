@@ -39,7 +39,7 @@ extern UBYTE    indisp;
 
 extern WORD     fpt, fph, fpcnt;                /* forkq tail, head, count */
 
-extern SPB      wind_spb;
+#include "gemws.h"
 extern WORD     curpid;
 
 #endif /* _AESVARS_H */

@@ -13,8 +13,7 @@
 /* thickness of menu outline */
 #define MENU_THICKNESS  1
 
-extern OBJECT   *gl_mntree;
-extern AESPD    *gl_mnppd;
+#include "gemws.h"
 
 extern WORD     gl_dafirst;
 

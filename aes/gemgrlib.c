@@ -459,6 +459,6 @@ void gr_mkstate(WORD *pmx, WORD *pmy, WORD *pmstat, WORD *pkstat)
 {
     *pmx = xrat;
     *pmy = yrat;
-    *pmstat = button;
-    *pkstat = kstate;
+    *pmstat = my_button;
+    *pkstat = ws_shown() ? kstate : 0;
 }

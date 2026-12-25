@@ -118,6 +118,7 @@ struct evb                  /* event block */
 #define AP_APTERM   0x0008      /* MiNT mode: understands AP_TERM (shel_write(9)) */
 #define AP_ACC      0x0040      /* MiNT mode: an accessory, with a process of its own */
 #define AP_LONGN    0x0020      /* MiNT mode: takes long file names (shel_write(9)) */
+#define AP_LOST     0x0080      /* MiNT mode: a redraw had no room in the queue (wm_lost()) */
 #define AP_HADMENU  0x0010      /* MiNT mode: has shown a menu bar (mn_background()) */
 
 #define DESK_TITLELEN 24        /* longest name in the Desk menu, with the null */
@@ -162,8 +163,12 @@ struct aespd                /* process descriptor */
         /* per-process state added for the MiNT-aware AES (doc/aes-globals.txt) */
         WORD    p_mintpid;      /* MiNT mode: owner of a pool AESPD, else -1 */
         WORD    p_wake;         /* SpriNT: 0 while its process sleeps, see mint_sleep() */
+        WORD    p_term;         /* MiNT mode: AP_TERM still to be sent, see aq_term() */
         WORD    p_searchnext;   /* appl_search() position for this process */
         OBJECT  *p_mntree;      /* menu bar set by this process (menu_bar()), or NULL */
+#if CONF_WITH_WORKSPACES
+        struct wspace *p_ws;    /* its workspace (gemws.h); NULL: the first one */
+#endif
         char    p_title[DESK_TITLELEN]; /* MiNT mode: its name in the Desk menu, set */
                                 /* with menu_register(), or empty: use p_name */
 };
@@ -195,6 +200,7 @@ struct smib                 /* submenu info block */
 {
         WORD    s_usage;        /* usage count */
         OBJECT  *s_tree;
+        AESPD   *s_owner;       /* MiNT mode: whose it is, see mn_detachall() */
         WORD    s_menu;
         WORD    s_start;
 };

@@ -28,6 +28,31 @@
 
 
 
+/*
+ * put a redraw message together with one for the same window that is
+ * still in the queue.  This needs no room in the queue, so whoever draws
+ * never has to wait for a program that is slow with its redraws: it holds
+ * the screen (BEG_UPDATE), which that program may be waiting for.
+ */
+static BOOL merge_redraw(AESPD *p, const WORD *nm)
+{
+    WORD index;
+    WORD *om;
+
+    for (index = 0; index < p->p_qindex; index += om[2] + 16)
+    {
+        om = (WORD *)&p->p_queue[index];
+        if ((om[0] == WM_REDRAW) && (om[3] == nm[3]))
+        {
+            rc_union((const GRECT *)&nm[4], (GRECT *)&om[4]);  /* FIXME: Ugly pointer typecasting */
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+
 static void doq(WORD donq, AESPD *p, QPB *m)
 {
     WORD n, index;
@@ -36,38 +61,31 @@ static void doq(WORD donq, AESPD *p, QPB *m)
     n = m->qpb_cnt;
     if (donq)
     {
+        nm = (WORD *)m->qpb_buf;
+        if ((n == 16) && (nm[0] == WM_REDRAW) && merge_redraw(p, nm))
+            return;
         memcpy(p->p_qaddr+p->p_qindex, (char *)m->qpb_buf, n);
         /*
-         * if it's a redraw msg, try to find a matching msg and
-         * union the redraw rectangles together
+         * if it's an arrow or slider msg, replace one that is still there
          */
         nm = (WORD *) &p->p_queue[p->p_qindex];
-        if ((nm[0] == WM_REDRAW) || (nm[0] == WM_ARROWED) || (nm[0] == WM_HSLID) || (nm[0] == WM_VSLID))
+        if ((nm[0] == WM_ARROWED) || (nm[0] == WM_HSLID) || (nm[0] == WM_VSLID))
         {
             index = 0;
             while ((index < p->p_qindex) && n)
             {
                 om = (WORD *) &p->p_queue[index];
-                /* if redraw and same handle then union */
-                if ((om[0] == WM_REDRAW) && (nm[3] == om[3]))
+                /*
+                 * if another arrow command then copy over with new msg
+                 * else add in length and get next msg
+                 */
+                if (om[0] == WM_ARROWED)
                 {
-                    rc_union((GRECT *)&nm[4], (GRECT *)&om[4]);  /* FIXME: Ugly pointer typecasting */
+                    memcpy(om, nm, 16);
                     n = 0;
                 }
                 else
-                {
-                    /*
-                     * if another arrow command then copy over with new msg
-                     * else add in length and get next msg
-                     */
-                    if (om[0] == WM_ARROWED)
-                    {
-                        memcpy(om, nm, 16);
-                        n = 0;
-                    }
-                    else
-                        index += om[2] + 16;
-                }
+                    index += om[2] + 16;
             }
         }
         p->p_qindex += n;
@@ -94,7 +112,15 @@ void aqueue(WORD isqwrite, EVB *e, LONG lm)
     p = m->qpb_ppd;
 
     if (isqwrite)
+    {
+        if ((m->qpb_cnt == 16) && (*(WORD *)m->qpb_buf == WM_REDRAW)
+         && merge_redraw(p, (WORD *)m->qpb_buf))
+        {
+            azombie(e, 1);
+            return;
+        }
         qready = (m->qpb_cnt <= (QUEUE_SIZE-p->p_qindex));
+    }
     else
         qready = (p->p_qindex > 0);
 
@@ -136,6 +162,8 @@ BOOL aq_post(AESPD *p, WORD *msg)
     QPB m;
     EVB *e;
 
+    if ((msg[0] == WM_REDRAW) && merge_redraw(p, msg))
+        return TRUE;
     if (16 > (QUEUE_SIZE - p->p_qindex))
         return FALSE;
 
@@ -156,4 +184,19 @@ BOOL aq_post(AESPD *p, WORD *msg)
     }
 
     return TRUE;
+}
+
+
+/*
+ * tell process p with AP_TERM to end.  This must not get lost: if there is no
+ * room in its queue, it is sent when p has read a message (ev_mesag()).
+ */
+void aq_term(AESPD *p, WORD reason)
+{
+    WORD msg[8];
+
+    bzero(msg, sizeof(msg));
+    msg[0] = AP_TERM;
+    msg[5] = reason;
+    p->p_term = aq_post(p, msg) ? 0 : reason;
 }

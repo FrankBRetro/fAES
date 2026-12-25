@@ -51,8 +51,6 @@ void b_delay(WORD amnt);    /* called only from aes/gemdosif.S */
 GLOBAL WORD     button, xrat, yrat, kstate, mclick, mtrans;
 GLOBAL WORD     pr_button, pr_xrat, pr_yrat, pr_mclick;
 
-GLOBAL AESPD    *gl_mowner;     /* current mouse/keybd owner            */
-GLOBAL AESPD    *ctl_pd;        /* screen manager process that controls the mouse */
                                 /*  when it's outside the control rectangle.      */
 
 GLOBAL WORD     gl_bclick;      /* # of times into the desired button state */
@@ -61,8 +59,7 @@ GLOBAL WORD     gl_btrue;       /* the current true button state     */
 GLOBAL WORD     gl_bdely;       /* the current amount of time before the */
                                 /*  button event is considered finished  */
 
-static GRECT    ctrl;           /* current control rectangle            */
-static AESPD    *gl_cowner;     /* current control rectangle owner      */
+#define ctrl (ws->ws_ctrl)          /* current control rectangle            */
 static WORD     gl_bpend;       /* number of pending events desiring */
                                 /*  more than a single click         */
 
@@ -221,7 +218,7 @@ void get_mown(AESPD **pmown)
  */
 void set_mown(AESPD *mp)
 {
-    if (!button)
+    if (!my_button)
     {
         /* change the owner */
         gl_cowner = gl_mowner = mp;
@@ -232,7 +229,7 @@ void set_mown(AESPD *mp)
          */
         post_mouse(gl_mowner, xrat, yrat);
         /* post a button event in case the new owner was waiting */
-        post_button(gl_mowner, button, 1);
+        post_button(gl_mowner, my_button, 1);
     }
 }
 
@@ -317,13 +314,22 @@ void post_keybd(CDA *c, UWORD ch)
  */
 static AESPD *chkown(void)
 {
-    WORD val;
+    WORD val, wh;
 
     val = chk_ctrl(xrat, yrat);
     if (val == 1)
         return gl_cowner;
 
-    return (val == -1) ? ctl_pd : D.w_win[0].w_owner;
+    /* WF_BEVENT: the owner of the window gets the click, though it is not active */
+    if ((val == -1) && gl_mint)
+    {
+        wh = wm_find(xrat, yrat);
+        if ((wh > 0) && (gl_win[wh].w_flags & VF_BEVENT)
+         && inside(xrat, yrat, &gl_win[wh].w_work))
+            return gl_win[wh].w_owner;
+    }
+
+    return (val == -1) ? ctl_pd : gl_win[0].w_owner;
 }
 
 
@@ -347,9 +353,14 @@ void bchange(LONG fdata)
     mclick = clicks;
     post_button(gl_mowner, button, clicks);
 
+    /* the owner of a WF_BEVENT window has had its click: back to the active one */
+    if (gl_mint && !gl_ctmown && !button && pr_button && (gl_mowner != ctl_pd)
+     && (gl_mowner != gl_win[0].w_owner))
+        gl_mowner = gl_cowner;
+
     /* MiNT mode: a click on the desktop changes the menu bar (hctl_desktop()) */
     if (gl_mint && !gl_ctmown && (new == MB_DOWN) && !pr_button
-     && (gl_mowner == D.w_win[0].w_owner) && (gl_mowner != gl_mnppd)
+     && (gl_mowner == gl_win[0].w_owner) && (gl_mowner != gl_mnppd)
      && (chk_ctrl(xrat, yrat) == 0))
         post_button(ctl_pd, button, clicks);
 
@@ -443,7 +454,7 @@ void wheel_change(WORD wheel_number, WORD wheel_amount)
 /*
     assert(rlr != (AESPD *)-1);
     wh = wm_find(xrat, yrat);
-    ap_sendmsg(appl_msg, WM_ARROWED, D.w_win[wh].w_owner, wh, type, 0, 0, 0);
+    ap_sendmsg(appl_msg, WM_ARROWED, gl_win[wh].w_owner, wh, type, 0, 0, 0);
 */
     UNUSED(wh);
     UNUSED(type);
@@ -573,7 +584,7 @@ void abutton(EVB *e, LONG p)
 {
     WORD bclicks;
 
-    if (downorup(button, p))
+    if (downorup(my_button, p))
     {
         azombie(e, 1);      /* 'nuff said */
     }

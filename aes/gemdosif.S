@@ -46,6 +46,10 @@
 
         .extern _eralert
         .extern _gl_mint
+#if CONF_WITH_WORKSPACES
+        .extern _ws_vdi
+        .extern _ws_watch
+#endif
         .extern _mint_trap_enter
         .extern _mint_trap_exit
         .extern _rlr
@@ -227,6 +231,32 @@ _aestrap:
         jeq     trapaes
         cmpi.w  #0xC9,d0
         jeq     trapaes
+#if CONF_WITH_WORKSPACES
+        // a call for the VDI: see gemws.c, ws_vdi()
+        cmpi.w  #0x73,d0
+        jne     to_vdi
+        tst.w   _ws_watch
+        jeq     to_vdi
+        movea.l d1,a0
+        movea.l (a0),a0
+        move.w  (a0),d2                 // the opcode
+        cmpi.w  #122,d2
+        jeq     look
+        cmpi.w  #123,d2
+        jeq     look
+        cmpi.w  #2,_ws_watch
+        jcs     to_vdi
+look:
+        movem.l d0-d2/a0-a2,-(sp)
+        move.l  d1,-(sp)
+        jsr     _ws_vdi
+        addq.l  #4,sp
+        tst.w   d0                      // the movem below keeps the flags
+        movem.l (sp)+,d0-d2/a0-a2
+        jeq     to_vdi
+        rte                             // done
+to_vdi:
+#endif
         move.l  savetrap2,-(sp)
         rts
 

@@ -61,6 +61,7 @@ typedef struct moblk
 #define VF_INUSE    0x0001      /* the window has been created */
 #define VF_BROKEN   0x0002      /* the window is overlapped, can't be blitted */
 #define VF_ISOPEN   0x0004      /* the window is currently open */
+#define VF_BEVENT   0x0008      /* a click in the window does not top it (WF_BEVENT) */
 
 /* the AES window structure */
 typedef struct window
@@ -81,6 +82,7 @@ typedef struct window
     WORD  w_tcolor[NUM_ELEM];   /* TEDINFO colour words for topped window */
     WORD  w_bcolor[NUM_ELEM];   /* TEDINFO colour words for untopped window */
 #endif
+    GRECT w_lost;               /* MiNT mode: area whose redraw had no room in the queue */
     ORECT *w_rlist;             /* owner rectangle list */
     ORECT *w_rnext;             /* used for search first, search next */
 } WINDOW;
@@ -124,7 +126,6 @@ typedef struct
     DTA   g_dta;                /* AES's DTA */
 
     FPD   g_fpdx[NFORKS];       /* the fork ring, used by gemdisp.c */
-    ORECT g_olist[NUM_ORECT];
 
     char  g_shelbuf[SIZE_SHELBUF];  /* AES shell buffer */
 
@@ -132,8 +133,6 @@ typedef struct
     char  g_tmpstr[MAX_LEN];
     char  g_valstr[MAX_LEN];
     char  g_fmtstr[MAX_LEN];
-
-    WINDOW w_win[NUM_WIN];
 
     WORD  g_accreg;             /* number of entries used in g_acctitle[] */
     char  *g_acctitle[NUM_ACCS];/* used by menu_register(). must always   */
