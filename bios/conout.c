@@ -23,6 +23,7 @@
 #include "sound.h"              /* for bell() */
 #include "string.h"
 #include "conout.h"
+#include "macvid.h"
 #include "../vdi/vdi_defs.h"    /* for phys_work stuff */
 
 #define PLANE_OFFSET    2       /* interleaved planes */
@@ -134,6 +135,39 @@ static UBYTE *cell_addr(UWORD x, UWORD y)
  *
  * see the comments in cell_xfer() for more details
  */
+#if CONF_WITH_MACVID
+static ULONG console_colour(WORD pen)
+{
+    static const ULONG colour[16] = {
+        0x00ffffffL, 0x00ff0000L, 0x0000ff00L, 0x00ffff00L, 0x000000ffL, 0x00ff00ffL, 0x0000ffffL, 0x00aaaaaaL,
+        0x00555555L, 0x00aa0000L, 0x0000aa00L, 0x00aaaa00L, 0x000000aaL, 0x00aa00aaL, 0x0000aaaaL, 0x00000000L
+    };
+
+    return phys_work.ext ? phys_work.ext->palette32[pen & 0xff] : colour[pen & 0xf];
+}
+
+
+/* a rectangle of the 32-bit screen */
+static void console_rect(void *addr, WORD w, WORD h, WORD mode, ULONG colour)
+{
+    static const UWORD solid = 0xffff;
+    MACOP op;
+
+    op.dst = addr;
+    op.dwrap = v_lin_wr;
+    op.planes = v_planes;
+    op.mode = mode;
+    op.x1 = op.y1 = 0;
+    op.x2 = w - 1;
+    op.y2 = h - 1;
+    op.fg = op.bg = colour;
+    op.src = &solid;
+    op.mask = 0;
+    macvid_op(MV_RECT, &op);
+}
+#endif
+
+
 static void cell_xfer16(UBYTE *src, UBYTE *dst)
 {
     UWORD *p;
@@ -154,6 +188,27 @@ static void cell_xfer16(UBYTE *src, UBYTE *dst)
         fg = v_col_fg;
         bg = v_col_bg;
     }
+
+#if CONF_WITH_MACVID
+    if (v_planes == 32) {
+        MACOP op;
+
+        op.dst = dst;
+        op.dwrap = line_wr;
+        op.planes = v_planes;
+        op.mode = 0;            /* replace */
+        op.x1 = op.y1 = 0;
+        op.x2 = 8;
+        op.y2 = v_cel_ht;
+        op.fg = console_colour(fg);
+        op.bg = console_colour(bg);
+        op.src = src;
+        op.swrap = fnt_wr;
+        op.sx = op.extra = 0;
+        macvid_op(MV_MONO, &op);
+        return;
+    }
+#endif
 
     /*
      * if we have 16-bit support in VDI and if the VDI workstation is initialized,
@@ -303,6 +358,13 @@ static void neg_cell(UBYTE *cell)
     v_stat_0 |= M_CRIT;                 /* start of critical section. */
 
 #if CONF_WITH_VIDEL
+#if CONF_WITH_MACVID
+    if (v_planes == 32) {
+        console_rect(cell, 8, cell_len, 2, 0L);
+        v_stat_0 &= ~M_CRIT;
+        return;
+    }
+#endif
     if (TRUECOLOR_MODE) {               /* chunky pixels */
         for (len = cell_len; len--; ) {
             WORD i;
@@ -361,7 +423,7 @@ static BOOL next_cell(void)
 
 #if CONF_WITH_VIDEL
     if (TRUECOLOR_MODE) {               /* chunky pixels */
-        v_cur_ad += 16;
+        v_cur_ad += v_planes;           /* 8 pixels */
         return 0;
     }
 #endif
@@ -552,6 +614,13 @@ static void blank_out16(int topx, int topy, int botx, int boty)
     offs = v_lin_wr/sizeof(WORD) - width;   /* in words */
 
     rows = (boty - topy + 1) * v_cel_ht;    /* in pixels */
+
+#if CONF_WITH_MACVID
+    if (v_planes == 32) {
+        console_rect(cell_addr(topx, topy), width, rows, 0, console_colour(v_col_bg));
+        return;
+    }
+#endif
 
     /* set standard background colour */
     bgcol = falcon_default_palette[v_col_bg & 0xf];

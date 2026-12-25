@@ -1936,6 +1936,18 @@
 #endif
 
 /*
+ * Set CONF_WITH_MACVID to 1 for the 16 and 32-bit screen of SpriNTtoMac
+ * (see include/macvid.h)
+ */
+#ifndef CONF_WITH_MACVID
+# if DETECT_NATIVE_FEATURES && CONF_WITH_VDI_16BIT && defined(TARGET_1024)
+#  define CONF_WITH_MACVID 1
+# else
+#  define CONF_WITH_MACVID 0
+# endif
+#endif
+
+/*
  * Set CONF_WITH_ARANYM to 1 to enable ARAnyM-specific features and workarounds
  */
 #ifndef CONF_WITH_ARANYM

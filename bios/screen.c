@@ -37,6 +37,7 @@
 #include "amiga.h"
 #include "lisa.h"
 #include "nova.h"
+#include "macvid.h"
 
 void detect_monitor_change(void);
 static void setphys(const UBYTE *addr);
@@ -555,6 +556,9 @@ void screen_init_mode(void)
          */
         vsetmode(boot_resolution);  /* sets 'sshiftmod' */
         rez = sshiftmod;
+#if CONF_WITH_MACVID
+        macvid_boot();
+#endif
         KDEBUG(("Fixed boot video mode is 0x%04x\n",vsetmode(-1)));
     }
     else
@@ -650,6 +654,11 @@ void screen_init_address(void)
 #if CONF_WITH_VIDEL
     video_ram_size = vram_size;     /* these are used by Srealloc() */
     video_ram_addr = screen_start;
+#endif
+
+#if CONF_WITH_MACVID
+    if (MAC_SCREEN)
+        screen_start = macvid_vram();   /* the other one is for VIDEL's modes */
 #endif
 
     /* set new v_bas_ad */
@@ -918,6 +927,11 @@ static const UBYTE *atari_physbase(void)
 {
     ULONG addr;
 
+#if CONF_WITH_MACVID
+    if (MAC_SCREEN)
+        return macvid_phys();
+#endif
+
 #if CONF_WITH_NOVA
     if (HAS_NOVA && rez_was_hacked) {
         /* Nova/Vofa present and in use? Return its screen memory */
@@ -938,6 +952,12 @@ static const UBYTE *atari_physbase(void)
 
 static void atari_setphys(const UBYTE *addr)
 {
+#if CONF_WITH_MACVID
+    macvid_setphys(addr);
+    if ((ULONG)addr > 0x00ffffffUL)     /* not for VIDEL */
+        return;
+#endif
+
     *(volatile UBYTE *) VIDEOBASE_ADDR_HI = ((ULONG) addr) >> 16;
     *(volatile UBYTE *) VIDEOBASE_ADDR_MID = ((ULONG) addr) >> 8;
 
@@ -1131,6 +1151,19 @@ WORD setscreen(UBYTE *logLoc, const UBYTE *physLoc, WORD rez, WORD videlmode)
         if (rez == FALCON_REZ) {
             if (videlmode != -1) {
                 videlmode = vfixmode(videlmode);
+#if CONF_WITH_MACVID
+                /* the address depends on the mode, so that is first */
+                if (macvid_is_mode(videlmode)) {
+                    oldmode = vsetmode(videlmode);
+                    if (!logLoc && !physLoc) {
+                        v_bas_ad = macvid_vram();
+                        setphys(v_bas_ad);
+                    }
+                } else if (MAC_SCREEN) {
+                    oldmode = vsetmode(videlmode);
+                }
+                if (!macvid_is_mode(videlmode))
+#endif
                 if (!logLoc && !physLoc) {
                     UBYTE *addr = (UBYTE *)Srealloc(vgetsize(videlmode));
                     if (!addr)      /* Srealloc() failed */

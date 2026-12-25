@@ -86,6 +86,7 @@
 #include "gemgrlib.h"
 #include "gemflag.h"
 #include "gemobjop.h"
+#include "macvid.h"
 
 #define MAX_WS          9           /* one digit in the Desk menu, one key */
 
@@ -585,6 +586,19 @@ static void set_palette(WSPACE *w, WSPACE *old)
 #define TT_SHIFTER  (*(volatile UWORD *)0xffff8262L)
 #define ST_SHIFTER  (*(volatile UBYTE *)0xffff8260L)
 
+/* a mode of SpriNTtoMac: its screens are too big for ST-RAM, and can be anywhere */
+static BOOL mac_mode(WORD mode)
+{
+    return HAS_VIDEL && (mode > 0) && ((mode & ~0x07) == MACVID_MODE);
+}
+
+
+static LONG screen_alloc(WORD mode, LONG size)
+{
+    return (LONG)(mac_mode(mode) ? dos_alloc_anyram(size) : dos_alloc_stram(size));
+}
+
+
 /* the monitor, and nothing else: Setscreen() would clear the screen */
 static void set_mode(WORD mode)
 {
@@ -608,6 +622,8 @@ static LONG screen_size(WORD mode)
     {
         WORD mon = VgetMonitor();
 
+        if (mac_mode(mode))
+            return VgetSize(mode);
         if ((mode < 0) || ((mode & 0x07) > 4) || (mon == 0) || ((mon == 2) != ((mode & 0x10) != 0)))
             return 0;               /* ST monochrome: there is one only */
         return VgetSize(mode);
@@ -776,7 +792,7 @@ static BOOL learn(WSPACE *w)
     buf = (LONG)dos_alloc_anyram(same ? size : 3 * size);
     base = (UWORD *)buf;
     if (!same)
-        tmp = (LONG)dos_alloc_stram(screen_size(ws_front->ws_vmode) + 256);
+        tmp = screen_alloc(ws_front->ws_vmode, screen_size(ws_front->ws_vmode) + 256);
     if (!newmap || !buf || (!same && !tmp))
         goto failed;
 
@@ -1421,7 +1437,7 @@ static WORD open_one(WORD mode)
     }
     i = 0;
     if (screen_size(mode))
-        w->ws_mem = dos_alloc_stram(screen_size(mode) + 256);
+        w->ws_mem = (void *)screen_alloc(mode, screen_size(mode) + 256);
     else                            /* ST high: there is only one */
         w->ws_mem = dos_alloc_stram(32000L + 256);
     w->ws_vs.vs_pal = dos_alloc_anyram(hw_size());

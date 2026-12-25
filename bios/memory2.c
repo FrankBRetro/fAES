@@ -19,6 +19,7 @@
 #include "machine.h"
 #include "has.h"
 #include "cookie.h"
+#include "macvid.h"
 #include "biosext.h"    /* for cache control routines */
 #include "bios.h"
 #include "vectors.h"
@@ -127,6 +128,12 @@ void ttram_detect(void)
     /* Force no TT-RAM */
     ramtop = NULL;
     ramvalid = RAMVALID_MAGIC;
+#endif
+
+#if CONF_WITH_MACVID
+    ramtop = macvid_ramtop(ramtop);
+    if (ramtop == TTRAM_START)
+        ramtop = NULL;
 #endif
 
     KDEBUG(("ttram_detect(): ramtop=%p\n", ramtop));

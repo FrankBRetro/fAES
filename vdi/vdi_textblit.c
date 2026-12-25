@@ -760,6 +760,26 @@ static void direct_screen_blit16(WORD count, WORD *str)
     mode = WRT_MODE;
     src_width = FWIDTH;
     dst_width = v_lin_wr / sizeof(UWORD);
+#if CONF_WITH_MACVID
+    if (MAC_DRAWS)
+    {
+        MACOP op;
+
+        mac_screen(&op);
+        op.mode = mode;
+        op.x1 = DESTX;
+        op.y1 = DESTY;
+        op.x2 = count;
+        op.y2 = height;
+        op.fg = mac_pixel(CUR_WORK->ext, TEXTFG);
+        op.bg = mac_pixel(CUR_WORK->ext, 0);
+        op.src = (UBYTE *)FBASE;
+        op.swrap = src_width;
+        op.aux = str;
+        macvid_op(MV_TEXT, &op);
+        return;
+    }
+#endif
 
     palette = CUR_WORK->ext->palette;
     fgcol = palette[TEXTFG];
@@ -1126,6 +1146,30 @@ static void screen_blit16(LOCALVARS *vars)
     vars->dform += (UWORD)(vars->DESTY+vars->DELY-1) * (ULONG)v_lin_wr; /* add y coordinate part of addr */
     vars->d_next = -v_lin_wr;
     dst = vars->dform;
+
+#if CONF_WITH_MACVID
+    if (MAC_DRAWS)
+    {
+        MACOP op;
+
+        op.dst = v_bas_ad + muls(vars->DESTX, v_planes / 8) + (UWORD)(vars->DESTY+vars->DELY-1) * (ULONG)v_lin_wr;
+        op.dwrap = -v_lin_wr;
+        op.planes = v_planes;
+        op.mode = vars->WRT_MODE;
+        op.x1 = op.y1 = 0;
+        op.x2 = vars->width;
+        op.y2 = vars->height;
+        op.fg = mac_pixel(CUR_WORK->ext, vars->forecol);
+        op.bg = mac_pixel(CUR_WORK->ext, 0);
+        op.src = src;
+        op.swrap = vars->s_next;
+        op.sx = vars->tsdad;
+        op.mask = skew_mask;
+        op.extra = skew ? skew_start : 0;
+        macvid_op(MV_MONO, &op);
+        return;
+    }
+#endif
 
     /*
      * set up colours

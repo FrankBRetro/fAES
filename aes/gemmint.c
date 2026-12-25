@@ -791,6 +791,7 @@ static AESPD *pool_alloc(WORD pid)
     p->p_file[0] = '\0';
     bzero(p->p_tail, sizeof(p->p_tail));
     p->p_searchnext = 0;
+    p->p_asked = p->p_direct = FALSE;
     p->p_term = 0;
     p->p_wake = 1;
     p->p_mntree = NULL;

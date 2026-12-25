@@ -31,6 +31,9 @@ extern Vwk phys_work;           /* attribute area for physical workstation */
 #define ABS(v)      ((v) & 0x7FFF)  /* strips DOWN_FLAG if present */
 
 /* Global variables */
+#if CONF_WITH_MACVID
+static ULONG mac_search;        /* the same as the value of a pixel */
+#endif
 static UWORD search_color;      /* selected colour for contourfill() */
 static BOOL seed_type;          /* 1 => fill until selected colour is NOT found */
                                 /* 0 => fill until selected colour is found */
@@ -667,6 +670,20 @@ get_color (UWORD mask, UWORD * addr)
  * output:
  *     pixel colour
  */
+#if CONF_WITH_MACVID
+static ULONG mac_pixelread(WORD x, WORD y)
+{
+    MACOP op;
+
+    mac_screen(&op);
+    op.x1 = x;
+    op.y1 = y;
+
+    return macvid_op(MV_GET, &op);
+}
+#endif
+
+
 static UWORD
 pixelread(const WORD x, const WORD y)
 {
@@ -844,6 +861,23 @@ static WORD end_pts(const VwkClip *clip, WORD x, WORD y, WORD *xleftout, WORD *x
         return 0;
 
 #if CONF_WITH_VDI_16BIT
+#if CONF_WITH_MACVID
+    if (MAC_DRAWS)
+    {
+        MACOP op;
+        LONG ends;
+
+        mac_screen(&op);
+        op.x1 = clip->xmn_clip;
+        op.x2 = clip->xmx_clip;
+        op.sx = x;
+        op.y1 = y;
+        ends = macvid_op(MV_ENDS, &op);
+        *xleftout = ends >> 16;
+        *xrightout = ends;
+        return (op.fg != mac_search) ? (seed_type ^ 1) : seed_type;
+    }
+#endif
     if (TRUECOLOR_MODE)
     {
         return end_pts16(clip, x, y, xleftout, xrightout);
@@ -969,6 +1003,11 @@ void contourfill(const VwkAttrib * attr, const VwkClip *clip)
     search_color = INTIN[0];
 
     if ((WORD)search_color < 0) {
+#if CONF_WITH_MACVID
+        if (MAC_DRAWS)
+            mac_search = mac_pixelread(xleft,oldy);
+        else
+#endif
         search_color = pixelread(xleft,oldy);
         seed_type = 1;
     } else {
@@ -977,6 +1016,11 @@ void contourfill(const VwkAttrib * attr, const VwkClip *clip)
             return;
         search_color = MAP_COL[search_color];
 #if CONF_WITH_VDI_16BIT
+#if CONF_WITH_MACVID
+        if (MAC_DRAWS)
+            mac_search = mac_pixel(phys_work.ext, search_color);
+        else
+#endif
         if (TRUECOLOR_MODE)
         {
             /* convert search_color to 16-bit pixel value */
@@ -1098,6 +1142,17 @@ void vdi_v_get_pixel(Vwk * vwk)
     const WORD x = PTSIN[0];       /* fetch x coord. */
     const WORD y = PTSIN[1];       /* fetch y coord. */
 
+#if CONF_WITH_MACVID
+    if (MAC_DRAWS)
+    {
+        ULONG value = mac_pixelread(x, y);
+
+        INTOUT[0] = value >> 16;
+        INTOUT[1] = value;
+        return;
+    }
+#endif
+
     /* Get the requested pixel */
     pel = (WORD)pixelread(x,y);
 
@@ -1166,6 +1221,21 @@ put_pix(void)
     const WORD y = PTSIN[1];
 
 #if CONF_WITH_VDI_16BIT
+#if CONF_WITH_MACVID
+    if (v_planes == 32)
+    {
+        MACOP op;
+
+        if ((x < 0) || (x >= V_REZ_HZ) || (y < 0) || (y >= V_REZ_VT))
+            return;
+        mac_screen(&op);
+        op.x1 = x;
+        op.y1 = y;
+        op.fg = *(ULONG *)INTIN;
+        macvid_op(MV_PUT, &op);
+        return;
+    }
+#endif
     if (TRUECOLOR_MODE)
     {
         /*

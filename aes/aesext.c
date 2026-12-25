@@ -180,6 +180,16 @@ UWORD aes_palette(WORD pen)
 }
 
 
+/* the same for 32 bits */
+ULONG aes_palette32(WORD pen)
+{
+    aes_palette(pen);           /* leaves it in intout */
+
+    return ((intout[1] * 255L + 500) / 1000 << 16) | ((intout[2] * 255L + 500) / 1000 << 8)
+            | ((intout[3] * 255L + 500) / 1000);
+}
+
+
 /* the AES prints nothing on a debugger's console here */
 int kprintf(const char *fmt, ...)
 {

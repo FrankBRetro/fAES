@@ -14,6 +14,9 @@
 #include "fonthdr.h"
 #include "aesext.h"
 #include "vdiext.h"
+#if CONF_WITH_MACVID
+#include "macvid.h"
+#endif
 
 #define HAVE_BEZIER 0           /* switch on bezier capability - entirely untested */
 
@@ -155,6 +158,9 @@ typedef struct {
 typedef struct {
     UWORD palette[256];         /* pseudo-palette with pixel value RRRRRGGGGG0BBBBB */
     WORD req_col[256][3];       /* requested colour */
+#if CONF_WITH_MACVID
+    ULONG palette32[256];       /* pixel value 0x00RRGGBB */
+#endif
 } VwkExt;
 #endif
 

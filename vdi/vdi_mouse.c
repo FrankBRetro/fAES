@@ -886,6 +886,22 @@ void cur_display (Mcdb *sprite, MCS *mcs, WORD x, WORD y)
     /*
      * handle 16-bit VDI in separate function
      */
+#if CONF_WITH_MACVID
+    if (MAC_DRAWS) {            /* the Mac shows it above the screen */
+        MACOP op;
+
+        op.x1 = x - sprite->xhot;
+        op.y1 = y - sprite->yhot;
+        op.planes = v_planes;
+        op.fg = mac_pixel(CUR_WORK->ext, sprite->fg_col);
+        op.bg = mac_pixel(CUR_WORK->ext, sprite->bg_col);
+        op.src = sprite->maskdata;
+        op.dst = v_bas_ad;
+        macvid_op(MV_MOUSE, &op);
+        mcs->stat |= MCS_VALID;
+        return;
+    }
+#endif
     if (TRUECOLOR_MODE) {
         cur_display16(sprite, mcs, x, y);
         return;
@@ -1068,6 +1084,18 @@ void cur_replace (MCS *mcs)
     /*
      * handle 16-bit VDI in separate function
      */
+#if CONF_WITH_MACVID
+    if (MAC_DRAWS) {
+        MACOP op;
+
+        if (!(mcs->stat & MCS_VALID))
+            return;
+        mcs->stat &= ~MCS_VALID;
+        op.dst = v_bas_ad;
+        macvid_op(MV_MOUSEOFF, &op);
+        return;
+    }
+#endif
     if (TRUECOLOR_MODE) {
         cur_replace16(mcs);
         return;

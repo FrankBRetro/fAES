@@ -351,7 +351,7 @@ static void expand_cicondata(WORD *src, WORD *dst, WORD *mask, WORD w, WORD h, W
  * modes with planes, the values are those of the hardware's palette, not
  * the VDI's pen numbers.
  */
-static UWORD icon_colour(WORD n)
+static WORD icon_pen(WORD n)
 {
     static const UBYTE pen[16] = { 0, 2, 3, 6, 4, 7, 5, 8, 9, 10, 11, 14, 12, 15, 13, 255 };
 
@@ -360,10 +360,29 @@ static UWORD icon_colour(WORD n)
     else if (n == 255)
         n = 1;
 
+    return n;
+}
+
+
+static UWORD icon_colour(WORD n)
+{
 #if CONF_AES_LOADABLE
-    return aes_palette(n);
+    return aes_palette(icon_pen(n));
 #else
-    return phys_work.ext->palette[n];
+    return phys_work.ext->palette[icon_pen(n)];
+#endif
+}
+
+
+/* the same for 32 bits (SpriNTtoMac) */
+static ULONG icon_colour32(WORD n)
+{
+#if CONF_AES_LOADABLE
+    return aes_palette32(icon_pen(n));
+#elif CONF_WITH_MACVID
+    return phys_work.ext->palette32[icon_pen(n)];
+#else
+    return 0;
 #endif
 }
 #endif
@@ -373,7 +392,7 @@ static UWORD icon_colour(WORD n)
  *
  * for Truecolor, 'colours' has the 256 colours, or it is NULL
  */
-static void transform_cicon(WORD *src, WORD *dest, WORD w, WORD h, WORD planes, UWORD *colours)
+static void transform_cicon(WORD *src, WORD *dest, WORD w, WORD h, WORD planes, void *colours)
 {
     gsx_fix(&gl_src, src, w/8, h);
     gl_src.fd_stand = TRUE;
@@ -391,7 +410,20 @@ static void transform_cicon(WORD *src, WORD *dest, WORD w, WORD h, WORD planes, 
      * bit is bit 15 and the most significant is bit 8.  we reverse it
      * manually, then look up the corresponding pixel value.
      */
-    if (planes > 8)
+    if (planes == 32)
+    {
+        ULONG *p;
+        WORD i, j, n;
+        UWORD v;
+
+        for (i = w*h, p = (ULONG *)dest; i > 0; i--, p++)
+        {
+            for (j = 0, n = 0, v = *p >> 16; j < 8; j++, v <<= 1)
+                n = (n >> 1) | ((v & 0x8000) ? 0x80 : 0);
+            *p = colours ? ((ULONG *)colours)[n] : icon_colour32(n);
+        }
+    }
+    else if (planes > 8)
     {
         WORD *p, i, j, n;
         UWORD v;
@@ -400,7 +432,7 @@ static void transform_cicon(WORD *src, WORD *dest, WORD w, WORD h, WORD planes, 
         {
             for (j = 0, n = 0, v = *p; j < 8; j++, v <<= 1)
                 n = (n >> 1) | ((v & 0x8000) ? 0x80 : 0);
-            *p = colours ? colours[n] : icon_colour(n);
+            *p = colours ? ((UWORD *)colours)[n] : icon_colour(n);
         }
     }
 #endif
@@ -419,15 +451,20 @@ static void transform_all_cicons(LONG num_cicons, CICONBLK **ciconblkptr)
     LONG data_size, n;
     BOOL expand;
     WORD i, w, h;
-    UWORD *colours = NULL;
+    void *colours = NULL;
 
 #if CONF_WITH_VDI_16BIT
     if (gl_nplanes > 8)
     {
-        colours = dos_alloc_anyram(256*sizeof(UWORD));
+        colours = dos_alloc_anyram(256*sizeof(ULONG));
         if (colours)
             for (i = 0; i < 256; i++)
-                colours[i] = icon_colour(i);
+            {
+                if (gl_nplanes == 32)
+                    ((ULONG *)colours)[i] = icon_colour32(i);
+                else
+                    ((UWORD *)colours)[i] = icon_colour(i);
+            }
     }
 #endif
 

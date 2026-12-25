@@ -17,6 +17,7 @@
 #if CONF_AES_LOADABLE
 void aesprg_init(void);
 UWORD aes_palette(WORD pen);
+ULONG aes_palette32(WORD pen);
 #endif
 
 #endif /* AESPRG_H */

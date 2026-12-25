@@ -357,6 +357,75 @@ void fm_forget(void)
 }
 
 
+/*
+ * wind_update(BEG_UPDATE) and (END_UPDATE) of a program.
+ *
+ * Most programs ask which parts of a window can be seen before they draw, and
+ * so stay out of the area of a dialog.  Some take the screen and draw in all of
+ * their window, as with MultiTOS nobody gets the screen while a dialog is open.
+ * A program that has done that once waits here, as with MultiTOS, as long as
+ * the dialog of another program is over one of its windows.
+ */
+BOOL fm_covers(void)
+{
+    GRECT t;
+    WORD i, wh;
+
+    if (!gl_ndlg || !rlr->p_direct || (wind_spb.sy_tas && (wind_spb.sy_owner == rlr)))
+        return FALSE;
+    for (wh = 1; wh < NUM_WIN; wh++)
+    {
+        if ((gl_win[wh].w_owner != rlr) || !(gl_win[wh].w_flags & VF_ISOPEN))
+            continue;
+        for (i = 0; i < gl_ndlg; i++)
+        {
+            w_getsize(WS_CURR, wh, &t);
+            if ((gl_dlg[i].d_owner != rlr) && rc_intersect(&gl_dlg[i].d_r, &t))
+                return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+
+void fm_begin(void)
+{
+    BOOL first;
+
+    for (;;)
+    {
+        while (fm_covers())
+            ev_timer(50L);
+        first = !(wind_spb.sy_tas && (wind_spb.sy_owner == rlr));
+        wm_update(BEG_UPDATE);
+        if (first)
+        {
+            rlr->p_asked = FALSE;
+            /* a dialog may have come while we waited for the screen */
+            wind_spb.sy_tas--;
+            if (fm_covers())
+            {
+                wind_spb.sy_tas++;
+                wm_update(END_UPDATE);
+                continue;
+            }
+            wind_spb.sy_tas++;
+        }
+        break;
+    }
+}
+
+
+void fm_end(void)
+{
+    if (gl_mint && (wind_spb.sy_tas == 1) && (wind_spb.sy_owner == rlr)
+     && !rlr->p_asked && !fm_waits(rlr) && (wm_highest(rlr) != NIL))
+        rlr->p_direct = TRUE;
+    wm_update(END_UPDATE);
+}
+
+
 /* give back what the program has locked, and take it again */
 void fm_suspend(WORD *pml, WORD *pupd)
 {

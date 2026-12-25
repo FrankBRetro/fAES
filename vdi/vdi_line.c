@@ -477,6 +477,26 @@ static void OPTIMIZE_SMALL swblit_rect_common16(const VwkAttrib *attr, const Rec
     UWORD bgcol, fgcol, mask, pattern;
     int x, y, patind;
 
+#if CONF_WITH_MACVID
+    if (MAC_DRAWS)
+    {
+        MACOP op;
+
+        mac_screen(&op);
+        op.mode = attr->wrt_mode;
+        op.x1 = rect->x1;
+        op.y1 = rect->y1;
+        op.x2 = rect->x2;
+        op.y2 = rect->y2;
+        op.fg = mac_pixel(CUR_WORK->ext, attr->color);
+        op.bg = mac_pixel(CUR_WORK->ext, 0);
+        op.src = attr->patptr;
+        op.mask = patmsk;
+        macvid_op(MV_RECT, &op);
+        return;
+    }
+#endif
+
     addr = get_start_addr16(rect->x1, rect->y1);
     palette = CUR_WORK->ext->palette;
     fgcol = palette[attr->color];
@@ -1694,6 +1714,28 @@ void arrow(Vwk * vwk, Point * point, int count)
 }
 
 
+#if CONF_WITH_MACVID
+/*
+ * draw_line_mac - any line, by the Mac
+ */
+static void draw_line_mac(const Line *line, WORD wrt_mode, UWORD color)
+{
+    MACOP op;
+
+    mac_screen(&op);
+    op.mode = wrt_mode;
+    op.x1 = line->x1;
+    op.y1 = line->y1;
+    op.x2 = line->x2;
+    op.y2 = line->y2;
+    op.fg = mac_pixel(CUR_WORK->ext, color);
+    op.bg = mac_pixel(CUR_WORK->ext, 0);
+    op.mask = LN_MASK;
+    LN_MASK = macvid_op(MV_LINE, &op);
+}
+#endif
+
+
 #if CONF_WITH_VDI_16BIT
 /*
  * draw_line16 - draw a line (general purpose) in 16-bit graphics
@@ -2354,6 +2396,13 @@ void abline(const Line *line, const WORD wrt_mode, UWORD color)
      */
     if (line->x1 == line->x2) {
 #if CONF_WITH_VDI_16BIT
+#if CONF_WITH_MACVID
+        if (MAC_DRAWS)
+        {
+            draw_line_mac(line, wrt_mode, color);
+            return;
+        }
+#endif
         if (TRUECOLOR_MODE)
         {
             swblit_vertical_line16(line, wrt_mode, color);
@@ -2433,6 +2482,11 @@ void abline(const Line *line, const WORD wrt_mode, UWORD color)
     ordered.y1 = y1;
     ordered.x2 = x2;
     ordered.y2 = y2;
+#if CONF_WITH_MACVID
+    if (MAC_DRAWS)
+        draw_line_mac(&ordered, wrt_mode, color);
+    else
+#endif
 #if CONF_WITH_VDI_16BIT
     if (TRUECOLOR_MODE)
         draw_line16(&ordered, wrt_mode, color);

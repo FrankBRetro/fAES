@@ -12,6 +12,7 @@
 
 #include "emutos.h"
 #include "asm.h"
+#include "intmath.h"
 #include "vdi_defs.h"
 #include "vdistub.h"
 #include "blitter.h"
@@ -196,7 +197,7 @@ static void vr_trnfm16(MFDB *src_mfdb, MFDB *dst_mfdb)
     src = src_mfdb->fd_addr;
     dst = dst_mfdb->fd_addr;
     planesize = (LONG)src_mfdb->fd_h * src_mfdb->fd_wdwidth;    /* in words */
-    formsize = planesize * sizeof(WORD) * 16;   /* in bytes */
+    formsize = planesize * sizeof(WORD) * src_mfdb->fd_nplanes; /* in bytes */
 
     /*
      * for now, if 'in place' we actually do a normal transform to a temp buf.
@@ -213,6 +214,22 @@ static void vr_trnfm16(MFDB *src_mfdb, MFDB *dst_mfdb)
         dst = tempbuf;
     }
 
+#if CONF_WITH_MACVID
+    if (macvid_there)
+    {
+        MACOP op;
+
+        op.src = src;
+        op.dst = dst;
+        op.planes = src_mfdb->fd_nplanes;
+        op.x2 = src_mfdb->fd_wdwidth;
+        op.y2 = src_mfdb->fd_h;
+        op.mode = src_mfdb->fd_stand;
+        macvid_op(MV_TRNFM, &op);
+    }
+    else
+#endif
+    {
     bzero(dst, formsize);   /* clear out the output */
 
     if (src_mfdb->fd_stand) /* handle standard -> device-dependent */
@@ -246,6 +263,8 @@ static void vr_trnfm16(MFDB *src_mfdb, MFDB *dst_mfdb)
                 }
             }
         }
+    }
+
     }
 
     if (tempbuf)
@@ -960,6 +979,10 @@ setup_info (struct raster_t *raster, struct blit_frame * info)
     info->d_nxpl = 2;           /* next plane offset (destination) */
 
 #if CONF_WITH_VDI_16BIT
+#if CONF_WITH_MACVID
+    if (macvid_there && (info->plane_ct == 32))
+        return FALSE;
+#endif
     return (info->plane_ct <= 16) ? FALSE : TRUE;
 #else
     return (info->plane_ct <= 8) ? FALSE : TRUE;
@@ -979,6 +1002,28 @@ static void vro_cpyfm16(struct blit_frame *info)
     WORD mode, rows, cols;
 
     mode = INTIN[0];
+
+#if CONF_WITH_MACVID
+    if (macvid_there)
+    {
+        MACOP op;
+
+        op.dst = info->d_form;
+        op.dwrap = info->d_nxln;
+        op.planes = info->plane_ct;
+        op.mode = mode;
+        op.x1 = info->d_xmin;
+        op.y1 = info->d_ymin;
+        op.x2 = info->d_xmax;
+        op.y2 = info->d_ymax;
+        op.src = info->s_form;
+        op.swrap = info->s_nxln;
+        op.sx = info->s_xmin;
+        op.sy = info->s_ymin;
+        macvid_op(MV_COPY, &op);
+        return;
+    }
+#endif
 
     /*
      * init pointers & increments
@@ -1230,6 +1275,43 @@ static void vrt_cpyfm16(struct blit_frame *info)
     UWORD *palette, src_mask, bit_mask, fgcol, bgcol;
 
     mode = INTIN[0];
+
+#if CONF_WITH_MACVID
+    if (macvid_there)
+    {
+        VwkExt *ext = CUR_WORK->ext;
+        MACOP op;
+
+        if ((mode < MD_REPLACE) || (mode > MD_ERASE))
+            return;
+        op.dst = (UBYTE *)info->d_form + (LONG)info->d_ymin * info->d_nxln
+                + muls(info->d_xmin, info->plane_ct / 8);
+        op.dwrap = info->d_nxln;
+        op.planes = info->plane_ct;
+        op.mode = mode - 1;
+        op.x1 = op.y1 = 0;
+        op.x2 = info->s_xmax - info->s_xmin + 1;
+        op.y2 = info->s_ymax - info->s_ymin + 1;
+        if (info->plane_ct == 32)
+        {
+            op.fg = ext->palette32[info->fg_col];
+            op.bg = ext->palette32[info->bg_col];
+        }
+        else
+        {
+            op.fg = ext->palette[info->fg_col];
+            op.bg = ext->palette[info->bg_col];
+        }
+        if (mode == MD_ERASE)
+            op.fg = op.bg;
+        op.src = info->s_form + ((LONG)info->s_ymin * (info->s_nxln / sizeof(WORD))) + (info->s_xmin >> 4);
+        op.swrap = info->s_nxln;
+        op.sx = info->s_xmin & 0x000f;
+        op.extra = 0;
+        macvid_op(MV_MONO, &op);
+        return;
+    }
+#endif
 
     palette = CUR_WORK->ext->palette;
     fgcol = palette[info->fg_col];

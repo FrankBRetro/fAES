@@ -21,6 +21,7 @@
 #include "biosext.h"
 #include "asm.h"
 #include "natfeat.h"
+#include "macvid.h"
 #include "tosvars.h"
 #include "lineavars.h"
 #include "nvram.h"
@@ -619,9 +620,27 @@ WORD current_video_mode;
 WORD vsetmode(WORD mode)
 {
     WORD ret;
+#if CONF_WITH_MACVID
+    WORD mac;
+#endif
 
     if (!has_videl)
         return 0x58;    /* unimplemented xbios call: return function # */
+
+#if CONF_WITH_MACVID
+    mac = macvid_mode;
+    if ((mode == -1) && mac)
+        return mac;
+    if (mode != -1)
+    {
+        macvid_setmode(mode);
+        if (MAC_SCREEN)
+        {
+            sshiftmod = FALCON_REZ;
+            return mac ? mac : current_video_mode;
+        }
+    }
+#endif
 
     if (mode == -1)
         return current_video_mode;
@@ -655,6 +674,10 @@ WORD vsetmode(WORD mode)
         sshiftmod = FALCON_REZ;
     }
 
+#if CONF_WITH_MACVID
+    if (mac)
+        return mac;
+#endif
     return ret;
 }
 
@@ -729,6 +752,11 @@ LONG vgetsize(WORD inmode)
 
     if (!has_videl)
         return 0x5b;    /* unimplemented xbios call: return function # */
+
+#if CONF_WITH_MACVID
+    if (macvid_is_mode(inmode))
+        return macvid_size(inmode);
+#endif
 
     mode = inmode & VIDEL_VALID;    /* ignore invalid bits */
     if ((mode&VIDEL_BPPMASK) > VIDEL_TRUECOLOR) {   /* fixup invalid bpp */
@@ -921,6 +949,11 @@ WORD monitor, currentmode;
     if (!has_videl)
         return -32;
 
+#if CONF_WITH_MACVID
+    if (macvid_is_mode(mode))
+        return mode;
+#endif
+
     monitor = vmontype();
     if (monitor == MON_MONO)
         return FALCON_ST_HIGH;
@@ -968,6 +1001,13 @@ WORD videl_check_moderez(WORD moderez)
 
 void videl_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
 {
+#if CONF_WITH_MACVID
+    if (MAC_SCREEN)
+    {
+        macvid_info(planes, hz_rez, vt_rez);
+        return;
+    }
+#endif
     *planes = get_videl_bpp();
     *hz_rez = get_videl_width();
     *vt_rez = get_videl_height();

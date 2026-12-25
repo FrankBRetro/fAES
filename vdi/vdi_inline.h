@@ -10,6 +10,22 @@
 #ifndef _VDI_INLINE_H
 #define _VDI_INLINE_H
 
+#if CONF_WITH_MACVID
+/* the value of a pixel for the colour 'n' of the hardware's palette */
+static __inline__ ULONG mac_pixel(const VwkExt *ext, WORD n)
+{
+    return (v_planes == 32) ? ext->palette32[n] : ext->palette[n];
+}
+
+/* the screen, for the Mac */
+static __inline__ void mac_screen(MACOP *op)
+{
+    op->dst = v_bas_ad;
+    op->dwrap = v_lin_wr;
+    op->planes = v_planes;
+}
+#endif
+
 #if CONF_WITH_VDI_16BIT
 static __inline__ UWORD *get_start_addr16(const WORD x, const WORD y)
 {

@@ -37,6 +37,7 @@
 #include "deskmain.h"
 #include "has.h"
 #include "biosdefs.h"
+#include "macvid.h"
 #include "xbiosbind.h"
 
 #if CONF_DESK_LONGNAMES
@@ -56,6 +57,8 @@ static WORD tos_resolution(BOOL medium)
     if (has_videl)
     {
         now = VsetMode(-1);
+        if (now & MACVID_MODE)      /* the screen of SpriNTtoMac */
+            now = (VgetMonitor() == MON_VGA) ? VIDEL_VGA : 0;
         mode = VIDEL_COMPAT | (now & (VIDEL_VGA|VIDEL_PAL)) | (medium ? (VIDEL_80COL|VIDEL_2BPP) : VIDEL_4BPP);
         if (now & VIDEL_VGA)
             mode |= VIDEL_VERTICAL;

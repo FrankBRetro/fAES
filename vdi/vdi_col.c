@@ -611,6 +611,10 @@ void set_color16(Vwk *vwk, WORD colnum, WORD *rgb)
     b = vdi2fivebits(rgb[2]);
 
     vwk->ext->palette[palnum] = (r << 11) | (g << 6) | b;
+#if CONF_WITH_MACVID
+    vwk->ext->palette32[palnum] = ((ULONG)divu(rgb[0]*255UL+500, 1000) << 16)
+            | (divu(rgb[1]*255UL+500, 1000) << 8) | divu(rgb[2]*255UL+500, 1000);
+#endif
 }
 
 
@@ -830,6 +834,17 @@ static void vq_color16(Vwk *vwk)
      * return actual current value
      */
     palnum = MAP_COL[colnum] & (numcolors-1);
+#if CONF_WITH_MACVID
+    if (v_planes == 32)
+    {
+        ULONG c = ext->palette32[palnum];
+
+        INTOUT[1] = divu(((c >> 16) & 0xff)*1000UL+127, 255);
+        INTOUT[2] = divu(((c >> 8) & 0xff)*1000UL+127, 255);
+        INTOUT[3] = divu((c & 0xff)*1000UL+127, 255);
+        return;
+    }
+#endif
     rgb = ext->palette[palnum];
 
     INTOUT[1] = fivebits2vdi(rgb >> 11);

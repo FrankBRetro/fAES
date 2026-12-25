@@ -29,6 +29,7 @@
 #include "deskwin.h"
 #include "deskinf.h"
 #include "deskfun.h"
+#include "macvid.h"
 #include "deskrez.h"
 #include "aesdefs.h"
 #include "desksupp.h"
@@ -175,8 +176,14 @@ OBJECT *tree, *obj;
 int i, selected;
 WORD oldmode, oldbase, oldoptions;
 WORD mode, monitor;
+WORD macmode = 0;
 
     oldmode = VsetMode(-1);
+    if (oldmode & MACVID_MODE)      /* the screen of SpriNTtoMac: none of these */
+    {
+        macmode = oldmode;
+        oldmode = MACVID_MODE | ((VgetMonitor() == MON_VGA) ? VIDEL_VGA : 0);
+    }
     oldbase = oldmode & (VIDEL_VERTICAL|VIDEL_COMPAT|VIDEL_80COL|VIDEL_BPPMASK);
     oldoptions = oldmode & (VIDEL_OVERSCAN|VIDEL_PAL|VIDEL_VGA);
     if (!(oldoptions&VIDEL_VGA))    /* if RGB mode, */
@@ -185,7 +192,7 @@ WORD mode, monitor;
     for (i = 0; i < NUM_FALCON_BUTTONS; i++)
         if (oldbase == falconmode_from_button[i])
             break;
-    selected = i;
+    selected = macmode ? -1 : i;
 
     /* remember monitor type */
     monitor = VgetMonitor();
@@ -230,6 +237,12 @@ WORD mode, monitor;
 
     /* look for button with SELECTED state */
     i = inf_gindex(tree,FREZLIST,NUM_FALCON_BUTTONS);
+    if ((i < 0) && macmode && for_workspace)    /* nothing chosen: another one like this */
+    {
+        *newres = FALCON_REZ;
+        *newmode = macmode;
+        return 1;
+    }
     if (i < 0)                  /* paranoia */
         return 0;
     if ((i == selected) && !for_workspace)      /* no change */

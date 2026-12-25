@@ -377,6 +377,8 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         ret = wm_delete(WM_HANDLE);
         break;
     case WIND_GET:
+        if ((WM_WFIELD == WF_FIRSTXYWH) || (WM_WFIELD == WF_NEXTXYWH))
+            rlr->p_asked = TRUE;
         ret = wm_get(WM_HANDLE, WM_WFIELD, &WM_OX, &WM_IX);
         break;
     case WIND_SET:
@@ -392,13 +394,25 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         if (gl_mint && (WM_BEGUP & WU_NOWAIT))
         {
             /* AES 4.0: only if it is free: returns 0 if it is not */
-            if (wind_spb.sy_tas && (wind_spb.sy_owner != rlr))
+            if ((wind_spb.sy_tas && (wind_spb.sy_owner != rlr))
+             || (((WM_BEGUP & ~WU_NOWAIT) == BEG_UPDATE) && fm_covers()))
             {
                 ret = FALSE;
                 break;
             }
         }
-        wm_update(WM_BEGUP & ~WU_NOWAIT);
+        switch(WM_BEGUP & ~WU_NOWAIT)
+        {
+        case BEG_UPDATE:
+            fm_begin();
+            break;
+        case END_UPDATE:
+            fm_end();
+            break;
+        default:
+            wm_update(WM_BEGUP & ~WU_NOWAIT);
+            break;
+        }
         break;
     case WIND_CALC:
         wm_calc(WM_WCTYPE, WM_WCKIND, WM_WCIX, WM_WCIY, WM_WCIW, WM_WCIH,

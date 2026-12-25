@@ -348,7 +348,7 @@ static void init_wk(Vwk * vwk)
         memcpy(vwk->ext->req_col, REQ_COL, sizeof(REQ_COL));
         memcpy(vwk->ext->req_col+16, req_col2, sizeof(req_col2));
         /* convert requested colour values to pseudo-palette */
-        for (l = 0; l < 255; l++)
+        for (l = 0; l < 256; l++)
             set_color16(vwk, l, vwk->ext->req_col[l]);
     }
 #endif

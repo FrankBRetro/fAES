@@ -55,6 +55,7 @@
 #include "serport.h"
 #include "string.h"
 #include "natfeat.h"
+#include "macvid.h"
 #include "delay.h"
 #include "biosbind.h"
 #include "memory.h"
@@ -219,6 +220,9 @@ static void bios_init(void)
 #if DETECT_NATIVE_FEATURES
     KDEBUG(("natfeat_init()\n"));
     natfeat_init();
+#if CONF_WITH_MACVID
+    macvid_init();      /* it has some of the TT-RAM */
+#endif
 #endif
 #if STONX_NATIVE_PRINT
     KDEBUG(("stonx_kprintf_init()\n"));

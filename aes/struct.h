@@ -164,6 +164,8 @@ struct aespd                /* process descriptor */
         /* per-process state added for the MiNT-aware AES (doc/aes-globals.txt) */
         WORD    p_mintpid;      /* MiNT mode: owner of a pool AESPD, else -1 */
         WORD    p_wake;         /* SpriNT: 0 while its process sleeps, see mint_sleep() */
+        UBYTE   p_asked;        /* has it asked what can be seen since wind_update()? */
+        UBYTE   p_direct;       /* it draws without asking, see fm_begin() */
         WORD    p_term;         /* MiNT mode: AP_TERM still to be sent, see aq_term() */
         WORD    p_searchnext;   /* appl_search() position for this process */
         OBJECT  *p_mntree;      /* menu bar set by this process (menu_bar()), or NULL */
