@@ -91,18 +91,56 @@ GLOBAL WORD     gl_dafirst;     /* object # of first DA entry */
  * Without CONF_WITH_MENU_EXTENSION (small ROMs) the program's tree is used
  * as always, and what does not fit is left out.
  */
-#define MAX_APPS    (MINT_MAX_PDS+1)        /* the pool, and process 0 */
+#define MAX_APPS    (MINT_MAX_PDS+1)        /* the pool, and process 0; see mn_tables() */
 #if CONF_WITH_MENU_EXTENSION
 # define APP_SLOTS  MAX_APPS
-static OBJECT   desk_tree[3+MAX_APPS+NUM_ACCS];
+#define MANY_APPS   200                     /* more lines than any screen has */
+static OBJECT   few_tree[3+MAX_APPS+NUM_ACCS];
+static OBJECT   *desk_tree = few_tree;
 #else
 # define APP_SLOTS  (NUM_ACCS-D.g_accreg)
 #endif
 
 #define HIDDEN_MARK 0xf9                    /* a dot in front of a hidden program */
-static AESPD    *desk_app[MAX_APPS];
-static char     desk_text[MAX_APPS][DESK_TITLELEN];
+static AESPD    *few_app[MAX_APPS];
+static char     few_text[MAX_APPS][DESK_TITLELEN];
+static AESPD    **desk_app = few_app;
+static char     (*desk_text)[DESK_TITLELEN] = few_text;
+static WORD     desk_room = MAX_APPS;
 static WORD     desk_napps;
+
+
+#if CONF_WITH_MENU_EXTENSION
+/*
+ * MiNT mode, called when the AES starts (on) and ends: a menu for more
+ * programs, where there can be more
+ */
+void mn_tables(BOOL on)
+{
+    static char *room;
+    char *p;
+
+    if (room)
+        dos_free(room);
+    room = NULL;
+    desk_tree = few_tree;
+    desk_app = few_app;
+    desk_text = few_text;
+    desk_room = MAX_APPS;
+    if (!on || (gl_maxpds <= MINT_MAX_PDS))
+        return;
+    p = room = dos_alloc_anyram(MANY_APPS * (LONG)(sizeof(OBJECT) + sizeof(AESPD *) + DESK_TITLELEN)
+                                + (3+NUM_ACCS) * sizeof(OBJECT));
+    if (!p)
+        return;
+    desk_app = (AESPD **)p;
+    p += MANY_APPS * sizeof(AESPD *);
+    desk_tree = (OBJECT *)p;
+    p += (MANY_APPS+3+NUM_ACCS) * sizeof(OBJECT);
+    desk_text = (char (*)[DESK_TITLELEN])p;
+    desk_room = MANY_APPS;
+}
+#endif
 
 
 static WORD menu_sub(OBJECT *tree, WORD ititle)
@@ -535,7 +573,7 @@ static void desk_menu(OBJECT *tree)
     dabox = tree[themenus].ob_head;
     ob_actxywh(tree, dabox, &t);
 
-    list_apps(DESK_TITLELEN-3, MAX_APPS);
+    list_apps(DESK_TITLELEN-3, desk_room);
 #if CONF_WITH_WORKSPACES
     app_menu();
 #endif

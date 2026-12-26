@@ -122,6 +122,28 @@ static BOOL runs_alongside(WORD isgraf)
 }
 
 
+#if CONF_DESK_STANDALONE
+/* SpriNT's program for TOS programs in windows: it shows texts, too.  NULL: another one, or none */
+char *text_viewer(void)
+{
+    static const char name[] = "SPRWIN.PRG";
+    char *p = NULL, *end;
+    WORD i, n = sizeof(name) - 1;
+
+    if ((WORD)global[1] != -1)
+        return NULL;
+    shel_envrn((char *)&p, "TOSRUN=");
+    if (!p || ((end = p + strlen(p) - n) < p))
+        return NULL;
+    for (i = 0; i < n; i++)
+        if (toupper(end[i]) != name[i])
+            return NULL;
+
+    return p;
+}
+#endif
+
+
 static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
 {
     WORD ret;

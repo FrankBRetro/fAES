@@ -980,6 +980,9 @@ void gem_main(void)
     ws_init();
 #endif
     mint_init();                    /* detect MiNT (sets gl_mint) */
+#if CONF_WITH_MENU_EXTENSION
+    mn_tables(TRUE);
+#endif
 
     num_accs = count_accs();        /* puts ACC names in acc[].name */
     mint_accs = 0;
@@ -1098,6 +1101,9 @@ void gem_main(void)
     unset_aestrap();
     enable_interrupts();
 
+#if CONF_WITH_MENU_EXTENSION
+    mn_tables(FALSE);
+#endif
     mint_exit();                    /* release the AES lock */
 
     if (D.g_acc)

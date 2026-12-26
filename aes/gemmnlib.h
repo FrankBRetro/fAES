@@ -39,6 +39,7 @@ void mn_again(void);
 BOOL mn_showother(AESPD *gone);
 void mn_init(void);
 AESPD *mn_deskapp(WORD *item, BOOL *isapp);
+void mn_tables(BOOL on);
 void mn_switchto(AESPD *p);
 #if CONF_WITH_WORKSPACES
 /* the submenu of a program in the Desk menu */

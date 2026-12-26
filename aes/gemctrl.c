@@ -288,7 +288,8 @@ static WORD drag_slider(WORD wh, WORD slider, WORD message)
             value = told;               /* it has gone */
             break;
         }
-        if ((value != told) && (owner->p_stat & WAITIN))
+        /* one at a time; it may be busy, or work in the background and never wait */
+        if ((value != told) && ((owner->p_stat & WAITIN) || !owner->p_qindex))
         {
             ap_sendmsg(appl_msg, message, owner, wh, value, 0, 0, 0);
             told = value;

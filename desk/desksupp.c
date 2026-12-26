@@ -1116,6 +1116,23 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
      */
 #if CONF_WITH_SHOW_FILE
     ret = fun_alert(1, STSHOW);
+#if CONF_DESK_STANDALONE
+    /* the program for TOS programs shows a text in a window of its own, if it is SpriNT's */
+    if (ret == 1)
+    {
+        char *viewer = text_viewer();
+
+        if (viewer)
+        {
+            strcpy(ptail, app_path);
+#if CONF_DESK_LONGNAMES
+            tail_name = ptail;
+#endif
+            strcpy(app_path, viewer);
+            return pro_run(TRUE, app_path, G.g_work, G.g_cwin, curr);
+        }
+    }
+#endif
     if (ret != 3)   /* user said "Show" or "Print" */
     {
         char *iobuf = dos_alloc_anyram(IOBUFSIZE);

@@ -101,8 +101,9 @@ typedef struct {
     WORD  code;                 /* ... its exit code */
 } CHILD;
 
-#define NUM_CHILDREN    MINT_MAX_PDS
-static CHILD children[NUM_CHILDREN];
+static CHILD few_children[MINT_MAX_PDS];
+static CHILD *children;                 /* gl_maxpds of them */
+static WORD num_children;               /* behind these all are free */
 
 /*
  * The screen manager process (phase 4d): a MiNT process of its own, started
@@ -128,7 +129,9 @@ static WORD  sm_wake, carrier_wake;     /* see wake_flag() */
  * mint_grow())
  */
 #define MINT_SPARE_PDS  2               /* keep this many free ones ready */
-static AESPROCESS *pool_ext[MINT_MAX_PDS-MINT_NUM_PDS];
+static AESPROCESS *few_ext[MINT_MAX_PDS];
+static AESPROCESS **pool_ext;           /* gl_maxpds of them */
+WORD  gl_maxpds;                        /* so many programs can use the AES */
 static WORD  num_ext;
 static WORD  acc_pds;                   /* AESPDs reserved for the accessories */
 static BOOL  pool_low;                  /* time to look whether to add one */
@@ -155,6 +158,25 @@ static __inline__ LONG Psemaphore(WORD mode, LONG id, LONG timeout)
         );
     return retval;
 }
+
+static __inline__ LONG Sysconf(WORD which)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.w  %1,-(sp)\n\t"
+        "move.w  #0x122,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #4,sp"
+         : "=r"(retval)
+         : "r"(which)
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
+#define SYSCONF_PROCS   4       /* processes per user */
+#define USUAL_PROCS     64      /* what SpriNT has on the ST: tables of the usual size will do */
 
 static __inline__ LONG Psetlimit(WORD which, LONG value)
 {
@@ -407,6 +429,27 @@ static BOOL mint_cookie(ULONG tag, ULONG *pvalue)
 
 
 /*
+ * more processes than on any Atari: tables for as many of them
+ */
+static void many_pds(void)
+{
+    LONG most = Sysconf(SYSCONF_PROCS), size;
+    char *more;
+
+    if ((most <= USUAL_PROCS) || (most > 0x7000))
+        return;
+    size = most * (sizeof(CHILD) + sizeof(AESPROCESS *));
+    more = dos_alloc_anyram(size);
+    if (!more)
+        return;
+    bzero(more, size);
+    gl_maxpds = (WORD)most;
+    pool_ext = (AESPROCESS **)more;
+    children = (CHILD *)(more + most * sizeof(AESPROCESS *));
+}
+
+
+/*
  * called once when the AES starts: detect MiNT and create the AES lock
  *
  * If MiNT is too old for the calls we need, or the lock cannot be
@@ -426,7 +469,11 @@ void mint_init(void)
     num_ext = 0;
     acc_pds = 0;
     pool_low = FALSE;
-    bzero(children, sizeof(children));
+    gl_maxpds = MINT_MAX_PDS;
+    children = few_children;
+    num_children = 0;
+    pool_ext = few_ext;
+    bzero(few_children, sizeof(few_children));
     sm_pid = -1;
     sm_cur = NULL;
     carrier = -1;
@@ -460,6 +507,7 @@ void mint_init(void)
         gl_sprint = TRUE;
         gl_threads = spr_thread_self() > 0;
         resched = (where > 0) ? (volatile WORD *)where : NULL;
+        many_pds();
     }
 }
 
@@ -473,6 +521,11 @@ void mint_exit(void)
         return;
     lock_depth = 0;
     Psemaphore(SEM_UNLOCK, AES_SEMAPHORE, 0L);
+    if (pool_ext != few_ext)
+        dos_free(pool_ext);
+    pool_ext = few_ext;
+    children = few_children;
+    gl_maxpds = MINT_MAX_PDS;
 }
 
 
@@ -753,7 +806,7 @@ BOOL mint_grow(WORD me)
         dos_free(a);
     }
 
-    for (n = pool_free(); (n < MINT_SPARE_PDS) && (num_ext < MINT_MAX_PDS-MINT_NUM_PDS); n++)
+    for (n = pool_free(); (n < MINT_SPARE_PDS) && (num_ext < gl_maxpds-MINT_NUM_PDS); n++)
     {
         a = dos_alloc_anyram(sizeof(AESPROCESS));
         if (!a)
@@ -1058,7 +1111,9 @@ BOOL mint_reap(void)
 #endif
 
     /* programs started by a process that no longer exists: no CH_EXIT */
-    for (i = 0; i < NUM_CHILDREN; i++)
+    while (num_children && !children[num_children-1].pid)
+        num_children--;
+    for (i = 0; i < num_children; i++)
     {
         if (children[i].pid && (Pkill_null(children[i].parent) < 0))
             children[i].pid = 0;
@@ -1137,7 +1192,7 @@ BOOL mint_children(WORD me)
     WORD msg[8];
     BOOL done = FALSE;
 
-    for (c = children; c < children + NUM_CHILDREN; c++)
+    for (c = children; c < children + num_children; c++)
     {
         if (!c->pid || (c->parent != me))
             continue;
@@ -1246,12 +1301,12 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
     LONG pid, limit;
     AESPD *p;
 
-    for (slot = 0; slot < NUM_CHILDREN; slot++)
+    for (slot = 0; slot < gl_maxpds; slot++)
         if (!children[slot].pid)
             break;
     /* all of them taken: the end of one that nobody wants to hear about */
-    if (slot >= NUM_CHILDREN)
-        for (slot = 0; slot < NUM_CHILDREN; slot++)
+    if (slot >= gl_maxpds)
+        for (slot = 0; slot < gl_maxpds; slot++)
             if (children[slot].ended)
                 break;
     for (i = 0; (pool_free() == 0) && (i < 100); i++)
@@ -1259,7 +1314,7 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
         pool_check();
         mint_nap();
     }
-    if ((slot >= NUM_CHILDREN) || (pool_free() == 0))
+    if ((slot >= gl_maxpds) || (pool_free() == 0))
         return 0;
 
     if (dir && dir[0])
@@ -1319,6 +1374,7 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
 
     children[slot].pid = (WORD)pid;
     children[slot].parent = Pgetpid();
+    num_children = max(num_children, slot + 1);
     children[slot].ppd = rlr;
     children[slot].apid = p->p_pid;
     children[slot].ended = FALSE;

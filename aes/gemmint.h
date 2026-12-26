@@ -36,7 +36,9 @@ extern BOOL mint_late;
 /*
  * AESPDs for other MiNT processes in MiNT mode (each is an AESPROCESS,
  * about 8.5 KB with its stack): MINT_NUM_PDS are allocated when the AES
- * starts, and more when needed, up to MINT_MAX_PDS (see mint_grow())
+ * starts, and more when needed, up to MINT_MAX_PDS (see mint_grow()), or
+ * as many as there can be processes where that is more than usual
+ * (SpriNTtoMac): gl_maxpds
  */
 #ifndef MINT_NUM_PDS
 #define MINT_NUM_PDS        2
@@ -44,6 +46,8 @@ extern BOOL mint_late;
 #ifndef MINT_MAX_PDS
 #define MINT_MAX_PDS        30
 #endif
+
+extern WORD gl_maxpds;
 
 /* index of the first pool AESPD; equal to totpds without MiNT */
 extern WORD gl_poolfirst;
