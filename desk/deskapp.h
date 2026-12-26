@@ -54,6 +54,12 @@
 /*
  * standard gem icons, always available
  */
+#if CONF_DESK_STANDALONE
+BOOL app_newcolours(void);
+WORD app_icontype(WORD index, CICON **pcolour);     /* G_CICON or G_ICON for g_iblist[index] */
+#else
+#define app_icontype(index, pcolour)    G_ICON
+#endif
 #define IG_HARD   0             /* hard drive */
 #define IG_FLOPPY 1             /* floppy drive */
 #define IG_FOLDER 2             /* folder */

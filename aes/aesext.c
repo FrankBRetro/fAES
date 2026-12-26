@@ -33,6 +33,7 @@
 #include "gsx2.h"
 #include "gsxdefs.h"
 #include "gemgsxif.h"
+#include "macvid.h"
 
 #if CONF_AES_LOADABLE
 
@@ -143,6 +144,13 @@ WORD check_moderez(WORD moderez)
         now = VsetMode(-1);             /* the present mode */
         if ((moderez <= 0) || (VgetMonitor() == MON_MONO))
             return 0;
+        if ((moderez & ~(VIDEL_BPPMASK|MACVID_SIZES)) == MACVID_MODE)
+        {
+            /* SpriNTtoMac's: only there, where 1024x768 can have 32 bits */
+            if (VgetSize(MACVID_MODE | 3 * MACVID_SIZE | MACVID_32BPP) != 1024L * 768 * 4)
+                return 0;
+            return (moderez == now) ? 0 : moderez;
+        }
         rez = falcon_mode(moderez, now);
         return (rez == now) ? 0 : rez;
     }
@@ -180,7 +188,47 @@ UWORD aes_palette(WORD pen)
 }
 
 
-/* the same for 32 bits */
+/*
+ * With 16 and 32 bits a colour icon is ANDed with a white shape of it.  That needs
+ * all bits, but pen 0 may be another colour, as with a theme: so it is white until
+ * 'on' is FALSE.  Nothing on the screen changes with that.
+ */
+void aes_purewhite(BOOL on)
+{
+    static WORD was[3];
+    static BOOL other;
+    WORD i;
+
+    if (on)
+    {
+        contrl[0] = 26;         /* vq_color() */
+        contrl[1] = 0;
+        contrl[3] = 2;
+        contrl[6] = gl_handle;
+        intin[0] = 0;
+        intin[1] = 0;
+        gsx2();
+        for (i = 0, other = FALSE; i < 3; i++)
+        {
+            was[i] = intout[i + 1];
+            if (was[i] != 1000)
+                other = TRUE;
+        }
+    }
+    if (!other)
+        return;
+    contrl[0] = 14;             /* vs_color() */
+    contrl[1] = 0;
+    contrl[3] = 4;
+    contrl[6] = gl_handle;
+    intin[0] = 0;
+    for (i = 0; i < 3; i++)
+        intin[i + 1] = on ? 1000 : was[i];
+    gsx2();
+}
+
+
+/* aes_palette() for 32 bits */
 ULONG aes_palette32(WORD pen)
 {
     aes_palette(pen);           /* leaves it in intout */

@@ -41,6 +41,7 @@
 #include "deskrsrc.h"
 #include "desksupp.h"
 #include "deskinf.h"
+#include "deskwall.h"
 #include "deskext.h"
 #include "deskins.h"
 #include "deskfun.h"
@@ -852,6 +853,12 @@ WORD inf_pref(void)
 
 
 #if CONF_WITH_BACKGROUNDS
+#if CONF_DESK_STANDALONE
+#define DESK_SPEC   G.g_deskspec        /* there may be a picture above it */
+#else
+#define DESK_SPEC   G.g_screen[DROOT].ob_spec
+#endif
+
 /*
  *      Handle background pattern/colour configuration dialog
  */
@@ -861,6 +868,24 @@ BOOL inf_backgrounds(void)
     WORD ret;
     LONG curdesk, curwin;
     WORD i, index, unused;
+
+#if CONF_DESK_STANDALONE
+    /* first the one for pictures, where there can be any */
+    if (wall_can())
+    {
+        ret = wall_dialog();
+        if (ret != WALL_COLOURS)
+        {
+            if (ret)
+            {
+                G.g_screen[DROOT].ob_spec = DESK_SPEC;
+                wall_background();
+                do_wredraw(DESKWH, &G.g_desk);
+            }
+            return FALSE;
+        }
+    }
+#endif
 
     /* set pattern/colour index and first unused colour */
     switch(gl_nplanes)
@@ -886,7 +911,7 @@ BOOL inf_backgrounds(void)
         obj->ob_flags |= HIDETREE;
 
     /* set the initially-displayed background pattern */
-    curdesk = G.g_screen[DROOT].ob_spec;
+    curdesk = DESK_SPEC;
     curwin = G.g_screen[DROOT+1].ob_spec;
     tree[BGSAMPLE].ob_spec = ((tree[BGDESK].ob_state & SELECTED) ? curdesk : curwin)
                             | SAMPLE_BORDER_FLAGS;
@@ -932,13 +957,17 @@ BOOL inf_backgrounds(void)
     if (ret == BGOK)
     {
         /* check for desktop background change */
-        if (G.g_screen[DROOT].ob_spec != curdesk)
+        if (DESK_SPEC != curdesk)
         {
 #if !CONF_DESK_STANDALONE
             set_aes_background(curdesk & 0xff);
 #endif
             G.g_patcol[index].desktop = curdesk & 0xff;
+            DESK_SPEC = curdesk;
+#if CONF_DESK_STANDALONE
             G.g_screen[DROOT].ob_spec = curdesk;
+            wall_background();
+#endif
             do_wredraw(DESKWH, &G.g_desk);
         }
 

@@ -1313,7 +1313,7 @@ WORD wm_highest(AESPD *p)
 
 
 /* what the user has chosen, for all workspaces: see WSO_SETTING */
-UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1 };
+UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85 };
 
 /* draw the borders of all windows */
 void wm_borders(void)
@@ -1758,6 +1758,9 @@ WORD wm_create(WORD kind, GRECT *pt)
     if (i < NUM_WIN)
     {
         w_setup(rlr, i, kind);
+#if CONF_WITH_WORKSPACES
+        lay_glasses(i, NULL, 0);        /* it may have been another one's number */
+#endif
         w_setsize(WS_CURR, i, &gl_rzero);
         w_setsize(WS_PREV, i, &gl_rzero);
         w_setsize(WS_FULL, i, pt);
@@ -2573,6 +2576,9 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         pwin->w_glass[0] = max(0, min(100, pwin->w_glass[0]));
         lay_sync();
         ret = gl_layers != 0;
+        break;
+    case WF_GLASSES:
+        ret = lay_glasses(w_handle, *(WORD **)pinwds, pinwds[2]);
         break;
     case WF_BEVENT:
         if (pinwds[0] & 1)

@@ -42,6 +42,7 @@
 #include "deskmain.h"
 #include "deskinf.h"
 #include "desklong.h"
+#include "deskwall.h"
 
 
 #define SPACE 0x20
@@ -210,6 +211,10 @@ WNODE *win_alloc(WORD obid)
         pw->w_vncol = 0;
         pw->w_vnrow = 0x0;
         pw->w_id = wind_create_grect(WINDOW_STYLE, &G.g_desk);
+#if CONF_DESK_STANDALONE
+        if (pw->w_id > 0)
+            wall_glass(pw->w_id);
+#endif
         if (pw->w_id != -1)
         {
             return pw;
@@ -502,7 +507,6 @@ void win_bldview(WNODE *pwin, GRECT *r)
             break;
         case V_ICON:
             ib = &si->u.icon.block;
-            obj->ob_type = G_ICON;
             win_icalc(pstart, pwin);
             anode = pstart->f_pa;
             if (anode)
@@ -516,6 +520,7 @@ void win_bldview(WNODE *pwin, GRECT *r)
                     i_index = (pstart->f_isap) ? IG_APPL : IG_DOCU;
             }
             si->u.icon.index = i_index;
+            obj->ob_type = app_icontype(i_index, &si->u.icon.colour);
             obj->ob_spec = (LONG)ib;
             memcpy(ib, &G.g_iblist[i_index], sizeof(ICONBLK));
             ib->ib_ptext = fnode_label(pstart);

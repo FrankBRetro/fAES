@@ -13,5 +13,9 @@
 int change_resolution(WORD *newres,WORD *newmode);
 WORD workspace_resolution(void);
 extern BOOL other_layers;
+#if CONF_DESK_STANDALONE
+void mac_object(OBJECT *tree, WORD i, WORD parent, UWORD type, UWORD flags, LONG spec,
+                WORD x, WORD y, WORD w, WORD h);
+#endif
 
 #endif  /* _DESKREZ_H */

@@ -178,7 +178,7 @@ enum
     MR_LAYERS, MR_OTHER, MR_OK, MR_CANCEL, MR_OBJECTS
 };
 
-static void mac_object(OBJECT *tree, WORD i, WORD parent, UWORD type, UWORD flags, LONG spec,
+void mac_object(OBJECT *tree, WORD i, WORD parent, UWORD type, UWORD flags, LONG spec,
                         WORD x, WORD y, WORD w, WORD h)
 {
     OBJECT *obj = tree + i;

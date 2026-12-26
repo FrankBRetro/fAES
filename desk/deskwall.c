@@ -1,0 +1,380 @@
+/*
+ * deskwall.c - a picture behind the desktop (SpriNTtoMac)
+ *
+ * Copyright (C) 2026 Francis C Bullen
+ *
+ * This file is distributed under the GPL, version 2 or at your
+ * option any later version.  See doc/license.txt for details.
+ *
+ * The pictures are in a folder of the Mac, which knows how to read them: its
+ * host/wall.c gives us one in the size and with the pixels of our screen.  The AES
+ * draws it, as the root of the desktop's tree is a G_PICTURE: icons and windows
+ * are drawn as always.  This is for screens with 16 and 32 bits.
+ */
+
+#include "emutos.h"
+
+#if CONF_DESK_STANDALONE
+
+#include "string.h"
+#include "obdefs.h"
+#include "gsxdefs.h"
+#include "aesdefs.h"
+#include "aesbind.h"
+#include "gemdos.h"
+#include "deskbind.h"
+#include "deskglob.h"
+#include "desk_rsc.h"
+#include "deskapp.h"
+#include "deskfpd.h"
+#include "deskwin.h"
+#include "deskinf.h"
+#include "deskdir.h"
+#include "deskrez.h"
+#include "desksupp.h"
+#include "deskwall.h"
+#include "biosbind.h"
+#include "nls.h"
+#include "intmath.h"
+#include "optimize.h"
+
+/* the natives of host/wall.c */
+#define MV_WALLS    40
+#define MV_WALLNAME 41
+#define MV_WALL     42
+
+enum { FIT_WIDTH, TILE, ALL_OF_IT };
+enum { NONE_AT_ALL, ANY, THIS_ONE };
+
+#define LEN_NAME    64
+
+static WORD kind = ANY;                 /* what the user wants */
+static WORD how = FIT_WIDTH;
+static char wanted[LEN_NAME];
+static WORD solid = 70;                 /* our windows, in per cent */
+
+static FDB wall;                        /* fd_addr NULL: there is none */
+static WORD is_kind, is_how;            /* what is in it */
+static LONG is_n;                       /* 1 + number */
+
+static LONG feature;                    /* the native feature SPRINTTOMAC, -1: none */
+
+LONG wall_nfid(const char *name);
+LONG wall_nf(LONG what, ...);
+
+__asm__(
+    ".text\n"
+    "_wall_nfid:\n"
+    "       .word   0x7300\n"
+    "       rts\n"
+    "_wall_nf:\n"
+    "       .word   0x7301\n"
+    "       rts\n"
+);
+
+
+BOOL wall_can(void)
+{
+    ULONG *jar;
+
+    if (!feature)
+    {
+        feature = -1;
+        jar = (ULONG *)Setexc(0x5a0/4, -1L);
+        for ( ; jar && jar[0]; jar += 2)
+            if (jar[0] == 0x5f5f4e46UL)     /* __NF */
+                feature = wall_nfid("SPRINTTOMAC");
+        /* the AES must know what a G_PICTURE is */
+        if (!feature || !shel_write(SHW_WORKSPACE, WSO_PICTURE, 0, NULL, NULL))
+            feature = -1;
+    }
+
+    return (feature > 0) && ((gl_nplanes == 16) || (gl_nplanes == 32));
+}
+
+
+/* the number of the picture with that name, or -1 */
+static LONG find(const char *name)
+{
+    char buf[LEN_NAME];
+    LONG i, n = wall_nf(feature + MV_WALLS);
+
+    for (i = 0; i < n; i++)
+        if (wall_nf(feature + MV_WALLNAME, i, buf, (LONG)LEN_NAME) && (strcmp(buf, name) == 0))
+            return i;
+
+    return -1;
+}
+
+
+/* get it, if it is not there yet */
+static void load(BOOL another)
+{
+    LONG n = -1;
+
+    if ((kind == NONE_AT_ALL) || !wall_can())
+    {
+        if (wall.fd_addr)
+            dos_free(wall.fd_addr);
+        wall.fd_addr = NULL;
+        return;
+    }
+    if (kind == THIS_ONE)
+    {
+        n = find(wanted);
+        if (n < 0)                      /* it is gone: any other */
+            another = !wall.fd_addr;
+    }
+    if (wall.fd_addr && !another && (is_kind == kind) && (is_how == how)
+     && ((kind == ANY) || (is_n == n + 1)))
+        return;
+
+    if (!wall.fd_addr)
+    {
+        wall.fd_w = gl_width;
+        wall.fd_h = gl_height;
+        wall.fd_wdwidth = (gl_width + 15) / 16;
+        wall.fd_stand = 0;
+        wall.fd_nplanes = gl_nplanes;
+        wall.fd_addr = dos_alloc_anyram((LONG)wall.fd_wdwidth * 2 * gl_nplanes * gl_height);
+        if (!wall.fd_addr)
+            return;
+    }
+    /* only how it is laid out has changed: the same one again */
+    if ((kind == ANY) && !another && is_n)
+        n = is_n - 1;
+    is_n = wall_nf(feature + MV_WALL, n, wall.fd_addr, (LONG)wall.fd_wdwidth * 16, (LONG)gl_height,
+                   (LONG)gl_nplanes, (LONG)how);
+    is_kind = kind;
+    is_how = how;
+    if (!is_n)
+    {
+        dos_free(wall.fd_addr);
+        wall.fd_addr = NULL;
+    }
+}
+
+
+/* the root has its pattern already */
+void wall_background(void)
+{
+    OBJECT *root = G.g_screen + DROOT;
+
+    load(FALSE);
+    root->ob_type = wall.fd_addr ? G_PICTURE : G_BOX;
+    if (wall.fd_addr)
+        root->ob_spec = (LONG)&wall;
+}
+
+
+/* one sees through the background of our windows, if the AES has them as layers */
+void wall_glass(WORD handle)
+{
+    if (wall_can())
+        wind_set(handle, WF_GLASS, solid, GLASS_BLUR | GLASS_MOST, 0, 0);
+}
+
+
+/* ---- EMUDESK.INF: #J what how solid name@ ---- */
+
+char *wall_read(char *pcurr)
+{
+    WORD i, k, h;
+
+    pcurr = scan_2(pcurr, &k);
+    pcurr = scan_2(pcurr, &h);
+    pcurr = scan_2(pcurr, &solid);
+    if ((solid < 10) || (solid > 100))
+        solid = 70;
+    kind = ((k >= NONE_AT_ALL) && (k <= THIS_ONE)) ? k : ANY;
+    how = (h == TILE) ? TILE : FIT_WIDTH;
+    while (*pcurr == ' ')
+        pcurr++;
+    for (i = 0; *pcurr && (*pcurr != '@') && (*pcurr != '\r') && (*pcurr != '\n'); pcurr++)
+        if (i < LEN_NAME - 1)
+            wanted[i++] = *pcurr;
+    wanted[i] = '\0';
+
+    return pcurr;
+}
+
+
+char *wall_write(char *pcurr)
+{
+    return pcurr + sprintf(pcurr, "#J %02X %02X %02X %s@\r\n", kind, how, solid, wanted);
+}
+
+
+/* ---- the dialog ---- */
+
+#define LINES       8
+#define SOLIDS      5                   /* choices for our windows */
+#define SHOWN       26                  /* letters of a name */
+
+enum
+{
+    WD_ROOT, WD_TITLE, WD_KINDS, WD_ANY, WD_THIS, WD_NONE,
+    WD_LIST, WD_LINE, WD_UP = WD_LINE + LINES, WD_DOWN, WD_FRAME, WD_VIEW,
+    WD_HOWS, WD_FIT, WD_TILE, WD_TWINDOWS, WD_WINDOWS, WD_WINDOW, WD_COLOURS = WD_WINDOW + SOLIDS, WD_OK, WD_CANCEL, WD_OBJECTS
+};
+
+/* a small one to look at; NULL: there is none */
+static void view(OBJECT *tree, FDB *small, LONG n)
+{
+    BOOL ok = small->fd_addr && (n >= 0)
+        && wall_nf(feature + MV_WALL, n, small->fd_addr, (LONG)small->fd_w, (LONG)small->fd_h,
+                   (LONG)gl_nplanes, (LONG)ALL_OF_IT);
+
+    tree[WD_VIEW].ob_type = ok ? G_PICTURE : G_BOX;
+    tree[WD_VIEW].ob_spec = ok ? (LONG)small : 0x00001141L;
+}
+
+
+static void fill_list(OBJECT *tree, char text[LINES][SHOWN + 2], LONG top, LONG chosen, LONG count)
+{
+    WORD i;
+
+    for (i = 0; i < LINES; i++)
+    {
+        text[i][0] = ' ';
+        text[i][1] = '\0';
+        if (top + i < count)
+            wall_nf(feature + MV_WALLNAME, top + i, text[i] + 1, (LONG)SHOWN);
+        tree[WD_LINE + i].ob_state = ((top + i == chosen) && (chosen >= 0)) ? SELECTED : NORMAL;
+    }
+}
+
+
+static void choose(OBJECT *tree, WORD first, WORD n, WORD obj)
+{
+    WORD i;
+
+    for (i = first; i < first + n; i++)
+        tree[i].ob_state &= ~SELECTED;
+    tree[obj].ob_state |= SELECTED;
+}
+
+
+/* TRUE: draw the desktop again */
+WORD wall_dialog(void)
+{
+    static char text[LINES][SHOWN + 2];
+    static const WORD part[SOLIDS] = { 100, 85, 70, 55, 40 };
+    static char *const label[SOLIDS] = { "100%", "85%", "70%", "55%", "40%" };
+    WNODE *pw;
+    OBJECT tree[WD_OBJECTS];
+    FDB small;
+    LONG count, chosen, top = 0;
+    WORD i, obj, ret = FALSE;
+
+    count = wall_nf(feature + MV_WALLS);
+    chosen = wanted[0] ? find(wanted) : -1;
+    if ((chosen < 0) && is_n && (is_n <= count))
+        chosen = is_n - 1;              /* the one that is there now */
+    if (chosen >= 0)
+        top = max(0, min(chosen - LINES / 2, count - LINES));
+
+    mac_object(tree, WD_ROOT, NIL, G_BOX, FL3DBAK, 69888L, 0, 0, 60, 21);
+    rsrc_obfix(tree, WD_ROOT);
+    tree[WD_ROOT].ob_state = OUTLINED;
+    mac_object(tree, WD_TITLE, WD_ROOT, G_STRING, NONE, (LONG)_("Desktop background"), 1, 1, 58, 1);
+    tree[WD_TITLE].ob_state = 0xff00|WHITEBAK;
+    mac_object(tree, WD_KINDS, WD_ROOT, G_IBOX, NONE, 0L, 2, 3, 56, 1);
+    mac_object(tree, WD_ANY, WD_KINDS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("Any picture"), 0, 0, 17, 1);
+    mac_object(tree, WD_THIS, WD_KINDS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("This picture"), 19, 0, 17, 1);
+    mac_object(tree, WD_NONE, WD_KINDS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("No picture"), 38, 0, 17, 1);
+    tree[(kind == ANY) ? WD_ANY : (kind == THIS_ONE) ? WD_THIS : WD_NONE].ob_state |= SELECTED;
+
+    mac_object(tree, WD_LIST, WD_ROOT, G_BOX, NONE, 0x00ff1100L, 2, 5, SHOWN + 1, LINES);
+    for (i = 0; i < LINES; i++)
+        mac_object(tree, WD_LINE + i, WD_LIST, G_STRING, TOUCHEXIT, (LONG)text[i], 0, i, SHOWN + 1, 1);
+    mac_object(tree, WD_UP, WD_ROOT, G_BOXCHAR, TOUCHEXIT|FL3DIND|FL3DBAK, 0x01ff1100L, SHOWN + 3, 5, 2, 1);
+    mac_object(tree, WD_DOWN, WD_ROOT, G_BOXCHAR, TOUCHEXIT|FL3DIND|FL3DBAK, 0x02ff1100L, SHOWN + 3, 4 + LINES, 2, 1);
+    mac_object(tree, WD_FRAME, WD_ROOT, G_BOX, NONE, 0x00ff1100L, SHOWN + 7, 5, 25, LINES);
+    mac_object(tree, WD_VIEW, WD_ROOT, G_BOX, NONE, 0x00001141L, SHOWN + 7, 5, 25, LINES);
+
+    mac_object(tree, WD_HOWS, WD_ROOT, G_IBOX, NONE, 0L, 2, 14, 40, 1);
+    mac_object(tree, WD_FIT, WD_HOWS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("Fit to width"), 0, 0, 17, 1);
+    mac_object(tree, WD_TILE, WD_HOWS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("Tile"), 19, 0, 17, 1);
+    tree[(how == TILE) ? WD_TILE : WD_FIT].ob_state |= SELECTED;
+    mac_object(tree, WD_TWINDOWS, WD_ROOT, G_STRING, NONE, (LONG)_("Windows solid:"), 2, 16, 14, 1);
+    mac_object(tree, WD_WINDOWS, WD_ROOT, G_IBOX, NONE, 0L, 21, 16, 36, 1);
+    for (i = 0; i < SOLIDS; i++)
+    {
+        mac_object(tree, WD_WINDOW + i, WD_WINDOWS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)label[i], i * 7, 0, 6, 1);
+        if ((solid <= part[i]) && ((i == SOLIDS - 1) || (solid > part[i+1])))
+            tree[WD_WINDOW + i].ob_state |= SELECTED;
+    }
+    mac_object(tree, WD_COLOURS, WD_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK, (LONG)_("Colours..."), 2, 19, 17, 1);
+    mac_object(tree, WD_OK, WD_ROOT, G_BUTTON, SELECTABLE|EXIT|DEFAULT|FL3DIND|FL3DBAK, (LONG)_("OK"), 38, 19, 8, 1);
+    mac_object(tree, WD_CANCEL, WD_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK|LASTOB, (LONG)_("Cancel"), 49, 19, 8, 1);
+
+    /* whole words for each line of the small picture */
+    small.fd_w = tree[WD_VIEW].ob_width & ~15;
+    small.fd_h = tree[WD_VIEW].ob_height;
+    small.fd_wdwidth = small.fd_w / 16;
+    small.fd_stand = 0;
+    small.fd_nplanes = gl_nplanes;
+    small.fd_addr = dos_alloc_anyram((LONG)small.fd_wdwidth * 2 * gl_nplanes * small.fd_h);
+    tree[WD_VIEW].ob_width = tree[WD_FRAME].ob_width = small.fd_w;
+
+    fill_list(tree, text, top, chosen, count);
+    view(tree, &small, chosen);
+    start_dialog(tree);
+    while (1)
+    {
+        obj = form_do(tree, 0) & 0x7fff;
+        if ((obj == WD_OK) || (obj == WD_CANCEL) || (obj == WD_COLOURS))
+            break;
+        if ((obj == WD_UP) && (top > 0))
+            top--;
+        else if ((obj == WD_DOWN) && (top + LINES < count))
+            top++;
+        else if ((obj >= WD_LINE) && (obj < WD_LINE + LINES) && (top + obj - WD_LINE < count))
+        {
+            chosen = top + obj - WD_LINE;
+            choose(tree, WD_ANY, 3, WD_THIS);
+            view(tree, &small, chosen);
+            draw_fld(tree, WD_VIEW);
+            draw_fld(tree, WD_KINDS);
+        }
+        else
+            continue;
+        fill_list(tree, text, top, chosen, count);
+        draw_fld(tree, WD_LIST);
+    }
+    end_dialog(tree);
+    if (small.fd_addr)
+        dos_free(small.fd_addr);
+
+    if (obj == WD_COLOURS)
+        return WALL_COLOURS;
+    if (obj == WD_OK)
+    {
+        kind = (tree[WD_ANY].ob_state & SELECTED) ? ANY
+            : ((tree[WD_THIS].ob_state & SELECTED) && (chosen >= 0)) ? THIS_ONE : NONE_AT_ALL;
+        for (i = 0; i < SOLIDS; i++)
+            if (tree[WD_WINDOW + i].ob_state & SELECTED)
+            {
+                ret = (solid != part[i]);
+                solid = part[i];
+            }
+        for (pw = G.g_wfirst; pw; pw = pw->w_next)
+            if (pw->w_id)
+                wall_glass(pw->w_id);
+        i = (tree[WD_TILE].ob_state & SELECTED) ? TILE : FIT_WIDTH;
+        if (chosen >= 0)
+            wall_nf(feature + MV_WALLNAME, chosen, wanted, (LONG)LEN_NAME);
+        /* "any" again, and nothing else has changed: another one */
+        ret = !ret && (kind == ANY) && (is_kind == ANY) && (i == how);
+        how = i;
+        graf_mouse(HGLASS, NULL);
+        load(ret);
+        graf_mouse(ARROW, NULL);
+        ret = TRUE;
+    }
+
+    return ret;
+}
+
+#endif /* CONF_DESK_STANDALONE */

@@ -105,6 +105,41 @@ static WORD xor_color(WORD color)
     return vdi16comp[color];
 }
 
+#if CONF_WITH_WORKSPACES
+/*
+ * A picture as the screen has it, as far as the object goes: the desktop's
+ * wallpaper.  With other planes than the screen's it is not drawn
+ */
+static void ob_picture(FDB *src, GRECT *pt)
+{
+    WORD pxy[8];
+    GRECT c;
+
+    if (!src || !src->fd_addr || (src->fd_nplanes != gl_nplanes))
+        return;
+    rc_copy(pt, &c);
+    c.g_w = min(c.g_w, src->fd_w);
+    c.g_h = min(c.g_h, src->fd_h);
+    if (gl_clip.g_w && gl_clip.g_h && !rc_intersect(&gl_clip, &c))
+        return;
+    if (!rc_intersect(&gl_rscreen, &c))
+        return;
+    pxy[0] = c.g_x - pt->g_x;
+    pxy[1] = c.g_y - pt->g_y;
+    pxy[2] = pxy[0] + c.g_w - 1;
+    pxy[3] = pxy[1] + c.g_h - 1;
+    pxy[4] = c.g_x;
+    pxy[5] = c.g_y;
+    pxy[6] = c.g_x + c.g_w - 1;
+    pxy[7] = c.g_y + c.g_h - 1;
+    gsx_fix_screen(&gl_dst);
+    gsx_moff();
+    vro_cpyfm(S_ONLY, pxy, src, &gl_dst);
+    gsx_mon();
+}
+#endif
+
+
 /*
  * Return TRUE iff it's ok to toggle an object's SELECTED state via XOR
  */
@@ -837,6 +872,11 @@ static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
             gr_gicon(state, &ib, cicon);
             state &= ~SELECTED;
             break;
+#if CONF_WITH_WORKSPACES
+        case G_PICTURE:
+            ob_picture((FDB *)spec, &t);
+            break;
+#endif
         case G_USERDEF:
             state = ob_user(tree, obj, &t, spec, state, state);
             break;

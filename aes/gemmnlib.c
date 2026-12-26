@@ -224,6 +224,19 @@ AESPD *mn_deskapp(WORD *item, BOOL *isapp)
 }
 
 
+/* the menu bar that is there now, once more */
+void mn_again(void)
+{
+    AESPD *save = rlr;
+
+    if (!gl_mnppd || !gl_mnppd->p_mntree)
+        return;
+    rlr = gl_mnppd;
+    mn_bar(rlr->p_mntree, TRUE);
+    rlr = save;
+}
+
+
 /*
  * MiNT mode: an application was chosen in the Desk menu: show its menu
  * bar (at once: it may have no window, or be busy).  Its window is topped

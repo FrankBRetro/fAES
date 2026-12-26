@@ -306,7 +306,9 @@ void ws_menudone(void);
 BOOL ws_button(WORD new);
 LONG ws_freemem(void);
 AESPD *ws_desktop(WSPACE *w);
+#define MS_COLOURS   0x5755     /* to a desktop: the user has other colours now */
 #define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
+BOOL ws_newcolours(void);
 void ws_ended(WSPACE *w);
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail);
 #endif

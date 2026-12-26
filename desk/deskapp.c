@@ -34,6 +34,9 @@
 #include "deskbind.h"
 #include "deskglob.h"
 #include "deskapp.h"
+#include "deskwall.h"
+#include "deskcicn.h"
+#include "deskext.h"
 #include "deskfpd.h"
 #include "deskwin.h"
 #include "gembind.h"
@@ -623,6 +626,285 @@ static WORD setup_iconblks(const ICONBLK *ibstart, WORD count)
     return 0;
 }
 
+#if CONF_DESK_STANDALONE
+/*
+ * The built-in icons in colour, on a screen with 16 colours or more.  With 16 and
+ * 32 bits they have colours of their own, else the nearest of the first 16 pens.
+ * The AES draws them, as those of a resource file; the masks are other ones than
+ * those of the icons in black and white.
+ */
+static UWORD nearest(const UBYTE *c, WORD planes)
+{
+    /* what the VDI's pens 0 - 15 look like at first, and their bits on the screen */
+    static const UBYTE pens[16][3] =
+    {
+        { 255, 255, 255 }, { 0, 0, 0 }, { 255, 0, 0 }, { 0, 255, 0 },
+        { 0, 0, 255 }, { 0, 255, 255 }, { 255, 255, 0 }, { 255, 0, 255 },
+        { 187, 187, 187 }, { 136, 136, 136 }, { 170, 0, 0 }, { 0, 170, 0 },
+        { 0, 0, 170 }, { 0, 170, 170 }, { 170, 170, 0 }, { 170, 0, 170 }
+    };
+    static const UBYTE bits[16] = { 0, 15, 1, 2, 4, 6, 3, 5, 7, 8, 9, 10, 12, 14, 11, 13 };
+    LONG d, best = 0x7fffffffL;
+    WORD i, k, v, found = 0;
+
+    for (i = 0; i < 16; i++)
+    {
+        for (k = 0, d = 0; k < 3; k++)
+        {
+            v = c[k] - pens[i][k];
+            d += muls(v, v);
+        }
+        if (d < best)
+        {
+            best = d;
+            found = i;
+        }
+    }
+
+    return ((found == 1) && (planes == 8)) ? 255 : bits[found];
+}
+
+
+/*
+ * With 16 and 32 bits: a colour of an icon as the user's colours want it.  The
+ * greys and pale colours go with the pens 1, 9, 8 and 0, which are those of a
+ * theme, too; the others with the pen that is like them.  With the colours that a
+ * computer starts with nothing changes.
+ */
+static WORD icon_pens[16][3];           /* how much the pens differ from those, -255 to 255 */
+
+static BOOL look_at_pens(void)
+{
+    /* those of an ST and a Falcon, and what the control panel calls Atari's */
+    static const WORD std[3][16][3] =
+    {
+        { { 1000, 1000, 1000 }, { 0, 0, 0 }, { 1000, 0, 0 }, { 0, 1000, 0 },
+          { 0, 0, 1000 }, { 0, 1000, 1000 }, { 1000, 1000, 0 }, { 1000, 0, 1000 },
+          { 733, 733, 733 }, { 533, 533, 533 }, { 667, 0, 0 }, { 0, 667, 0 },
+          { 0, 0, 667 }, { 0, 667, 667 }, { 667, 667, 0 }, { 667, 0, 667 } },
+        { { 1000, 1000, 1000 }, { 0, 0, 0 }, { 1000, 0, 0 }, { 0, 1000, 0 },
+          { 0, 0, 1000 }, { 0, 1000, 1000 }, { 1000, 1000, 0 }, { 1000, 0, 1000 },
+          { 714, 714, 714 }, { 428, 428, 428 }, { 1000, 428, 428 }, { 428, 1000, 428 },
+          { 428, 428, 1000 }, { 428, 1000, 1000 }, { 1000, 1000, 428 }, { 1000, 428, 1000 } },
+        { { 1000, 1000, 1000 }, { 0, 0, 0 }, { 1000, 0, 0 }, { 0, 1000, 0 },
+          { 0, 0, 1000 }, { 0, 1000, 1000 }, { 1000, 1000, 0 }, { 1000, 0, 1000 },
+          { 667, 667, 667 }, { 400, 400, 400 }, { 1000, 600, 600 }, { 600, 1000, 600 },
+          { 600, 600, 1000 }, { 600, 1000, 1000 }, { 1000, 1000, 600 }, { 1000, 600, 1000 } }
+    };
+    WORD now[16][3], i, k, n, v;
+    BOOL changed = FALSE;
+
+    aes_pens(now);
+    for (i = 0; i < 16; i++)
+    {
+        for (n = 0; n < 3; n++)
+        {
+            for (k = 0; k < 3; k++)
+            {
+                v = now[i][k] - std[n][i][k];
+                if ((v < -20) || (v > 20))      /* 20: as exact as an ST can be asked for */
+                    break;
+            }
+            if (k == 3)
+                break;
+        }
+        for (k = 0; k < 3; k++)
+        {
+            v = (n < 3) ? 0 : (WORD)((now[i][k] * 255L + 500) / 1000 - (std[0][i][k] * 255L + 500) / 1000);
+            if (icon_pens[i][k] != v)
+                changed = TRUE;
+            icon_pens[i][k] = v;
+        }
+    }
+
+    return changed;
+}
+
+
+static void with_pens(const UBYTE *c, UBYTE *to)
+{
+    static const WORD level[4] = { 0, 136, 187, 255 };
+    static const UBYTE grey[4] = { 1, 9, 8, 0 };
+    /* the pens with a colour: the direction is what matters, so only the full ones */
+    static const UBYTE hue[6][3] =
+    {
+        { 255, 0, 0 }, { 0, 255, 0 }, { 0, 0, 255 }, { 0, 255, 255 }, { 255, 255, 0 }, { 255, 0, 255 }
+    };
+    WORD low, high, i, k, v, light, pen;
+    LONG d, best;
+
+    low = min(c[0], min(c[1], c[2]));
+    high = max(c[0], max(c[1], c[2]));
+    if (high - low <= 64)
+    {
+        light = (c[0] + 2 * c[1] + c[2]) / 4;
+        for (i = 1; (i < 3) && (light > level[i]); i++)
+            ;
+        for (k = 0; k < 3; k++)
+        {
+            v = c[k] + icon_pens[grey[i-1]][k]
+                + (WORD)(muls(icon_pens[grey[i]][k] - icon_pens[grey[i-1]][k], light - level[i-1])
+                         / (level[i] - level[i-1]));
+            to[k] = max(0, min(255, v));
+        }
+        return;
+    }
+
+    for (i = 0, pen = 2, best = 0x7fffffffL; i < 6; i++)
+    {
+        for (k = 0, d = 0; k < 3; k++)
+        {
+            v = (WORD)(muls(c[k] - low, 255) / (high - low)) - hue[i][k];
+            d += muls(v, v);
+        }
+        if (d < best)
+        {
+            best = d;
+            pen = i + 2;
+        }
+    }
+    for (k = 0; k < 3; k++)
+    {
+        v = c[k] + icon_pens[pen][k];
+        to[k] = max(0, min(255, v));
+    }
+}
+
+
+static void setup_colour_icons(void)
+{
+    const CICNDATA *src;
+    CICON *ci;
+    UBYTE *mem;
+    LONG size;
+    WORD i, k, x, y, p, dot, words = CICN_SIZE / 16;
+    UWORD value[16], dark[16], *data, *sel, *mask, bit;
+    ULONG value32[16], dark32[16];
+    const UBYTE *c;
+    CICON *old = G.g_cicons;        /* the same again in other colours: in the same place */
+
+    G.g_cicons = NULL;
+    if ((gl_nplanes < 4) || (G.g_iblist[0].ib_wicon != CICN_SIZE) || (G.g_iblist[0].ib_hicon != CICN_SIZE))
+        return;
+    size = (LONG)CICN_SIZE * words * sizeof(WORD);                  /* one plane */
+    mem = old ? (UBYTE *)old : dos_alloc_anyram(NUM_CICN * (sizeof(CICON) + size * (2 * gl_nplanes + 1)));
+    if (!mem)
+        return;                     /* then without */
+    G.g_cicons = (CICON *)mem;
+    mem += NUM_CICN * sizeof(CICON);
+    for (i = 0, src = cicn_data; i < NUM_CICN; i++, src++)
+    {
+        ci = &G.g_cicons[i];
+        ci->num_planes = gl_nplanes;
+        ci->col_data = (WORD *)mem;
+        mem += size * gl_nplanes;
+        ci->sel_data = (WORD *)mem;
+        mem += size * gl_nplanes;
+        ci->col_mask = ci->sel_mask = (WORD *)mem;
+        mem += size;
+        ci->next_res = NULL;
+
+        /* nothing: white, as the AES wants it with more than 8 planes */
+        value[0] = dark[0] = (gl_nplanes == 16) ? 0xffff : 0;
+        value32[0] = dark32[0] = 0x00ffffffUL;
+        for (k = 1; k < 16; k++)
+        {
+            UBYTE d[3], e[3];
+
+            c = src->colour[k-1];
+            if (gl_nplanes > 8)
+            {
+                with_pens(c, e);
+                c = e;
+            }
+            /* one that is selected: darker, and blue */
+            d[0] = c[0] / 2;
+            d[1] = c[1] / 2 + 16;
+            d[2] = c[2] / 2 + 60;
+            if (gl_nplanes == 32)
+            {
+                value32[k] = ((ULONG)c[0] << 16) | ((UWORD)c[1] << 8) | c[2];
+                dark32[k] = ((ULONG)d[0] << 16) | ((UWORD)d[1] << 8) | d[2];
+            }
+            else if (gl_nplanes == 16)
+            {
+                value[k] = ((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3);
+                dark[k] = ((d[0] >> 3) << 11) | ((d[1] >> 2) << 5) | (d[2] >> 3);
+            }
+            else
+            {
+                value[k] = nearest(c, gl_nplanes);
+                dark[k] = nearest(d, gl_nplanes);
+            }
+        }
+
+        data = (UWORD *)ci->col_data;
+        sel = (UWORD *)ci->sel_data;
+        mask = (UWORD *)ci->col_mask;
+        if (gl_nplanes <= 8)
+            bzero(data, size * gl_nplanes * 2);
+        bzero(mask, size);
+        c = src->dots;
+        for (y = 0; y < CICN_SIZE; y++)
+            for (x = 0; x < CICN_SIZE; x++)
+            {
+                dot = (x & 1) ? (*c++ & 0x0f) : (*c >> 4);
+                bit = 0x8000 >> (x & 15);
+                if (dot)
+                    mask[y * words + x / 16] |= bit;
+                if (gl_nplanes == 32)
+                {
+                    *(ULONG *)data = value32[dot];
+                    data += 2;
+                    *(ULONG *)sel = dark32[dot];
+                    sel += 2;
+                }
+                else if (gl_nplanes == 16)
+                {
+                    *data++ = value[dot];
+                    *sel++ = dark[dot];
+                }
+                else
+                {
+                    for (p = 0; p < gl_nplanes; p++)
+                    {
+                        if (value[dot] & (1 << p))
+                            data[p] |= bit;
+                        if (dark[dot] & (1 << p))
+                            sel[p] |= bit;
+                    }
+                    if ((x & 15) == 15)
+                    {
+                        data += gl_nplanes;
+                        sel += gl_nplanes;
+                    }
+                }
+            }
+    }
+}
+
+
+/* the type of an object with this icon, and what goes behind its ICONBLK */
+/* the user has changed the colours, perhaps: TRUE if the icons are other ones now */
+BOOL app_newcolours(void)
+{
+    if (!G.g_cicons || (gl_nplanes <= 8) || !look_at_pens())
+        return FALSE;
+    setup_colour_icons();
+
+    return TRUE;
+}
+
+
+WORD app_icontype(WORD index, CICON **pcolour)
+{
+    *pcolour = (G.g_cicons && (index >= 0) && (index < NUM_CICN)) ? &G.g_cicons[index] : NULL;
+
+    return *pcolour ? G_CICON : G_ICON;
+}
+#endif
+
+
 /*
  * try to load user-supplied resource
  */
@@ -762,7 +1044,17 @@ static WORD app_rdicon(void)
             return 0;
     }
 
+#if CONF_DESK_STANDALONE
+    if (setup_iconblks(icon_rs_iconblk, BUILTIN_IBLKS) < 0)
+        return -1;
+    if (gl_nplanes > 8)
+        look_at_pens();
+    setup_colour_icons();
+
+    return 0;
+#else
     return setup_iconblks(icon_rs_iconblk, BUILTIN_IBLKS);
+#endif
 }
 
 
@@ -1114,6 +1406,11 @@ void app_start(void)
          * CONF_WITH_DESKTOP_CONFIG is enabled.  However, we allow all
          * versions of the ROM to _load_ menu item shortcuts.
          */
+#if CONF_DESK_STANDALONE
+        case 'J':                       /* the picture behind it: ours */
+            pcurr = wall_read(pcurr+1);
+            break;
+#endif
         case 'K':                       /* menu item shortcuts */
 #if CONF_WITH_DESKTOP_INF_FALLBACK
             if (inf_rev_level < 0)
@@ -1336,6 +1633,9 @@ void app_save(WORD todisk)
                     G.g_patcol[1].desktop,G.g_patcol[1].window,
                     G.g_patcol[2].desktop,G.g_patcol[2].window);
 #endif
+#if CONF_DESK_STANDALONE
+    pcurr = wall_write(pcurr);
+#endif
 
 #if CONF_WITH_DESKTOP_CONFIG
     /* save menu item shortcuts */
@@ -1490,6 +1790,10 @@ static void set_background(void)
 #else
     G.g_screen[DROOT].ob_spec = AP_PRIVATE;
 #endif
+#if CONF_DESK_STANDALONE
+    G.g_deskspec = G.g_screen[DROOT].ob_spec;
+    wall_background();
+#endif
 }
 
 
@@ -1543,8 +1847,8 @@ void app_blddesk(void)
             pob = &G.g_screen[obid];
             pob->ob_state = NORMAL;
             pob->ob_flags = NONE;
-            pob->ob_type = G_ICON;
             si = &G.g_screeninfo[obid];
+            pob->ob_type = app_icontype(icon, &si->u.icon.colour);
             si->fnptr = NULL;
             si->u.icon.index = icon;
             pic = &si->u.icon.block;

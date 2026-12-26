@@ -18,6 +18,7 @@
 void aesprg_init(void);
 UWORD aes_palette(WORD pen);
 ULONG aes_palette32(WORD pen);
+void aes_purewhite(BOOL on);
 #endif
 
 #endif /* AESPRG_H */

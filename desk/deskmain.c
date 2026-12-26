@@ -380,6 +380,7 @@ static BOOL multitasking(void)
  *  need a dialog.
  */
 #define MS_WORKSPACE 0x5753             /* word 3: 0: open, 1: close */
+#define MS_COLOURS   0x5755             /* the user has other colours now */
 #define MS_CHANGED   0x5754             /* from another desktop: words 3, 4: fun_pathsum() */
 
 BOOL has_workspaces(WORD *mine)
@@ -1755,6 +1756,10 @@ WORD hndl_msg(void)
     case MS_WORKSPACE:
         do_workspace(handle);
         break;
+    case MS_COLOURS:                    /* the windows are drawn after this one */
+        if (app_newcolours())
+            do_wredraw(DESKWH, &G.g_desk);
+        break;
     case SH_WDRAW:                      /* a program has changed something on a drive */
         fun_rebld_drive(G.g_rmsg[3]);
         break;
@@ -2677,6 +2682,10 @@ BOOL deskmain(void)
         dos_free(G.g_wlist);        /* free the windows */
         dos_free(G.g_screen);       /* the screen objects */
         dos_free(G.g_iblist);       /* the iconblks for the desktop icons */
+#if CONF_DESK_STANDALONE
+        if (G.g_cicons)
+            dos_free(G.g_cicons);
+#endif
         dos_free(G.g_alist);        /* the anodes */
         dos_free(G.g_atext);        /* the anode text buffer */
         dos_free(G.g_cnxsave);      /* the context save area */

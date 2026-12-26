@@ -828,7 +828,7 @@ $(EMUTOS_PRG): obj/minicrt.o obj/boot.o obj/bootram.o obj/ramtos.o
 EMUDESK_PRG = EMUDESK.PRG
 TOCLEAN += EMUDESK.PRG obj/deskprg/*.o obj/deskprg/langs_desk.c emudesk.map
 
-DESKPRG_DESK_SRC = deskstart.S $(filter-out deskstart.S,$(desk_src)) deskext.c
+DESKPRG_DESK_SRC = deskstart.S $(filter-out deskstart.S,$(desk_src)) deskext.c deskwall.c deskcicn.c
 DESKPRG_UTIL_SRC = doprintf.c gemdos.c intmath.c langs.c memmove.S memset.S \
                    miscasm.S miscutil.c nls.c optimize.c optimopt.S \
                    rectfunc.c string.c stringasm.S

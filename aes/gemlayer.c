@@ -35,6 +35,7 @@
 #define MV_OVER     35
 #define MV_HOLD     36
 #define MV_DRAG     38
+#define MV_GLASSES  39
 
 #define ENTRY       14          /* words for each window: see host/layer.c */
 
@@ -105,7 +106,10 @@ void lay_sync(void)
         *p++ = gl_dlg[i].d_id;
         *p++ = gl_dlg[i].d_owner->p_mintpid;
         memcpy(p, &gl_dlg[i].d_r, sizeof(GRECT));
-        p[4] = 100;
+        t = gl_dlg[i].d_r;
+        p[4] = ((t.g_w >= gl_width - 8) && (t.g_h >= gl_rfull.g_h - 8)) ? 100 : gl_setting[AIS_BOXES];
+        p[5] = GLASS_BLUR | GLASS_MOST;
+        memcpy(p + 8, &t, sizeof(GRECT));
         p += ENTRY - 2;
     }
     desk = gl_rfull;
@@ -155,13 +159,25 @@ void lay_walk(WORD id)
 }
 
 
+/* the Mac keeps the list, by screen and window: also while windows are no layers */
+BOOL lay_glasses(WORD wh, const WORD *list, WORD count)
+{
+    if (!there())
+        return FALSE;
+    if ((count < 0) || (count > 200) || !lay_nf(feature + MV_GLASSES, ws_base(), (LONG)wh, list, (LONG)count))
+        return FALSE;
+
+    return gl_layers != 0;
+}
+
+
 void lay_over(GRECT *pt, BOOL open)
 {
     LONG id = (((LONG)pt->g_x * 37 + pt->g_y) & 0x7fff) + 1;
 
     if (gl_layers)
         lay_nf(feature + MV_OVER, BASE, id, MAKE_ULONG(pt->g_x, pt->g_y),
-               open ? MAKE_ULONG(pt->g_w, pt->g_h) : 0UL);
+               open ? MAKE_ULONG(pt->g_w, pt->g_h) : 0UL, (LONG)gl_setting[AIS_MENUS]);
 }
 
 

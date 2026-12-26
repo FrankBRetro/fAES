@@ -202,11 +202,32 @@ static void v_pline(WORD count, WORD *pxy)
  * Must be called after graf_handle() has set gl_handle, gl_wchar,
  * gl_hchar, gl_wbox and gl_hbox.
  */
+static WORD aes_handle;                 /* the AES's own workstation */
+
+/* the first 16 colours that the AES draws with: with 16 and 32 bits ours are not the same */
+void aes_pens(WORD pens[16][3])
+{
+    WORD i, k, mine = gl_handle;
+
+    gl_handle = aes_handle;
+    for (i = 0; i < 16; i++)
+    {
+        intin[0] = i;
+        intin[1] = 0;
+        vdi(26, 0, 2);                  /* vq_color() */
+        for (k = 0; k < 3; k++)
+            pens[i][k] = intout[k + 1];
+    }
+    gl_handle = mine;
+}
+
+
 static void desk_vwk_open(void)
 {
     WORD i, dummy;
     WORD *ws = (WORD *)&desk_ws;
 
+    aes_handle = gl_handle;
     intin[0] = Getrez() + 2;
     for (i = 1; i < 10; i++)
         intin[i] = 1;

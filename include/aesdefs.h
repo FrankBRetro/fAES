@@ -588,6 +588,15 @@ typedef struct mform
 #define WF_GLASS    0x5753
 #define  GLASS_BLUR 0x0001
 #define  GLASS_ALL  0x0002
+#define WF_GLASSES  0x5754
+/*
+ * the same for parts of the work area, controls for instance: words 1, 2 are the
+ * address of a list, word 3 says how many (0 to 200; 0: none any more).  8 words for
+ * each: x, y (from the corner of the work area), w, h, then as for WF_GLASS.  Where
+ * two of them overlap the later one counts, elsewhere WF_GLASS does.  The list is
+ * copied.
+ */
+#define  GLASS_MOST 0x0004                  /* the colour there is most of: words 3, 4 say nothing */
 #define WF_TOOLBAR  30          /* the tree of a tool bar, or NULL */
 #define WF_FTOOLBAR 31          /* its rectangle list */
 #define WF_NTOOLBAR 32
@@ -692,10 +701,13 @@ typedef struct mform
 #define  AIS_HOTKEYS 2                      /*  Control-Alternate-1, Tab..., 0 or 1 */
 #define  AIS_LAYERS  3                      /*  SpriNTtoMac: windows are layers, 0 or 1; where */
                                             /*  nobody has said otherwise for a workspace */
-#define  AIS_COUNT   4                      /*  returns 0x100 | the value then */
+#define  AIS_MENUS   4                      /*  the same: how opaque menus are, 10 to 100 */
+#define  AIS_BOXES   5                      /*  ... and dialogs */
+#define  AIS_COUNT   6                      /*  returns 0x100 | the value then */
 #define WSO_LAYERS  7                       /* the same for one: (number << 8) | 0 or 1, or | 0xff: */
                                             /* only read it; number 0 is that of the caller. */
                                             /* Returns 0x100 | the value, 0: not possible there */
+#define WSO_PICTURE 8                       /* returns 1: this AES has G_PICTURE */
 #define WSO_OTHER   0x8000                  /* ... for WSO_OPEN: not as AIS_LAYERS says */
 #define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */

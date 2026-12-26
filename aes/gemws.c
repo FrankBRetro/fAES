@@ -571,6 +571,48 @@ static void get_palette(WSPACE *w)
 }
 
 
+/*
+ * With 16 and 32 bits other colours are only seen in what is drawn after they have
+ * been set.  A program that sets some for all (a control panel) sets them on the
+ * workstation of graf_handle() and gives us all of the screen with FMD_FINISH.
+ * TRUE if there are other ones than the last time; the desktop is told, as its icons
+ * go with them.
+ */
+BOOL ws_newcolours(void)
+{
+    static WORD last[16][3];
+    static WSPACE *whose;
+    WORD i, msg[8];
+    BOOL changed = (ws != whose);
+    AESPD *p;
+
+    if (gl_nplanes <= 8)
+        return FALSE;
+    whose = ws;
+    for (i = 0; i < 16; i++)
+    {
+        intin[0] = i;
+        intin[1] = 0;
+        vdi(26, 0, 2);
+        if (memcmp(last[i], intout + 1, sizeof(last[i])))
+        {
+            memcpy(last[i], intout + 1, sizeof(last[i]));
+            changed = TRUE;
+        }
+    }
+    p = changed ? ws_desktop(ws) : NULL;
+    if (p)
+    {
+        bzero(msg, sizeof(msg));
+        msg[0] = MS_COLOURS;
+        msg[1] = rlr->p_pid;
+        aq_post(p, msg);
+    }
+
+    return changed;
+}
+
+
 /* all of them if old is NULL, or has others */
 static void set_palette(WSPACE *w, WSPACE *old)
 {
@@ -1980,7 +2022,12 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         ret = (n >> 8) & 0xff;
         if (ret >= AIS_COUNT)
             return 0;
-        if ((n & 0xff) <= 1)
+        if ((ret == AIS_MENUS) || (ret == AIS_BOXES))
+        {
+            if (((n & 0xff) >= 10) && ((n & 0xff) <= 100))
+                gl_setting[ret] = n & 0xff;
+        }
+        else if ((n & 0xff) <= 1)
         {
             gl_setting[ret] = n & 0xff;
             if (ret == AIS_LAYERS)
@@ -2004,6 +2051,8 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
                 }
         }
         return 0x100 | gl_setting[ret];
+    case WSO_PICTURE:
+        return 1;
     case WSO_LAYERS:
         w = (n >> 8) ? ws_nth(n >> 8) : ws;
         if (!w || w->ws_vs.vs_tos)

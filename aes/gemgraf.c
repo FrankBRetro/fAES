@@ -28,6 +28,7 @@
 #include "gemdos.h"
 
 #include "gemgraf.h"
+#include "aesprg.h"
 #include "gemgsxif.h"
 #include "optimopt.h"
 #include "gsx2.h"
@@ -784,7 +785,15 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
 #if CONF_WITH_COLOUR_ICONS && CONF_WITH_VDI_16BIT
         /* a colour icon is ANDed with the screen in Truecolor: white first */
         if (cicon && (cicon->num_planes > 8))
+        {
+#if CONF_AES_LOADABLE
+            aes_purewhite(TRUE);
+#endif
             gr_gblt(pmask, pi, WHITE, fgcol);
+#if CONF_AES_LOADABLE
+            aes_purewhite(FALSE);
+#endif
+        }
         else
 #endif
             gr_gblt(pmask, pi, bgcol, fgcol);

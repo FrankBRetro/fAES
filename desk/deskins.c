@@ -863,11 +863,19 @@ WORD ins_app(void)
 static void insert_icon(OBJECT *tree, WORD obj, WORD nicon)
 {
     OBJECT *objptr = tree + obj;
+#if CONF_DESK_STANDALONE
+    static ICONINFO icon;       /* the block with what a G_CICON has behind it */
 
+    icon.block = G.g_iblist[nicon];
+    icon.block.ib_ptext = "";
+    objptr->ob_type = app_icontype(nicon, &icon.colour);
+    objptr->ob_spec = (LONG)&icon.block;
+#else
     ib = G.g_iblist[nicon];
     ib.ib_ptext = "";
     objptr->ob_type = G_ICON;
     objptr->ob_spec = (LONG)&ib;
+#endif
 }
 
 

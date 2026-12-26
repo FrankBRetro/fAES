@@ -45,6 +45,7 @@
 #include "scancode.h"
 #include "gemwrect.h"
 #include "gemlayer.h"
+#include "gemws.h"
 
 
 #define FORWARD 0
@@ -313,9 +314,16 @@ static void remove_dlg(DLG *d)
 static void repair(GRECT *pt)
 {
     GRECT t;
+    BOOL again = FALSE;
 
-    if (gl_layers)                      /* nothing was ever covered */
+#if CONF_WITH_WORKSPACES
+    if ((pt->g_w >= gl_rscreen.g_w) && (pt->g_h >= gl_rscreen.g_h - gl_hbox))
+        again = ws_newcolours();        /* then all has to be drawn */
+#endif
+    if (gl_layers && !again)            /* nothing was ever covered */
         return;
+    if (again)
+        mn_again();
     rc_copy(pt, &t);
     w_drawdesk(&t);
     rc_copy(pt, &t);

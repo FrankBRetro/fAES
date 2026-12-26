@@ -78,6 +78,7 @@
 #define G_ICON      31
 #define G_TITLE     32
 #define G_CICON     33
+#define G_PICTURE   60          /* ours: ob_spec is an FDB with the pixels of the screen (WSO_PICTURE) */
 
 #define NONE        0x0000      /* Object flags */
 #define SELECTABLE  0x0001

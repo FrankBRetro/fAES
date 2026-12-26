@@ -28,6 +28,7 @@
 #define MAX_DESK_PLINE  10
 
 void desk_ext_init(void);   /* call after graf_handle() */
+void aes_pens(WORD pens[16][3]);
 void desk_ext_term(void);   /* call before appl_exit() */
 
 #if CONF_WITH_CACHE_CONTROL

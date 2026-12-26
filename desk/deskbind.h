@@ -90,6 +90,9 @@ typedef struct
 {
     WORD index;         /* index into G.g_iblist[] (transformed icon data/mask */
     ICONBLK block;      /* the ICONBLK for this object */
+#if CONF_DESK_STANDALONE
+    CICON *colour;      /* behind it, as in a CICONBLK: with this it is a G_CICON */
+#endif
 } ICONINFO;
 
 typedef struct
@@ -199,6 +202,9 @@ typedef struct
 /*GLOBAL*/ ANODE        *g_ahead;               /* pointer to chain of allocated ANODEs */
 
 /*GLOBAL*/ WORD         g_numiblks;             /* number of icon blocks */
+#if CONF_DESK_STANDALONE
+                CICON           *g_cicons;              /* the first ones in colour, or NULL */
+#endif
 /*GLOBAL*/ ICONBLK      *g_iblist;              /* ptr to array of icon blocks */
 
 /* This points to the desktop context save area, which is a staging
@@ -214,6 +220,9 @@ typedef struct
  * [2] applies to everything else
  */
         PATCOL          g_patcol[3];
+#if CONF_DESK_STANDALONE
+        LONG            g_deskspec;             /* the desktop's pattern, also below a picture */
+#endif
 #endif
 
 /* Number of first free item object within g_screen[]; free objects

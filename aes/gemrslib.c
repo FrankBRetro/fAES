@@ -438,6 +438,31 @@ static void transform_cicon(WORD *src, WORD *dest, WORD w, WORD h, WORD planes, 
 #endif
 }
 
+#if CONF_WITH_VDI_16BIT
+/*
+ * Truecolor: where an icon isn't, it is all ones for the AND that draws it.  That is
+ * pen 0 as long as that is white.
+ */
+static void white_around(WORD *data, const WORD *mask, WORD w, WORD h)
+{
+    LONG i, n = muls(w, h);
+
+    if (gl_nplanes <= 8)
+        return;
+    for (i = 0; i < n; i++)
+    {
+        if (mask[i >> 4] & (0x8000 >> (i & 15)))
+            continue;
+        if (gl_nplanes == 32)
+            ((ULONG *)data)[i] = 0x00ffffffUL;
+        else
+            data[i] = 0xffff;
+    }
+}
+#else
+#define white_around(data, mask, w, h)
+#endif
+
 /*
  * for each CICONBLK in the resource, select the CICON with the number of
  * planes that best matches the current resolution.  then expand the icon
@@ -511,6 +536,7 @@ static void transform_all_cicons(LONG num_cicons, CICONBLK **ciconblkptr)
             src = expandbuf;
         }
         transform_cicon(src, colbuf, w, h, gl_nplanes, colours);
+        white_around(colbuf, cicon->col_mask, w, h);
         cicon->col_data = colbuf;
 
         /* handle 'selected' icon (if present) */
@@ -524,6 +550,7 @@ static void transform_all_cicons(LONG num_cicons, CICONBLK **ciconblkptr)
                 src = expandbuf;
             }
             transform_cicon(src, selbuf, w, h, gl_nplanes, colours);
+            white_around(selbuf, cicon->sel_mask, w, h);
             cicon->sel_data = selbuf;
         }
 

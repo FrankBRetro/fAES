@@ -25,6 +25,7 @@ void lay_end(LONG base);        /* it is gone */
 void lay_sync(void);            /* the windows or their order have changed */
 WORD lay_aim(WORD id);          /* we draw there now; returns what it was */
 void lay_walk(WORD id);         /* the program will draw there */
+BOOL lay_glasses(WORD wh, const WORD *list, WORD count);     /* WF_GLASSES */
 void lay_over(GRECT *pt, BOOL open);    /* a menu or an alert */
 void lay_hold(BOOL on);         /* the program has the screen */
 BOOL lay_drag(WSPACE *w);       /* the screen goes with the mouse; w is behind it */
@@ -40,6 +41,7 @@ static __inline__ WORD lay_aim(WORD id) { return id; }
 #define lay_walk(id)
 #define lay_over(pt, open)
 #define lay_hold(on)
+#define lay_glasses(wh, list, count)    FALSE
 
 #endif
 
