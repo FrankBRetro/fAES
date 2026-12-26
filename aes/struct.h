@@ -166,6 +166,7 @@ struct aespd                /* process descriptor */
         WORD    p_wake;         /* SpriNT: 0 while its process sleeps, see mint_sleep() */
         UBYTE   p_asked;        /* has it asked what can be seen since wind_update()? */
         UBYTE   p_direct;       /* it draws without asking, see fm_begin() */
+        WORD    p_update;       /* its BEG_UPDATEs that nobody waits for, see fm_begin() */
         WORD    p_term;         /* MiNT mode: AP_TERM still to be sent, see aq_term() */
         WORD    p_searchnext;   /* appl_search() position for this process */
         OBJECT  *p_mntree;      /* menu bar set by this process (menu_bar()), or NULL */

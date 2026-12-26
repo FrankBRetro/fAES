@@ -2691,12 +2691,12 @@ void wm_update(WORD beg_update)
         {
             if (!tak_flag(&wind_spb))
                 ev_block(MU_MUTEX, (LONG)&wind_spb);
-            if (gl_layers && (wind_spb.sy_tas == 1))
+            if (gl_layers && (wind_spb.sy_tas == 1) && !rlr->p_update)
                 lay_hold(TRUE);
         }
         else
         {
-            if (gl_layers && (wind_spb.sy_tas == 1))
+            if (gl_layers && (wind_spb.sy_tas == 1) && !rlr->p_update)
                 lay_hold(FALSE);
             unsync(&wind_spb);
         }
@@ -2791,6 +2791,8 @@ void wm_new(void)
     /* MiNT mode: the windows of the other programs that run are not ours */
     if (gl_mint && mint_poolcount())
     {
+        while (rlr->p_update)
+            fm_end();
         if (ml_ocnt && (wind_spb.sy_owner == rlr))
             while (ml_ocnt > 0)
                 wm_update(END_MCTRL);

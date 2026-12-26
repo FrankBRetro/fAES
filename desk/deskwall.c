@@ -43,13 +43,13 @@
 #define MV_WALLNAME 41
 #define MV_WALL     42
 
-enum { FIT_WIDTH, TILE, ALL_OF_IT };
+enum { FIT_WIDTH, TILE, ALL_OF_IT, FILL };
 enum { NONE_AT_ALL, ANY, THIS_ONE };
 
 #define LEN_NAME    64
 
 static WORD kind = ANY;                 /* what the user wants */
-static WORD how = FIT_WIDTH;
+static WORD how = FILL;
 static char wanted[LEN_NAME];
 static WORD solid = 70;                 /* our windows, in per cent */
 
@@ -187,7 +187,7 @@ char *wall_read(char *pcurr)
     if ((solid < 10) || (solid > 100))
         solid = 70;
     kind = ((k >= NONE_AT_ALL) && (k <= THIS_ONE)) ? k : ANY;
-    how = (h == TILE) ? TILE : FIT_WIDTH;
+    how = ((h == TILE) || (h == FIT_WIDTH)) ? h : FILL;
     while (*pcurr == ' ')
         pcurr++;
     for (i = 0; *pcurr && (*pcurr != '@') && (*pcurr != '\r') && (*pcurr != '\n'); pcurr++)
@@ -215,7 +215,7 @@ enum
 {
     WD_ROOT, WD_TITLE, WD_KINDS, WD_ANY, WD_THIS, WD_NONE,
     WD_LIST, WD_LINE, WD_UP = WD_LINE + LINES, WD_DOWN, WD_FRAME, WD_VIEW,
-    WD_HOWS, WD_FIT, WD_TILE, WD_TWINDOWS, WD_WINDOWS, WD_WINDOW, WD_COLOURS = WD_WINDOW + SOLIDS, WD_OK, WD_CANCEL, WD_OBJECTS
+    WD_HOWS, WD_FILL, WD_FIT, WD_TILE, WD_TWINDOWS, WD_WINDOWS, WD_WINDOW, WD_COLOURS = WD_WINDOW + SOLIDS, WD_OK, WD_CANCEL, WD_OBJECTS
 };
 
 /* a small one to look at; NULL: there is none */
@@ -293,10 +293,11 @@ WORD wall_dialog(void)
     mac_object(tree, WD_FRAME, WD_ROOT, G_BOX, NONE, 0x00ff1100L, SHOWN + 7, 5, 25, LINES);
     mac_object(tree, WD_VIEW, WD_ROOT, G_BOX, NONE, 0x00001141L, SHOWN + 7, 5, 25, LINES);
 
-    mac_object(tree, WD_HOWS, WD_ROOT, G_IBOX, NONE, 0L, 2, 14, 40, 1);
-    mac_object(tree, WD_FIT, WD_HOWS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("Fit to width"), 0, 0, 17, 1);
-    mac_object(tree, WD_TILE, WD_HOWS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("Tile"), 19, 0, 17, 1);
-    tree[(how == TILE) ? WD_TILE : WD_FIT].ob_state |= SELECTED;
+    mac_object(tree, WD_HOWS, WD_ROOT, G_IBOX, NONE, 0L, 2, 14, 56, 1);
+    mac_object(tree, WD_FILL, WD_HOWS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("Fill the screen"), 0, 0, 17, 1);
+    mac_object(tree, WD_FIT, WD_HOWS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("Fit to width"), 19, 0, 17, 1);
+    mac_object(tree, WD_TILE, WD_HOWS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("Tile"), 38, 0, 17, 1);
+    tree[(how == TILE) ? WD_TILE : (how == FIT_WIDTH) ? WD_FIT : WD_FILL].ob_state |= SELECTED;
     mac_object(tree, WD_TWINDOWS, WD_ROOT, G_STRING, NONE, (LONG)_("Windows solid:"), 2, 16, 14, 1);
     mac_object(tree, WD_WINDOWS, WD_ROOT, G_IBOX, NONE, 0L, 21, 16, 36, 1);
     for (i = 0; i < SOLIDS; i++)
@@ -362,7 +363,7 @@ WORD wall_dialog(void)
         for (pw = G.g_wfirst; pw; pw = pw->w_next)
             if (pw->w_id)
                 wall_glass(pw->w_id);
-        i = (tree[WD_TILE].ob_state & SELECTED) ? TILE : FIT_WIDTH;
+        i = (tree[WD_TILE].ob_state & SELECTED) ? TILE : (tree[WD_FIT].ob_state & SELECTED) ? FIT_WIDTH : FILL;
         if (chosen >= 0)
             wall_nf(feature + MV_WALLNAME, chosen, wanted, (LONG)LEN_NAME);
         /* "any" again, and nothing else has changed: another one */

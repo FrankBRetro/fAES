@@ -24,6 +24,7 @@ AESPD *fm_click(WORD x, WORD y);
 void fm_front(AESPD *p, BOOL bell);
 void fm_forget(void);
 BOOL fm_covers(void);
+BOOL fm_alone(void);
 void fm_begin(void);
 void fm_end(void);
 BOOL fm_open(GRECT *pt);

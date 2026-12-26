@@ -407,9 +407,28 @@ BOOL fm_covers(void)
 }
 
 
+/*
+ * Where windows are layers each program draws in its own, whatever the others do
+ * at the same time: so BEG_UPDATE of a program does not keep them, or the menus,
+ * waiting.  A benchmark holds it for seconds.  BEG_MCTRL is for one at a time as
+ * always, as there is only one mouse.
+ */
+BOOL fm_alone(void)
+{
+    return !gl_layers || !gl_mint;
+}
+
+
 void fm_begin(void)
 {
     BOOL first;
+
+    if (!fm_alone())
+    {
+        if ((rlr->p_update++ == 0) && !(wind_spb.sy_tas && (wind_spb.sy_owner == rlr)))
+            lay_hold(TRUE);
+        return;
+    }
 
     for (;;)
     {
@@ -437,6 +456,12 @@ void fm_begin(void)
 
 void fm_end(void)
 {
+    if (rlr->p_update)                  /* also if they are no layers any more */
+    {
+        if ((--rlr->p_update == 0) && !(wind_spb.sy_tas && (wind_spb.sy_owner == rlr)))
+            lay_hold(FALSE);
+        return;
+    }
     if (gl_mint && (wind_spb.sy_tas == 1) && (wind_spb.sy_owner == rlr)
      && !rlr->p_asked && !fm_waits(rlr) && (wm_highest(rlr) != NIL))
         rlr->p_direct = TRUE;

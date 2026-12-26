@@ -1449,6 +1449,13 @@ static WORD sh_ldapp(SHELL *psh)
 }
 
 
+/* has it ended because the machine shall be switched off? */
+BOOL sh_isoff(void)
+{
+    return (sh.sh_doexec == SHW_SHUTDOWN) && !gl_changerez;
+}
+
+
 void sh_main(BOOL isauto, BOOL isgem)
 {
     WORD rc = 0;

@@ -27,6 +27,7 @@
 #include "biosbind.h"
 #include "xbiosbind.h"
 #include "bdosbind.h"
+#include "gemdos.h"
 #include "cookie.h"
 #include "has.h"
 #include "aesprg.h"
@@ -98,10 +99,73 @@ BOOL is_text_pointer(const void *p)
 }
 
 
-/* only emulators can be switched off by software: leave that to the kernel */
+/*
+ * Only emulators can be switched off by software: they have the native feature
+ * NF_SHUTDOWN, and the cookie __NF for those who want to use it.
+ */
+struct nf_cookie
+{
+    ULONG magic;                            /* 0x20021021 */
+    LONG (*nf_id)(const char *);
+    LONG (*nf_call)(LONG id, ...);
+};
+
+static LONG shutdown_id(struct nf_cookie **pnf)
+{
+    const ULONG *jar = *(ULONG **)0x5a0L;   /* we run in supervisor mode */
+
+    if (!jar)
+        return 0;
+    while (jar[0] && (jar[0] != 0x5f5f4e46L))   /* '__NF' */
+        jar += 2;
+    if (!jar[0] || !jar[1])
+        return 0;
+    *pnf = (struct nf_cookie *)jar[1];
+    if ((*pnf)->magic != 0x20021021L)
+        return 0;
+
+    return (*pnf)->nf_id("NF_SHUTDOWN");
+}
+
+
 BOOL can_shutdown(void)
 {
-    return FALSE;
+    struct nf_cookie *nf;
+
+    return shutdown_id(&nf) > 0;
+}
+
+
+static LONG kernel_shutdown(void)
+{
+    register LONG ret __asm__("d0");
+
+    __asm__ volatile
+    (
+        "clr.l   -(sp)\n\t"
+        "move.w  #0x151,-(sp)\n\t"          /* Shutdown(0) */
+        "trap    #1\n\t"
+        "addq.l  #6,sp"
+    : "=d"(ret)
+    :
+    : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+    );
+
+    return ret;
+}
+
+
+/* all programs have ended, and so has the AES: the last thing that it does */
+void aesprg_off(void)
+{
+    struct nf_cookie *nf;
+    LONG id;
+
+    dos_conws("\033E\033fShutting down...\r\n");
+    kernel_shutdown();                      /* writes what is not on the disks yet */
+    id = shutdown_id(&nf);                  /* the kernel doesn't know that call */
+    if (id > 0)
+        nf->nf_call(id, 0L);
 }
 
 

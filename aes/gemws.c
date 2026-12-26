@@ -294,6 +294,11 @@ void ws_start(void)
 /* the AES ends: all others have gone */
 void ws_stop(void)
 {
+    if (gl_layers)                  /* or the windows would stay there for ever */
+    {
+        lay_end(gl_layers);
+        gl_layers = 0;
+    }
     ws_watch = 0;
     if (several)
         spr_vscreen(VS_FRONT, NULL);

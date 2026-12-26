@@ -1063,6 +1063,7 @@ void gem_main(void)
         rlr->p_mintpid = -1;
         rlr->p_searchnext = 0;
         rlr->p_term = 0;
+        rlr->p_update = 0;
         rlr->p_mntree = NULL;
 #if CONF_WITH_WORKSPACES
         rlr->p_ws = NULL;
@@ -1099,4 +1100,9 @@ void gem_main(void)
 
     if (D.g_acc)
         dos_free(D.g_acc);
+
+#if CONF_AES_LOADABLE
+    if (sh_isoff() && can_shutdown())
+        aesprg_off();
+#endif
 }

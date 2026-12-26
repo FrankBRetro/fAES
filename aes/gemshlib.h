@@ -38,6 +38,7 @@ void sh_rdef(char *lpcmd, char *lpdir);
 void sh_wdef(const char *lpcmd, const char *lpdir);
 
 void sh_main(BOOL isauto, BOOL isgem);
+BOOL sh_isoff(void);
 
 LONG aes_run_rom_program(PRG_ENTRY *entry);
 #endif

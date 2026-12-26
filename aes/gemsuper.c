@@ -394,7 +394,8 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         if (gl_mint && (WM_BEGUP & WU_NOWAIT))
         {
             /* AES 4.0: only if it is free: returns 0 if it is not */
-            if ((wind_spb.sy_tas && (wind_spb.sy_owner != rlr))
+            if ((wind_spb.sy_tas && (wind_spb.sy_owner != rlr)
+                 && (((WM_BEGUP & ~WU_NOWAIT) != BEG_UPDATE) || fm_alone()))
              || (((WM_BEGUP & ~WU_NOWAIT) == BEG_UPDATE) && fm_covers()))
             {
                 ret = FALSE;

@@ -495,6 +495,8 @@ void ap_cleanup(AESPD *p)
     if (gl_newown == p)
         gl_newown = NULL;
 
+    while (p->p_update)
+        fm_end();
     while ((ml_ocnt > 0) && (wind_spb.sy_owner == p))
         fm_own(FALSE);
     while (wind_spb.sy_owner == p)
