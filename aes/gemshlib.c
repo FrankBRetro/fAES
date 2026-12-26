@@ -639,9 +639,8 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
     const char *name = pcmd, *env = ad_envrn, *dir = NULL;
     char path[MAXPATHLEN], dirbuf[MAXPATHLEN], tail[CMDTAILSIZE];
     char *tosrun, *p;
-    WORD mode = doex & 0xff, n, i, ret;
+    WORD mode = doex & 0xff, n, i;
     WORD *msg;
-    AESPD *pd;
     BOOL isacc = FALSE;
     LONG limit = 0;
     WORD nice = 0;
@@ -741,19 +740,7 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
         return sh_aesenv(isgem, isover, (char *)pcmd);
 
     case SHW_BROADCAST:
-        msg = (WORD *)pcmd;
-        ret = 1;
-        for (i = 0; i < totpds; i++)
-        {
-            pd = pd_index(i);
-            if ((i >= curpid) && (pd->p_mintpid < 0))
-                continue;               /* not running */
-            if ((pd == ctl_pd) || (pd == rlr))
-                continue;
-            if (!aq_post(pd, msg))
-                ret = 0;
-        }
-        return ret;
+        return sh_tellall((WORD *)pcmd, rlr);
 
     case SHW_NEWMSG:
         rlr->p_flags &= ~(AP_APTERM|AP_LONGN);
@@ -1515,4 +1502,28 @@ void sh_main(BOOL isauto, BOOL isgem)
 
     if (gl_shgem)                       /* if graphics mode,     */
         sh_toalpha();                   /*  switch back to alpha */
+}
+
+
+/*
+ * a message to all programs but 'not' (or NULL), without waiting for any.  Returns 0 if
+ * one of them has no room for it
+ */
+WORD sh_tellall(WORD *msg, AESPD *not)
+{
+    AESPD *pd;
+    WORD i, ret = 1;
+
+    for (i = 0; i < totpds; i++)
+    {
+        pd = pd_index(i);
+        if ((i >= curpid) && (pd->p_mintpid < 0))
+            continue;                   /* not running */
+        if ((pd == ctl_pd) || (pd == not))
+            continue;
+        if (!aq_post(pd, msg))
+            ret = 0;
+    }
+
+    return ret;
 }

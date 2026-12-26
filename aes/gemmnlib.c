@@ -229,10 +229,10 @@ void mn_again(void)
 {
     AESPD *save = rlr;
 
-    if (!gl_mnppd || !gl_mnppd->p_mntree)
+    if (!gl_mnppd || !mn_shown())
         return;
     rlr = gl_mnppd;
-    mn_bar(rlr->p_mntree, TRUE);
+    mn_bar(mn_shown(), TRUE);
     rlr = save;
 }
 
@@ -657,14 +657,223 @@ static void wsm_drawgadget(void)
 }
 
 
+/* SpriNTtoMac: a small screen in a window, or as large as the picture */
+static void wsm_drawsmall(void)
+{
+    GRECT *t = &ws->ws_msmall;
+    WORD x, y, w, h;
+
+    gsx_sclip(&gl_rzero);
+    gsx_attr(FALSE, MD_REPLACE, BLACK);
+    gsx_cline(t->g_x, 0, t->g_x, t->g_h - 1);
+    w = t->g_w * 4 / 16;
+    h = t->g_h * 8 / 16;
+    x = t->g_x + t->g_w / 2;
+    y = t->g_h * 4 / 16;
+    gsx_cline(x, y, x - w, y + h);
+    gsx_cline(x, y, x + w, y + h);
+    gsx_cline(x - w, y + h, x + w, y + h);
+}
+
+
+/*
+ *  SpriNTtoMac: places in the menu bar for small programs: a meter, a clock...
+ *  Such a program gives us a picture with 32 bits a pixel, a new one as often as
+ *  it likes, and gets a message for a click there.  It is seen in the workspace that
+ *  the program is in, if that has as many colours and its bar has the room.  They
+ *  stand from right to left in the order in which they came.
+ */
+#define NUM_PLACES  8
+#define PLACE_LINE(w)   (((w) + 15) & ~15)      /* what the VDI wants */
+
+static struct
+{
+    AESPD   *app;                       /* NULL: free */
+    WSPACE  *where;
+    WORD    w, h;
+    ULONG   *pic;                       /* a copy, that we have allocated */
+} place[NUM_PLACES];
+
+
+/* the rectangle of number n in the current workspace; FALSE: not there */
+static BOOL place_rect(WORD n, GRECT *t)
+{
+    WORD i;
+
+    if (!place[n].app || (place[n].where != ws) || !ws->ws_mplaces.g_w)
+        return FALSE;
+    rc_copy(&ws->ws_mplaces, t);
+    for (i = 0; i < n; i++)
+        if (place[i].app && (place[i].where == ws))
+            t->g_w -= place[i].w;
+    t->g_x += t->g_w - place[n].w;
+    t->g_w = place[n].w;
+
+    return TRUE;
+}
+
+
+static void place_draw(WORD n)
+{
+    GRECT t, clip;
+    WORD h, pxy[8], aim;
+
+    if (!place_rect(n, &t) || !place[n].pic)
+        return;
+    h = min(place[n].h, t.g_h);
+    gsx_gclip(&clip);
+    gsx_sclip(&gl_rzero);
+    gsx_fix(&gl_src, place[n].pic, PLACE_LINE(place[n].w) / 8, place[n].h);
+    gl_src.fd_nplanes = gl_nplanes;
+    gsx_fix_screen(&gl_dst);
+    pxy[0] = pxy[1] = 0;
+    pxy[2] = t.g_w - 1;
+    pxy[3] = h - 1;
+    pxy[4] = t.g_x;
+    pxy[5] = t.g_y + (t.g_h - h) / 2;
+    pxy[6] = pxy[4] + pxy[2];
+    pxy[7] = pxy[5] + pxy[3];
+    aim = lay_aim(0);                   /* not to a window of the program above it */
+    gsx_moff();
+    vro_cpyfm(S_ONLY, pxy, &gl_src, &gl_dst);
+    gsx_mon();
+    lay_aim(aim);
+    gsx_sclip(&clip);
+}
+
+
+static void place_forget(WORD n)
+{
+    place[n].app = NULL;
+    if (place[n].pic)
+        dos_free(place[n].pic);
+    place[n].pic = NULL;
+}
+
+
+/* its menu bar again: there is one more, or one less */
+static void place_bar(WSPACE *w)
+{
+    WSPACE *mine = ws;
+    WORD i;
+
+    for (i = 1; i < 10; i++)            /* (if it is still there) */
+        if ((ws_nth(i) == w) && !w->ws_vs.vs_tos)
+        {
+            ws_use(w);
+            mn_again();
+            ws_use(mine);
+        }
+}
+
+
+/* p is no more, or does not want its places any longer */
+void mn_noplace(AESPD *p)
+{
+    WORD i;
+
+    for (i = 0; i < NUM_PLACES; i++)
+        if (place[i].app == p)
+        {
+            place_forget(i);
+            place_bar(place[i].where);
+        }
+}
+
+
+/*
+ *  The caller's place is w pixels wide, and this is its picture (each line is as
+ *  long as the next multiple of 16).  Returns how high the picture has to be;
+ *  without one (NULL) this is all that it does.  0: there are no places here.
+ */
+WORD mn_place(WORD w, const ULONG *pic)
+{
+    WORD n, h;
+    LONG size;
+
+    if (!w)
+    {
+        mn_noplace(rlr);
+        return 0;
+    }
+    h = lay_can() ? gl_hbox - 1 : 0;
+    if (!pic || !h)
+        return h;
+    if ((w < 0) || (w > 200))
+        return 0;
+
+    size = (LONG)PLACE_LINE(w) * h * sizeof(ULONG);
+    for (n = 0; (n < NUM_PLACES) && (place[n].app != rlr); n++)
+        ;
+    if (n >= NUM_PLACES)
+    {
+        for (n = 0; (n < NUM_PLACES) && place[n].app; n++)
+            ;
+        if (n >= NUM_PLACES)
+            return 0;
+        place[n].w = 0;
+    }
+    if ((place[n].w != w) || (place[n].where != ws) || (place[n].h != h))
+    {
+        if (place[n].pic)
+            dos_free(place[n].pic);
+        place[n].app = NULL;
+        place[n].pic = dos_alloc_anyram(size);
+        if (!place[n].pic)
+            return 0;
+        place[n].w = w;
+        place[n].h = h;
+        place[n].where = ws;
+        place[n].app = rlr;
+        memcpy(place[n].pic, pic, size);
+        place_bar(ws);
+        return h;
+    }
+    memcpy(place[n].pic, pic, size);
+    if (ws->ws_mntree)
+        place_draw(n);
+
+    return h;
+}
+
+
+/* a button is down at x, y in the menu bar that is shown: TRUE if it was for one of these */
+BOOL mn_placehit(WORD x, WORD y, WORD buttons)
+{
+    WSPACE *mine = ws;
+    WORD i, msg[8];
+    GRECT t;
+    BOOL hit = FALSE;
+
+    ws = ws_front;                      /* (only to look) */
+    for (i = 0; !hit && (i < NUM_PLACES); i++)
+        if (place_rect(i, &t) && inside(x, y, &t))
+        {
+            msg[0] = BAR_CLICK;
+            msg[1] = ws_front->ws_num;
+            msg[2] = 0;
+            msg[3] = buttons;
+            msg[4] = t.g_x;
+            msg[5] = t.g_w;
+            msg[6] = x;
+            msg[7] = t.g_y + t.g_h + 1; /* the line under the bar */
+            aq_post(place[i].app, msg);
+            hit = TRUE;
+        }
+    ws = mine;
+
+    return hit;
+}
+
+
 /* where they go in the menu bar 'tree', as far as there is room */
 static void wsm_layout(OBJECT *tree)
 {
     GRECT t;
     WORD last, chars, room;
-    WORD count, mine, front, unused;
+    WORD count, mine, front, unused, right, i;
 
-    ws->ws_mtitle.g_w = ws->ws_mcycle.g_w = 0;
+    ws->ws_mplaces.g_w = ws->ws_mtitle.g_w = ws->ws_mcycle.g_w = ws->ws_msmall.g_w = 0;
     if (!ws_info(&count, &mine, &front, &unused))
         return;
 
@@ -680,6 +889,13 @@ static void wsm_layout(OBJECT *tree)
         return;
     rc_copy(&t, &ws->ws_mcycle);
     room -= gl_wbox + gl_wchar;
+    right = gl_width - gl_wbox;
+    if (ws->ws_small && (room >= gl_wbox + 3 * gl_wchar))
+    {
+        right -= gl_wbox;
+        room -= gl_wbox;
+        r_set(&ws->ws_msmall, right, 0, gl_wbox, gl_hbox - 1);
+    }
 
     if (ws->ws_name[0])
     {
@@ -706,24 +922,41 @@ static void wsm_layout(OBJECT *tree)
     wsm_title.ob_flags = LASTOB;
     wsm_title.ob_state = NORMAL;
     wsm_title.ob_spec = (LONG)wsm_name;
-    wsm_title.ob_x = gl_width - gl_wbox - chars * gl_wchar;
+    wsm_title.ob_x = right - chars * gl_wchar;
     wsm_title.ob_y = 0;
     wsm_title.ob_width = chars * gl_wchar;
     wsm_title.ob_height = gl_hbox - 1;
     ob_actxywh(&wsm_title, ROOT, &ws->ws_mtitle);
+
+    if (!lay_can())
+        return;
+    for (i = 0, chars = 0; i < NUM_PLACES; i++)
+        if (place[i].app && (place[i].where == ws))
+            chars += place[i].w;
+    if (chars && (ws->ws_mtitle.g_x - chars > gl_width - room - gl_wbox + gl_wchar))
+        r_set(&ws->ws_mplaces, ws->ws_mtitle.g_x - chars, 0, chars, gl_hbox - 1);
 }
 
 
 static void wsm_drawbar(OBJECT *tree)
 {
+    WORD i;
+
     wsm_layout(tree);
     if (ws->ws_mtitle.g_w)
     {
         gsx_sclip(&gl_rzero);
         ob_draw(&wsm_title, ROOT, MAX_DEPTH);
     }
+    for (i = 0; i < NUM_PLACES; i++)
+        place_draw(i);
     if (ws->ws_mcycle.g_w)
         wsm_drawgadget();
+    if (ws->ws_msmall.g_w)
+    {
+        wsm_drawsmall();
+        lay_small(ws, 4);
+    }
 }
 
 
@@ -733,9 +966,21 @@ static WORD wsm_wait(MOBLK *mo)
     if (!ws->ws_mtitle.g_w)
         return 0;
     rc_copy(&ws->ws_mtitle, &mo->m_gr);
+    if (ws->ws_mplaces.g_w)             /* they are next to it */
+    {
+        mo->m_gr.g_x = ws->ws_mplaces.g_x;
+        mo->m_gr.g_w += ws->ws_mplaces.g_w;
+    }
     mo->m_out = FALSE;
 
     return MU_M3;
+}
+
+
+/* TRUE if x, y is on a place that a small program has in the bar: no menu of ours */
+BOOL mn_onplace(WORD x, WORD y)
+{
+    return ws->ws_mplaces.g_w && inside(x, y, &ws->ws_mplaces);
 }
 
 
@@ -786,6 +1031,43 @@ static void wsm_number(char *d, LONG value)
 }
 
 
+/* so many KB, in the unit that is easy to read: 4111 KB, 57.3 MB, 2.9 GB */
+static void wsm_free(char *d, LONG kb)
+{
+    WORD tenths = -1;
+
+    if (kb >= 1000L * 1024)
+    {
+        kb /= 1024;
+        tenths = (kb % 1024) * 10 / 1024;
+        kb /= 1024;
+        if (kb == 0)                    /* from 1000 to 1023 MB */
+        {
+            kb = 1;
+            tenths = 0;
+        }
+        wsm_number(d, kb);
+        d += strlen(d);
+        *d++ = '.';
+        *d++ = '0' + tenths;
+        strcpy(d, _(" GB free"));
+        return;
+    }
+    if (kb >= 10L * 1024)
+    {
+        tenths = (kb % 1024) * 10 / 1024;
+        wsm_number(d, kb / 1024);
+        d += strlen(d);
+        *d++ = '.';
+        *d++ = '0' + tenths;
+        strcpy(d, _(" MB free"));
+        return;
+    }
+    wsm_number(d, kb);
+    strcat(d, _(" KB free"));
+}
+
+
 static void wsm_build(void)
 {
     static const char dashes[] = "----------------------";
@@ -813,7 +1095,7 @@ static void wsm_build(void)
     lines = min(lines, WSM_LINES);
 
     ws_info(&count, &mine, &front, &unused);
-    need = count + 6;                   /* the rest of the menu, and all workspaces */
+    need = count + (lay_can() || ws->ws_small ? 16 : 11);  /* the rest of the menu, and all workspaces */
     for (num = 1; num < 10; num++)
     {
         w = ws_nth(num);
@@ -828,6 +1110,13 @@ static void wsm_build(void)
         i = wsm_line(text, WSM_SHOW, num, NULL);
         if (i && (w == ws))
             wsm_tree[i].ob_state |= CHECKED;
+        if (w->ws_small && (need < lines))
+        {
+            need++;
+            i = wsm_line(_("    In a window"), WSM_SMALL, num, NULL);
+            if (i && !lay_small(w, 3))
+                wsm_tree[i].ob_state |= CHECKED;
+        }
 
         /* its programs; the desktop is the workspace itself */
         for (i = 0; i < totpds; i++)
@@ -858,12 +1147,31 @@ static void wsm_build(void)
         if (gl_layers)
             wsm_tree[i].ob_state |= CHECKED;
     }
+    if (lay_can() || ws->ws_small)
+    {
+        i = wsm_line(dashes, WSM_NONE, 0, NULL);
+        wsm_tree[i].ob_state |= DISABLED;
+        wsm_line(_("  All windows"), WSM_ALLWIN, 0, NULL);
+        if (lay_can())
+            wsm_line(_("  This program's"), WSM_ITSWIN, 0, gl_mnppd);
+        wsm_line(_("  All workspaces"), WSM_ALLWS, 0, NULL);
+    }
+    /* as in MagiC, and as in the submenu of a program in the Desk menu */
+    i = wsm_line(dashes, WSM_NONE, 0, NULL);
+    wsm_tree[i].ob_state |= DISABLED;
+    i = wsm_line(_("  Hide this program"), WSM_HIDE, 0, gl_mnppd);
+    if (gl_mnppd == ws_desktop(ws))
+        wsm_tree[i].ob_state |= DISABLED;
+    wsm_line(_("  Hide others"), WSM_OTHERS, 0, gl_mnppd);
+    i = wsm_line(_("  Hide all"), WSM_HIDEALL, 0, gl_mnppd);
+    if (!ws_desktop(ws))
+        wsm_tree[i].ob_state |= DISABLED;
+    wsm_line(_("  Show all"), WSM_SHOWALL, 0, gl_mnppd);
     i = wsm_line(dashes, WSM_NONE, 0, NULL);
     wsm_tree[i].ob_state |= DISABLED;
 
     strcpy(text, "  ");
-    wsm_number(text + 2, ws_freemem() / 1024);
-    strcat(text, _(" KB free"));
+    wsm_free(text + 2, (ULONG)ws_freemem() / 1024);
     wsm_line(text, WSM_NONE, 0, NULL);
 
     wsm_tree[wsm_n].ob_flags |= LASTOB;
@@ -892,6 +1200,8 @@ void mn_wsdo(WSPICK *pick)
     rets[1] = yrat;
     wsm_layout(tree);                   /* (another workspace may have been here) */
     ct_mouse(TRUE);
+    if (gl_mint)
+        gl_mowner = ctl_pd;             /* a program may have got it again since we were woken */
 
     while (!done)
     {
@@ -1008,6 +1318,8 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
     tree = mtree = gl_mntree;
 
     ct_mouse(TRUE);
+    if (gl_mint)
+        gl_mowner = ctl_pd;             /* a program may have got it again since we were woken */
 
     while (!done)
     {
@@ -1102,7 +1414,7 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
 
 #if CONF_WITH_WORKSPACES
         /* on to the menu for workspaces: hctl_rect() sees where the mouse is */
-        if (!(ev_which & MU_BUTTON) && mn_wshit(rets[0], rets[1]))
+        if (!(ev_which & MU_BUTTON) && (mn_wshit(rets[0], rets[1]) || mn_onplace(rets[0], rets[1])))
         {
             if (cur_item != NIL)
                 do_chg(mtree, cur_item, SELECTED, FALSE, FALSE, TRUE);
@@ -1257,6 +1569,8 @@ WORD mn_do(WORD *ptitle, WORD *pitem)
         menu_fixup();
 
     ct_mouse(TRUE);
+    if (gl_mint)
+        gl_mowner = ctl_pd;             /* a program may have got it again since we were woken */
 
     while (!done)
     {
@@ -1425,6 +1739,72 @@ OBJECT *mn_shown(void)
 }
 
 
+#if CONF_WITH_WORKSPACES
+/*
+ *  MiNT mode: a menu bar for program p that has none, so that not the one of the
+ *  program before stays there: its name, with "Quit" and the list of programs.
+ *  There is one for each workspace, made again whenever it is shown.
+ */
+static void bar_object(OBJECT *tree, WORD i, WORD parent, WORD type, LONG spec, WORD x, WORD y, WORD w, WORD h)
+{
+    OBJECT *obj = tree + i;
+
+    bzero(obj, sizeof(OBJECT));
+    obj->ob_next = obj->ob_head = obj->ob_tail = NIL;
+    obj->ob_type = type;
+    obj->ob_spec = spec;
+    obj->ob_x = x;
+    obj->ob_y = y;
+    obj->ob_width = w;
+    obj->ob_height = h;
+    if (parent != NIL)
+        ob_add(tree, parent, i);
+}
+
+static void own_bar(AESPD *p)
+{
+    OBJECT *tree = ws->ws_bar;
+    char *name = ws->ws_barname;
+    WORD i, n, width = DESK_TITLELEN * gl_wchar;
+
+    app_name(p, name, sizeof(ws->ws_barname) - 2);
+    for (i = 0; name[i] == ' '; i++)
+        ;
+    memmove(name + 1, name + i, strlen(name + i) + 1);
+    name[0] = ' ';
+    for (n = strlen(name); (n > 1) && (name[n-1] == ' '); n--)
+        ;
+    name[n++] = ' ';
+    name[n] = '\0';
+
+    bar_object(tree, 0, NIL, G_IBOX, 0L, 0, 0, gl_width, gl_height);
+    bar_object(tree, THEBAR, 0, G_BOX, 0x00001100L, 0, 0, gl_width, gl_hbox - 1);
+    bar_object(tree, THEACTIVE, THEBAR, G_IBOX, 0L, 2 * gl_wchar, 0, n * gl_wchar, gl_hbox);
+    bar_object(tree, 3, THEACTIVE, G_TITLE, (LONG)name, 0, 0, n * gl_wchar, gl_hbox);
+    bar_object(tree, 4, 0, G_IBOX, 0L, 0, gl_hbox, gl_width, gl_height - gl_hbox);
+    bar_object(tree, 5, 4, G_BOX, 0x00ff1100L, 2 * gl_wchar, 0, width, (2 + NUM_ACCS) * gl_hchar);
+    for (i = 0; i < 2 + NUM_ACCS; i++)
+        bar_object(tree, 6 + i, 5, G_STRING, (LONG)"", 0, i * gl_hchar, width, gl_hchar);
+    tree[6].ob_spec = (LONG)_("  Quit");
+    tree[7].ob_spec = (LONG)"--------------------";
+    tree[7].ob_state = DISABLED;
+    tree[7 + NUM_ACCS].ob_flags = LASTOB;
+}
+
+
+/* the menu bar that is shown when a window of p is on top, or NULL: the one there stays */
+static OBJECT *bar_for(AESPD *p)
+{
+    if (!p->p_mntree && gl_mint && is_app(p) && (p != pd_index(0)) && (p != ws_desktop(ws)))
+        return ws->ws_bar;
+
+    return p->p_mntree;
+}
+#else
+# define bar_for(p) ((p)->p_mntree)
+#endif
+
+
 void mn_bar(OBJECT *tree, WORD showit)
 {
     AESPD   *p;
@@ -1434,6 +1814,12 @@ void mn_bar(OBJECT *tree, WORD showit)
 
     if (showit)
     {
+#if CONF_WITH_WORKSPACES
+        /* it is not the program's: the rules for windows are those for one without */
+        if (tree == ws->ws_bar)
+            own_bar(rlr);
+        else
+#endif
         rlr->p_mntree = tree;
         mn_active = p;
         gl_mnppd = p;
@@ -1512,7 +1898,7 @@ BOOL mn_showother(AESPD *gone)
     p = NULL;
     if (gl_wtop != NIL)
         p = gl_win[gl_wtop].w_owner;
-    if (!p || (p == gone) || !p->p_mntree)
+    if (!p || (p == gone) || !bar_for(p))
     {
         p = pd_index(0);
         if (!p->p_mntree || !here(p))
@@ -1534,7 +1920,7 @@ BOOL mn_showother(AESPD *gone)
 
     save = rlr;
     rlr = p;
-    mn_bar(p->p_mntree, TRUE);
+    mn_bar(bar_for(p), TRUE);
     rlr = save;
 
     return TRUE;
@@ -1557,6 +1943,12 @@ BOOL mn_background(OBJECT *tree)
     if (first && (rlr == pd_index(0)) && (gl_wtop != NIL) && gl_mnppd
      && (gl_win[gl_wtop].w_owner == gl_mnppd) && (gl_mnppd != rlr))
         first = FALSE;
+#if CONF_WITH_WORKSPACES
+    /* it took its time: its window is open already, and another program's on top of it */
+    if (first && (gl_wtop != NIL) && (gl_win[gl_wtop].w_owner == gl_mnppd) && (gl_mnppd != rlr)
+     && (wm_highest(rlr) != NIL))
+        first = FALSE;
+#endif
     if (first || !mn_shown() || (gl_mnppd == rlr) || (mn_active != gl_mnppd))
         return FALSE;
     if ((gl_wtop != NIL) && (gl_win[gl_wtop].w_owner == rlr))
@@ -1576,17 +1968,30 @@ void mn_followtop(void)
     AESPD *p, *save;
 
     if (gl_wtop == NIL)
+    {
+#if CONF_WITH_WORKSPACES
+        /* a program without a menu bar and now without a window: another one's turn */
+        if (gl_mnppd && (mn_shown() == ws->ws_bar) && (wm_highest(gl_mnppd) == NIL))
+        {
+            save = rlr;
+            rlr = gl_mnppd;
+            mn_bar(NULL, FALSE);
+            mn_active = gl_mnppd;
+            rlr = save;
+        }
+#endif
         return;
+    }
     p = gl_win[gl_wtop].w_owner;
-    if (!p || !p->p_mntree)
+    if (!p || !bar_for(p))
         return;
     mn_active = p;
-    if ((p == gl_mnppd) && (mn_shown() == p->p_mntree))
+    if ((p == gl_mnppd) && (mn_shown() == bar_for(p)))
         return;
 
     save = rlr;
     rlr = p;
-    mn_bar(p->p_mntree, TRUE);
+    mn_bar(bar_for(p), TRUE);
     rlr = save;
 }
 

@@ -148,6 +148,7 @@ static BOOL want_clean;             /* there may be an empty one */
 #define VS_VEX      7
 #define VS_TAKE     8
 #define VS_GIVE     9
+#define VS_DIRTY    10
 
 typedef struct
 {
@@ -440,7 +441,7 @@ static void open_or_close(WORD **pb)
     for (i = 0; i < NUM_VWKS; i++)
         if (!vwks[i].pid)
         {
-            vwks[i].pid = mint_getpid();
+            vwks[i].pid = mint_getprog();
             vwks[i].handle = h;
             return;
         }
@@ -1074,6 +1075,7 @@ BOOL ws_show(WSPACE *w)
     old->ws_leftx = x = xrat;
     old->ws_lefty = y = yrat;
 
+    lay_small(w, 1);                /* before the screen changes */
     ws_front = w;
     spr_vscreen(VS_FRONT, &w->ws_vs);
     ws_use(w);
@@ -1124,6 +1126,8 @@ BOOL ws_show(WSPACE *w)
         vdi(HIDE_CUR, 0, 0);
     direct = FALSE;
 
+    lay_small(old, 0);
+
     /* the pointer may be over something else now */
     mchange(MAKE_ULONG(xrat, yrat));
     ws_use(mine);
@@ -1132,8 +1136,36 @@ BOOL ws_show(WSPACE *w)
 }
 
 
+/*
+ * A program has ended.  If it had changed the resolution by itself, SpriNT has put
+ * that back, and the screen is empty: draw everything.
+ */
+void ws_again(void)
+{
+    WSPACE *mine = ws;
+    WORD i;
+
+    if (!gl_sprint || (spr_vscreen(VS_DIRTY, NULL) <= 0))
+        return;
+    ws_use(ws_front);
+    direct = TRUE;
+    set_palette(ws_front, NULL);
+    memcpy(intin, &ws->ws_mouse, sizeof(MFORM));
+    vdi(SET_CUR_FORM, 0, sizeof(MFORM)/sizeof(WORD));
+    gsx_setmousexy(xrat, yrat);
+    intin[0] = 0;                   /* the VDI has begun again to count */
+    vdi(SHOW_CUR, 0, 1);
+    for (i = ws->ws_nhide; i > 0; i--)
+        vdi(HIDE_CUR, 0, 0);
+    direct = FALSE;
+    wm_again();
+    mn_again();
+    ws_use(mine);
+}
+
+
 /* the one after the one that is shown */
-static BOOL want_next;              /* as soon as the menu has gone */
+static WSPACE *want_ws;         /* the one to show, once the menu has been put away */
 
 BOOL ws_next(void)
 {
@@ -1144,18 +1176,31 @@ BOOL ws_next(void)
 /* TRUE if there was a click on the gadget while a menu is down */
 BOOL ws_leaving(void)
 {
-    return want_next;
+    return want_ws != NULL;
 }
 
 
 /* the screen manager has done with a menu */
 void ws_menudone(void)
 {
-    if (want_next)
-    {
-        want_next = FALSE;
-        ws_next();
-    }
+    WSPACE *w = want_ws;
+
+    want_ws = NULL;
+    if (w)
+        ws_show(w);
+}
+
+
+/* show w, also if a menu is down: the screen manager gets a click, which closes that */
+static void ws_go(WSPACE *w)
+{
+    WSPACE *old = ws_front;
+
+    if (ws_show(w) || button || !w || !old->ws_ctmown)
+        return;
+    want_ws = w;
+    post_button(old->ws_ctlpd, 1, 1);
+    post_button(old->ws_ctlpd, 0, 0);
 }
 
 
@@ -1164,11 +1209,11 @@ static WSPACE *ws_behind(void)
 {
     WSPACE *w = ws_front;
 
-    if (!mac_mode(w->ws_vmode) || w->ws_vs.vs_tos)
+    if (!mac_mode(w->ws_vmode))
         return NULL;
-    do
+    do                              /* (it has the last picture of an ST screen) */
         w = w->ws_next ? w->ws_next : &ws_first;
-    while ((w != ws_front) && (!mac_mode(w->ws_vmode) || w->ws_vs.vs_tos));
+    while ((w != ws_front) && !mac_mode(w->ws_vmode) && !w->ws_small);
 
     return (w != ws_front) ? w : NULL;
 }
@@ -1216,11 +1261,16 @@ BOOL ws_button(WORD new)
             held = FALSE;
         return TRUE;
     }
-    if (new && !button && ws_first.ws_next && lay_behind())
+    if (new && !button && ws_first.ws_next)
     {
-        held = TRUE;
-        ws_show(ws_behind());       /* ('button' does not know of this one) */
-        return TRUE;
+        LONG where = lay_behind();
+
+        if (where)
+        {
+            held = TRUE;            /* ('button' does not know of this one) */
+            ws_go((where & 0x100) ? ws_nth(where & 0xff) : ws_behind());
+            return TRUE;
+        }
     }
 
     if (ours)
@@ -1231,26 +1281,36 @@ BOOL ws_button(WORD new)
             rc_copy(&w->ws_mcycle, &t);
             if (w->ws_ocnt && w->ws_mtitle.g_w)
             {
-                t.g_x -= w->ws_mtitle.g_w;
-                t.g_w += w->ws_mtitle.g_w;
+                t.g_w += t.g_x - w->ws_mtitle.g_x;
+                t.g_x = w->ws_mtitle.g_x;
             }
-            if (inside(xrat, yrat, &t) && ws_first.ws_next && !ws_next())
-            {
-                want_next = TRUE;
-                post_button(w->ws_ctlpd, 1, 1);
-                post_button(w->ws_ctlpd, 0, 0);
-            }
+            if (inside(xrat, yrat, &t) && ws_first.ws_next)
+                ws_go(w->ws_next ? w->ws_next : &ws_first);
         }
         return TRUE;
     }
 
+    if (new && !button && !w->ws_mndown && w->ws_mplaces.g_w && inside(xrat, yrat, &w->ws_mplaces))
+    {
+        held = mn_placehit(xrat, yrat, new);    /* a small program's place in the bar */
+        if (held)
+            return TRUE;
+    }
     if ((new != 1) || button || !w->ws_mcycle.g_w)
         return FALSE;
-    want_next = FALSE;
+    want_ws = NULL;
+    if (w->ws_msmall.g_w && inside(xrat, yrat, &w->ws_msmall))
+    {
+        lay_small(w, 2);
+        held = !w->ws_mndown;       /* else the click puts the menu away */
+        return held;
+    }
     ours = inside(xrat, yrat, &w->ws_mcycle)
         || (w->ws_ocnt && w->ws_mtitle.g_w && inside(xrat, yrat, &w->ws_mtitle));
     if (!ours && ws_first.ws_next && !inside(xrat, yrat, &w->ws_mtitle) && ws_onbar())
     {
+        if (w->ws_small)
+            return held = lay_small(w, 5);
         w = ws_behind();
         held = w && lay_drag(w);
         return held;
@@ -1291,7 +1351,8 @@ LONG ws_freemem(void)
          :
          : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
         );
-    return (retval > 0) ? retval : dos_avail_anyram();
+    /* 2 GB or more are not an error: those are numbers just below 0 */
+    return ((retval > 0) || (retval < -65536L)) ? retval : dos_avail_anyram();
 }
 
 
@@ -1320,7 +1381,7 @@ BOOL ws_key(WORD key, WORD shift)
         w = ws_nth(scan - 0x02 + 1);
     if (!w)
         return FALSE;
-    ws_show(w);
+    ws_go(w);
 
     return TRUE;
 }
@@ -1433,6 +1494,7 @@ static void free_one(WSPACE *w)
         ws_use(ws_front == w ? &ws_first : ws_front);
     }
     lay_nodrag();
+    lay_small(w, -1);
     lay_end(w->ws_vs.vs_base);
     spr_vscreen(VS_FORGET, &w->ws_vs);
     if (!ws_first.ws_next)
@@ -1460,6 +1522,7 @@ static void free_one(WSPACE *w)
         dos_free(w->ws_vs.vs_pal);
     if (w->ws_mem)
         dos_free(w->ws_mem);
+    dos_free(w->ws_win);            /* and what comes with it: wm_room() */
     dos_free(w);                    /* it is the start of an EXTRA */
 }
 
@@ -1567,7 +1630,7 @@ static WORD open_one(WORD mode)
     else                            /* ST high: there is only one */
         w->ws_mem = dos_alloc_stram(32000L + 256);
     w->ws_vs.vs_pal = dos_alloc_anyram(hw_size());
-    if (!mgr_evb[n-1] || !w->ws_mem || !w->ws_vs.vs_pal)
+    if (!mgr_evb[n-1] || !w->ws_mem || !w->ws_vs.vs_pal || !wm_room(w))
     {
         if (w->ws_vs.vs_pal)
             dos_free(w->ws_vs.vs_pal);
@@ -1972,7 +2035,7 @@ static BOOL ws_close(WSPACE *w)
  *            one that it is called from
  */
 /* the workspace with this name; small and capital letters are the same */
-static WSPACE *named(const char *name)
+static WSPACE *named(const char *name, WORD mode)
 {
     WSPACE *w;
     WORD i;
@@ -1983,7 +2046,8 @@ static WSPACE *named(const char *name)
             continue;
         for (i = 0; w->ws_name[i] && (toupper(w->ws_name[i]) == toupper(name[i])); i++)
             ;
-        if (!w->ws_name[i] && (!name[i] || (i == sizeof(w->ws_name) - 1)))
+        if (!w->ws_name[i] && (!name[i] || (i == sizeof(w->ws_name) - 1))
+         && (!(mode & WSO_MODE) || (w->ws_vmode == (mode & ~(WSO_MODE|WSO_TOS|WSO_OTHER)))))
             return w;
     }
 
@@ -2020,7 +2084,7 @@ WORD ws_exec(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *p
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
 {
     WSPACE *w, *mine = ws;
-    WORD ret;
+    WORD ret, before, msg[8];
 
     switch (op)
     {
@@ -2034,6 +2098,23 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         w = ws_nth(n);
         if (!n || !w)
             return 0;
+        if (rlr->p_small || !mac_mode(w->ws_vmode))
+        {
+            w->ws_full = !rlr->p_small;
+            rlr->p_small = FALSE;
+            w->ws_small = (ws->ws_small && !mac_mode(ws->ws_vmode)) ? ws->ws_small : ws->ws_num;
+            if (!lay_can() || (w->ws_width >= ws_nth(w->ws_small)->ws_width) || !lay_small(w, 0))
+                w->ws_small = 0;
+            else if (pcmd && *pcmd)     /* its program is the title */
+            {
+                const char *s, *leaf;
+
+                for (s = leaf = pcmd; *s; s++)
+                    if ((*s == '\\') || (*s == ':'))
+                        leaf = s + 1;
+                strlcpy(w->ws_name, leaf, sizeof(w->ws_name));
+            }
+        }
         if (ret)
         {
             if (!vex_addr[0])
@@ -2073,12 +2154,13 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         ret = (n >> 8) & 0xff;
         if (ret >= AIS_COUNT)
             return 0;
-        if ((ret == AIS_MENUS) || (ret == AIS_BOXES))
+        before = gl_setting[ret];
+        if ((ret == AIS_MENUS) || (ret == AIS_BOXES) || (ret == AIS_WINDOWS))
         {
             if (((n & 0xff) >= 10) && ((n & 0xff) <= 100))
                 gl_setting[ret] = n & 0xff;
         }
-        else if ((n & 0xff) <= 1)
+        else if ((n & 0xff) <= ((ret == AIS_THEME) ? 9 : 1))
         {
             gl_setting[ret] = n & 0xff;
             if (ret == AIS_LAYERS)
@@ -2091,15 +2173,22 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
                         w->ws_nolayers = !gl_setting[AIS_LAYERS];
                     ws_use(mine);
                 }
-            if (ret == AIS_GADGETS)
+            if ((ret == AIS_GADGETS) || (ret == AIS_THEME))
                 for (w = &ws_first; w; w = w->ws_next)
                 {
                     if (w->ws_vs.vs_tos)
                         continue;
                     ws_use(w);
+                    lay_sync();
                     wm_borders();
                     ws_use(mine);
                 }
+        }
+        if (((ret == AIS_THEME) || (ret == AIS_WINDOWS)) && (gl_setting[ret] != before))
+        {
+            bzero(msg, sizeof(msg));
+            msg[0] = MS_THEME;
+            sh_tellall(msg, NULL);
         }
         return 0x100 | gl_setting[ret];
     case WSO_PICTURE:
@@ -2113,8 +2202,16 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         mn_again();
         ws_use(mine);
         return 1;
+    case WSO_FINE:
+        rlr->p_coarse = !n;
+        return 1;
+    case WSO_SMALL:
+        rlr->p_small = n && lay_can();
+        return rlr->p_small;
+    case WSO_PLACE:
+        return mn_place(n, (const ULONG *)pcmd);
     case WSO_FIND:
-        w = pcmd ? named(pcmd) : NULL;
+        w = pcmd ? named(pcmd, n) : NULL;
         return w ? w->ws_num : 0;
     case WSO_NEXT:
         w = ws_nth(n);
@@ -2541,6 +2638,14 @@ static LONG do_dialog(WORD argc, char arg[MAX_ARG][LEN_ARG], BOOL press)
     {
         WORD up = obj;
 
+        /* an alert has some that it does not use: they are not in the tree */
+        if ((obj != ROOT) && (tree[obj].ob_next < 0))
+        {
+            if (tree[obj].ob_flags & LASTOB)
+                break;
+            continue;
+        }
+
         /* not if it is in something hidden */
         while ((up != ROOT) && !(tree[up].ob_flags & HIDETREE))
             up = get_par(tree, up);
@@ -2625,7 +2730,7 @@ static LONG do_window(WORD argc, char arg[MAX_ARG][LEN_ARG])
     if (argc < 3)
         return RC_ERROR;
     wh = is(arg[1], "TOP") ? gl_wtop : number(arg[1]);
-    if ((wh <= 0) || (wh >= NUM_WIN) || !(gl_win[wh].w_flags & VF_ISOPEN))
+    if ((wh <= 0) || (wh >= gl_nwin) || !(gl_win[wh].w_flags & VF_ISOPEN))
         return RC_ERROR;
     pw = &gl_win[wh];
     w_getsize(WS_CURR, wh, &t);
@@ -2654,6 +2759,15 @@ static LONG do_window(WORD argc, char arg[MAX_ARG][LEN_ARG])
         msg[0] = WM_CLOSED;
     else if (is(arg[2], "FULL"))
         msg[0] = WM_FULLED;
+    else if (is(arg[2], "GLASS") && (argc > 3))     /* so opaque, and all of it, not only the background */
+    {
+        WORD g[4];
+
+        g[0] = number(arg[3]);
+        g[1] = (argc > 4) && is(arg[4], "ALL") ? 3 : 5;     /* 5: the colour that there is most of */
+        g[2] = g[3] = 0;
+        return wm_set(wh, WF_GLASS, g) ? RC_OK : RC_WARN;
+    }
     else if (is(arg[2], "MOVE") && (argc == 5))
     {
         msg[0] = WM_MOVED;
@@ -2714,10 +2828,22 @@ static LONG do_workspace(WORD argc, char arg[MAX_ARG][LEN_ARG])
         n = (argc > 2) ? number(arg[2]) : 0;
         if ((argc > 2) && (n < 0))
             return RC_ERROR;
+        if (argc > 3)                       /* SMALL: in a window here; FULL: as large as the picture */
+            rlr->p_small = is(arg[3], "SMALL");
         n = ws_write(WSO_OPEN, (argc > 2) ? (n | WSO_MODE) : 0, NULL, NULL);
         if (n)
             put_num(n, '\0');
         return n ? RC_OK : RC_WARN;
+    }
+    if (is(arg[1], "SIZE") && (argc > 2))   /* one like that: in its window, or large */
+    {
+        WSPICK pick;
+
+        bzero(&pick, sizeof(pick));
+        pick.op = WSM_SMALL;
+        pick.num = number(arg[2]);
+        ws_chosen(&pick);
+        return RC_OK;
     }
     if (is(arg[1], "CLOSE") && (argc > 2))
         return ws_write(WSO_CLOSE, number(arg[2]), NULL, NULL) ? RC_OK : RC_WARN;
@@ -2806,6 +2932,164 @@ static LONG do_keys(const char *cmd, WORD argc, char arg[MAX_ARG][LEN_ARG])
 }
 
 
+/* what the script's hand still has to do */
+static void robot_done(void)
+{
+    WORD i;
+
+    for (i = 0; (lay_robot(0, 0L, 0L, 0L) > 0) && (i < 3000); i++)
+        ev_timer(20L);
+}
+
+
+static void robot_to(WORD x, WORD y, LONG ms)
+{
+    WSPACE *w = ws_front->ws_small ? ws_nth(ws_front->ws_small) : ws_front;
+
+    if (!w)
+        w = ws_front;
+    lay_robot(1, (((LONG)x << 16) + 0x8000L) / w->ws_width, (((LONG)y << 16) + 0x8000L) / w->ws_height, ms);
+}
+
+
+/*
+ * SpriNTtoMac: a hand for scripts, that does what the Mac's mouse does.
+ * MOUSE x y [ms]           it glides there
+ * BUTTON DOWN|UP [RIGHT]
+ * TAP [times [RIGHT]]      a click where it is
+ */
+static LONG do_robot(WORD argc, char arg[MAX_ARG][LEN_ARG])
+{
+    WORD n;
+    LONG b;
+
+    if (lay_robot(0, 0L, 0L, 0L) < 0)
+        return RC_WARN;
+    if (is(arg[0], "MOUSE"))
+    {
+        if (argc < 3)
+            return RC_ERROR;
+        robot_to(number(arg[1]), number(arg[2]), (argc > 3) ? number(arg[3]) : 400);
+    }
+    else if (is(arg[0], "BUTTON"))
+    {
+        if (argc < 2)
+            return RC_ERROR;
+        lay_robot(2, (argc > 2) && is(arg[2], "RIGHT"), is(arg[1], "DOWN"), 0L);
+    }
+    else
+    {
+        b = (argc > 2) && is(arg[2], "RIGHT");
+        for (n = (argc > 1) ? number(arg[1]) : 1; n > 0; n--)
+        {
+            lay_robot(2, b, 1L, 0L);
+            lay_robot(2, b, 0L, 0L);
+        }
+    }
+    robot_done();
+
+    return RC_OK;
+}
+
+
+/*
+ * EXPOSE ALL|WORKSPACES|program [x y]: side by side, for a moment.  With x and y the
+ * hand goes there and clicks, else it ends with Esc
+ */
+static LONG do_expose(WORD argc, char arg[MAX_ARG][LEN_ARG])
+{
+    WSPICK pick;
+    AESPD *p;
+    WORD i;
+
+    if (lay_robot(0, 0L, 0L, 0L) < 0)
+        return RC_WARN;
+    bzero(&pick, sizeof(pick));
+    pick.op = WSM_ALLWIN;
+    if ((argc > 1) && is(arg[1], "WORKSPACES"))
+        pick.op = WSM_ALLWS;
+    else if ((argc > 1) && !is(arg[1], "ALL"))
+    {
+        pick.op = WSM_ITSWIN;
+        for (i = 0; i < totpds; i++)
+        {
+            p = pd_index(i);
+            if (((i >= gl_poolfirst) && (p->p_mintpid < 0)) || (p->p_pid == 1))
+                continue;
+            if ((number(arg[1]) == p->p_pid) || (like(p->p_name, arg[1]) == 2))
+                pick.app = p;
+        }
+        if (!pick.app)
+            return RC_ERROR;
+    }
+    lay_robot(3, 1200L, 0L, 0L);
+    if (argc > 3)
+    {
+        robot_to(number(arg[2]), number(arg[3]), 900L);
+        lay_robot(3, 700L, 0L, 0L);
+        lay_robot(2, 0L, 1L, 0L);
+        lay_robot(2, 0L, 0L, 0L);
+    }
+    else
+    {
+        lay_robot(3, 1200L, 0L, 0L);
+        lay_robot(4, 0x01L, 0L, 0L);
+    }
+    ws_chosen(&pick);
+    robot_done();
+
+    return RC_OK;
+}
+
+
+/* SETTING name [value]: returns the value that it had */
+static LONG do_setting(WORD argc, char arg[MAX_ARG][LEN_ARG])
+{
+    static const char *const name[AIS_COUNT] =
+        { "GADGETS", "BLOCKING", "HOTKEYS", "LAYERS", "MENUS", "DIALOGS", "DRAGGING", "THEME", "WINDOWS", "HIDING" };
+    WORD i, was, now;
+
+    for (i = 0; (i < AIS_COUNT) && (argc > 1); i++)
+        if (is(arg[1], name[i]))
+        {
+            was = ws_write(WSO_SETTING, (i << 8) | 0xff, NULL, NULL);
+            put_num(was & 0xff, '\0');
+            if (argc < 3)
+                return RC_OK;
+            now = number(arg[2]);
+            if ((now < 0) || (now > 100))
+                return RC_ERROR;
+            now = ws_write(WSO_SETTING, (i << 8) | now, NULL, NULL);
+            return ((now & 0xff) == number(arg[2])) ? RC_OK : RC_WARN;
+        }
+
+    return RC_ERROR;
+}
+
+
+/* BAR: what is at the right of the menu bar, and where */
+static LONG do_bar(void)
+{
+    static const char *const name[] = { "METER ", "TITLE ", "SIZE ", "NEXT " };
+    const GRECT *r[4];
+    WORD i;
+
+    r[0] = &ws->ws_mplaces;
+    r[1] = &ws->ws_mtitle;
+    r[2] = &ws->ws_msmall;
+    r[3] = &ws->ws_mcycle;
+    for (i = 0; i < 4; i++)
+        if (r[i]->g_w)
+        {
+            put(name[i]);
+            put_rect(r[i]);
+            put_line();
+        }
+
+    return RC_OK;
+}
+
+
 static LONG command(const char *cmd)
 {
     char arg[MAX_ARG][LEN_ARG];
@@ -2818,6 +3102,53 @@ static LONG command(const char *cmd)
         sprintf(res, "AES %x.%02x", AES_VERSION >> 8, AES_VERSION & 0xff);
         res += strlen(res);
         return RC_OK;
+    }
+    if (is(arg[0], "QUIT") && (argc > 1))       /* AP_TERM; 5: it doesn't know that */
+    {
+        AESPD *p;
+        WORD i;
+
+        for (i = gl_poolfirst; i < totpds; i++)
+        {
+            p = pd_index(i);
+            if ((p->p_mintpid < 0) || (p->p_flags & AP_ACC) || ((number(arg[1]) != p->p_pid) && (like(p->p_name, arg[1]) != 2)))
+                continue;
+            if (!(p->p_flags & AP_APTERM))
+                return RC_WARN;
+            aq_term(p, AP_TERM);
+            return RC_OK;
+        }
+        return RC_ERROR;
+    }
+    if (is(arg[0], "MOUSE") || is(arg[0], "BUTTON") || is(arg[0], "TAP"))
+        return do_robot(argc, arg);
+    if (is(arg[0], "EXPOSE"))
+        return do_expose(argc, arg);
+    if (is(arg[0], "HIDE") && (argc > 1))       /* as the menu at the right does */
+    {
+        WSPICK pick;
+
+        bzero(&pick, sizeof(pick));
+        pick.app = gl_mnppd;
+        pick.op = is(arg[1], "OTHERS") ? WSM_OTHERS : is(arg[1], "ALL") ? WSM_HIDEALL
+                    : is(arg[1], "NONE") ? WSM_SHOWALL : 0;
+        if (!pick.op || !pick.app)
+            return pick.op ? RC_WARN : RC_ERROR;
+        ws_chosen(&pick);
+        return RC_OK;
+    }
+    if (is(arg[0], "SETTING"))
+        return do_setting(argc, arg);
+    if (is(arg[0], "BAR"))
+        return do_bar();
+    if (is(arg[0], "CAPTION"))              /* corner title|line|line...; nothing: it goes */
+    {
+        LONG n;
+
+        while (*cmd == ' ')
+            cmd++;
+        n = lay_caption((argc > 1) ? cmd + 8 : NULL);
+        return (n == 1) ? RC_OK : (n == 2) ? RC_WARN : RC_ERROR;
     }
     if (is(arg[0], "MENU"))
         return do_menu(argc, arg);

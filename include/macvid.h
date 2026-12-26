@@ -39,6 +39,8 @@
 #define MV_MOUSE        25
 #define MV_MOUSEOFF     26
 #define MV_POLY         27          /* returns 0 if it was not done */
+#define MV_TYPED        50          /* number: returns that character of what the Mac types, or 0 */
+#define MV_KEYUP        45          /* scan code: returns 1 if that key is not down any more */
 
 typedef struct {
     WORD width;
@@ -65,6 +67,8 @@ typedef struct {
 extern WORD macvid_mode;            /* the mode, or 0 if VIDEL has the screen */
 
 BOOL macvid_init(void);
+UBYTE macvid_typed(void);           /* the next character of a text that is typed by the Mac, or 0 */
+BOOL macvid_keyup(UBYTE scancode);  /* has the Mac seen that key go up? */
 void *macvid_ramtop(void *top);     /* fast RAM ends there */
 BOOL macvid_boot(void);             /* start with that screen? sets it */
 BOOL macvid_is_mode(WORD mode);

@@ -291,7 +291,7 @@ BOOL fm_open(GRECT *pt)
     d->d_owner = rlr;
     rc_copy(&t, &d->d_r);
     number = (number + 1) & 0xff;
-    d->d_id = 0x100 + number;           /* above those of the windows */
+    d->d_id = 0x4000 + number;           /* above those of the windows */
     gl_ndlg++;
     allrects();
     wm_update(END_UPDATE);
@@ -391,7 +391,7 @@ BOOL fm_covers(void)
 
     if (gl_layers || !gl_ndlg || !rlr->p_direct || (wind_spb.sy_tas && (wind_spb.sy_owner == rlr)))
         return FALSE;
-    for (wh = 1; wh < NUM_WIN; wh++)
+    for (wh = 1; wh < gl_nwin; wh++)
     {
         if ((gl_win[wh].w_owner != rlr) || !(gl_win[wh].w_flags & VF_ISOPEN))
             continue;

@@ -30,6 +30,7 @@
 #include "gemwmlib.h"
 #include "gemoblib.h"
 #include "geminput.h"
+#include "gemmint.h"
 #include "gemgsxif.h"
 #include "gemgrlib.h"
 #include "gemasm.h"
@@ -238,6 +239,18 @@ void gr_rubbox(WORD xorigin, WORD yorigin, WORD wmin, WORD hmin,
 
 
 /*
+ * for the control manager: the next box is dragged from where the click was,
+ * not from where the mouse is when we get to it
+ */
+static BOOL grabbed;
+
+void gr_grab(void)
+{
+    grabbed = gl_mint;
+}
+
+
+/*
  *  Drag a moving XOR box(w,h) that tracks relative to the mouse until the
  *  button comes up.  The starting x and y represent the location of the
  *  upper left hand corner of the rectangle relative to the mouse position.
@@ -256,6 +269,12 @@ void gr_dragbox(WORD w, WORD h, WORD sx, WORD sy, GRECT *pc,
     gr_setup(BLACK);
 
     gr_clamp(sx+1, sy+1, 0, 0, &offx, &offy);
+    if (grabbed)
+    {
+        offx = dn_xrat - sx;
+        offy = dn_yrat - sy;
+        grabbed = FALSE;
+    }
     r_set(&o, sx, sy, w, h);
 
     /* get box's x,y from mouse's x,y then constrain result */
@@ -358,6 +377,50 @@ WORD gr_watchbox(OBJECT *tree, WORD obj, WORD instate, WORD outstate)
 
     return out;
 }
+
+
+#if CONF_WITH_WORKSPACES
+/* what gr_slidebox() works with: the slider t in its box c.  TRUE: see there */
+BOOL gr_slidewhere(OBJECT *tree, WORD parent, WORD obj, GRECT *c, GRECT *t)
+{
+    BOOL xy_adjust = FALSE;
+
+    ob_actxywh(tree, parent, c);
+    ob_relxywh(tree, obj, t);
+#if CONF_WITH_3D_OBJECTS
+    if (tree[obj].ob_flags & FL3DOBJ)
+    {
+        t->g_w += 2 * ADJ3DSTD;
+        t->g_h += 2 * ADJ3DSTD;
+        if (!(tree[parent].ob_flags & FL3DOBJ))
+        {
+            t->g_x -= ADJ3DSTD;
+            t->g_y -= ADJ3DSTD;
+            xy_adjust = TRUE;
+        }
+    }
+#endif
+    t->g_x += c->g_x;
+    t->g_y += c->g_y;
+
+    return xy_adjust;
+}
+
+
+/* the same value that gr_slidebox() returns, for a slider at t */
+WORD gr_slidevalue(GRECT *c, GRECT *t, BOOL xy_adjust, WORD isvert)
+{
+    WORD divnd = isvert ? t->g_y - c->g_y : t->g_x - c->g_x;
+    WORD divis = isvert ? c->g_h - t->g_h : c->g_w - t->g_w;
+
+    if (xy_adjust && divnd)
+        divnd += ADJ3DSTD;
+    if (divnd > divis)
+        divnd = divis;
+
+    return (divis > 0) ? mul_div_round(divnd, 1000, divis) : 0;
+}
+#endif
 
 
 WORD gr_slidebox(OBJECT *tree, WORD parent, WORD obj, WORD isvert)

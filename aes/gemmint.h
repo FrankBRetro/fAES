@@ -70,6 +70,7 @@ void aes_unlock(void);
 
 /* the calling process's MiNT process id, or -1 without MiNT */
 WORD mint_getpid(void);
+WORD mint_getprog(void);
 void mint_term(WORD pid);
 WORD mint_find(WORD id, BOOL ours);
 

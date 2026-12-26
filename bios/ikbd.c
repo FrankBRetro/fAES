@@ -36,6 +36,7 @@
 #include "sound.h"              /* for keyclick */
 #include "delay.h"
 #include "bios.h"
+#include "macvid.h"
 #include "coldfire.h"
 #include "amiga.h"
 #include "lisa.h"
@@ -501,6 +502,14 @@ static void do_key_repeat(void)
         return;
     }
 
+#if CONF_WITH_MACVID
+    if (macvid_keyup(kb_last_actual))
+    {
+        kb_ticks = 0;
+        return;
+    }
+#endif
+
     /* Play the key click sound */
     if (conterm & 1)
         keyclick(kb_last.k.scancode);
@@ -537,12 +546,54 @@ static void do_key_repeat(void)
     kb_ticks = kb_repeat;
 }
 
+#if CONF_WITH_MACVID
+/* the key for a character, in one of the tables; 0: none */
+static UBYTE key_for(UBYTE ascii, const UBYTE *table)
+{
+    WORD i;
+
+    for (i = 1; i < 128; i++)
+        if (table[i] == ascii)
+            return i;
+
+    return 0;
+}
+
+
+/*
+ * SpriNTtoMac: a text that the Mac types ("Paste as Keys"), for any program.  Only as
+ * many as programs keep up with
+ */
+static void paste_keys(void)
+{
+    WORD waiting = ikbdiorec.tail - ikbdiorec.head;
+    UBYTE c, scan;
+
+    if (waiting < 0)
+        waiting += ikbdiorec.size;
+    for ( ; waiting < 8 * (WORD)sizeof(ULONG); waiting += sizeof(ULONG))
+    {
+        c = macvid_typed();
+        if (!c)
+            return;
+        scan = (c == '\r') ? KEY_RETURN : (c == '\t') ? KEY_TAB : key_for(c, current_keytbl.norm);
+        if (!scan)
+            scan = key_for(c, current_keytbl.shft);
+        push_ikbdiorec(((ULONG)scan << 16) | c);
+    }
+}
+#endif
+
+
 /* Keyboard timer interrupt handler.
  * It is called at 50 Hz (each 4th Timer C call).
  */
 void kb_timerc_int(void)
 {
     do_key_repeat();
+#if CONF_WITH_MACVID
+    paste_keys();
+#endif
 }
 
 

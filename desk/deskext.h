@@ -37,4 +37,7 @@ LONG desk_get_cacr(void);   /* must be called via Supexec() */
 
 #endif /* CONF_DESK_STANDALONE */
 
+/* 0: another system, 1: SpriNT, 2: SpriNTtoMac */
+WORD which_system(void);
+
 #endif /* _DESKEXT_H */

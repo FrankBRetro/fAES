@@ -499,6 +499,13 @@ static char *app_parse(char *pcurr, ANODE *pa)
         pcurr = scan_str(pcurr, &pa->a_space);
         if (pa->a_space[0])
             pa->a_flags |= AF_SPACE;
+        if (pa->a_how & SP_COARSE)
+            pa->a_flags |= AF_COARSE;
+        if (pa->a_how & SP_WINDOW)
+            pa->a_flags |= AF_SMALL;
+        if ((pa->a_how & SP_HIGH) && (pa->a_flags & AF_TOSLOW))
+            pa->a_flags |= AF_TOSHIGH;
+        pa->a_how &= ~(SP_COARSE|SP_WINDOW|SP_HIGH);
     }
 #endif
 
@@ -1060,8 +1067,14 @@ static WORD app_rdicon(void)
     }
 
 #if CONF_DESK_STANDALONE
-    if (setup_iconblks(icon_rs_iconblk, BUILTIN_IBLKS) < 0)
-        return -1;
+    {
+        static ICONBLK all[BUILTIN_IBLKS + 1];
+
+        memcpy(all, icon_rs_iconblk, BUILTIN_IBLKS * sizeof(ICONBLK));
+        all[BUILTIN_IBLKS] = help_icon;
+        if (setup_iconblks(all, BUILTIN_IBLKS + 1) < 0)
+            return -1;
+    }
     if (gl_nplanes > 8)
         look_at_pens();
     setup_colour_icons();
@@ -1204,6 +1217,54 @@ static char *must_alloc_buf(LONG size)
 }
 
 
+#if CONF_DESK_STANDALONE && CONF_WITH_DESKTOP_SHORTCUTS
+/*
+ * An icon for help, when there is somebody who gives it (SpriNTtoMac has him).  It is put
+ * there once: who removes it, and saves the desktop, does not get it again.
+ */
+#define HELP_FOLDER "C:\\STAPLEY\\"
+#define HELP_FILE   "STAPLEY.APP"
+static BOOL help_known;
+
+static void help_add(void)
+{
+    ANODE *pa, *other;
+    WORD x, y;
+
+    if (help_known || (dos_sfirst(HELP_FOLDER HELP_FILE, 0) != 0))
+        return;
+    help_known = TRUE;
+    for (pa = G.g_ahead; pa; pa = pa->a_next)
+        if (strcmp(pa->a_pappl, HELP_FOLDER HELP_FILE) == 0)
+            return;                     /* the user has made one */
+    for (y = 3; y >= 0; y--)            /* near the trash, if there is a place */
+        for (x = 1; x < 7; x++)
+        {
+            for (other = G.g_ahead; other; other = other->a_next)
+                if ((other->a_flags & AF_ISDESK) && (other->a_xspot == x) && (other->a_yspot == y))
+                    break;
+            if (!other)
+                goto found;
+        }
+    return;
+found:
+    pa = app_alloc();
+    if (!pa)
+        return;
+    pa->a_type = AT_ISFILE;
+    pa->a_flags = AF_ISDESK;
+    pa->a_xspot = x;
+    pa->a_yspot = y;
+    pa->a_aicon = (G.g_numiblks == BUILTIN_IBLKS + 1) ? IG_HELP : IG_APPL;
+    pa->a_dicon = NIL;
+    pa->a_letter = '\0';
+    scan_str(HELP_FOLDER HELP_FILE "@", &pa->a_pappl);
+    scan_str("Help@", &pa->a_pdata);
+}
+#endif
+
+
+
 /*
  *  Initialize the application list by reading in the EMUDESK.INF
  *  file, either from memory or from the disk if the shel_get
@@ -1289,6 +1350,11 @@ void app_start(void)
             pcurr++;
             pcurr = scan_2(pcurr,&inf_rev_level);
             break;
+#if CONF_DESK_STANDALONE
+        case 'H':                       /* the icon for help was there before: ours */
+            help_known = TRUE;
+            break;
+#endif
         case 'Z':                       /* autorun: Z nn pathname@ */
             pcurr = scan_str(pcurr+5,&pauto);   /* save pathname in buffer */
             break;                              /* (a bit wasteful)        */
@@ -1444,6 +1510,9 @@ void app_start(void)
         }
     }
 
+#if CONF_DESK_STANDALONE
+    help_add();
+#endif
     for (pa = G.g_ahead; pa; pa = pa->a_next)
     {
         if (pa->a_flags & AF_ISDESK)
@@ -1650,6 +1719,8 @@ void app_save(WORD todisk)
 #endif
 #if CONF_DESK_STANDALONE
     pcurr = wall_write(pcurr);
+    if (help_known)
+        pcurr += sprintf(pcurr,"#H 01\r\n");
 #endif
 
 #if CONF_WITH_DESKTOP_CONFIG
@@ -1667,6 +1738,10 @@ void app_save(WORD todisk)
     {
         pws = &cnxsave->cs_wnode[i];
         ptmp = pws->pth_save;
+#if CONF_DESK_STANDALONE
+        if ((i >= FEW_WNODES) && ((i >= 16) || !*ptmp))
+            break;                  /* the file has only so much room */
+#endif
         pcurr += sprintf(pcurr,"#W %02X %02X %02X %02X %02X %02X %02X",
                         pws->hsl_save,pws->vsl_save,pws->x_save/gl_wchar,
                         pws->y_save/gl_hchar,pws->w_save/gl_wchar,
@@ -1735,6 +1810,9 @@ void app_save(WORD todisk)
         pcurr += sprintf(pcurr," %s@ %s@",pa->a_pappl,pa->a_pdata);
         if ((pa->a_type == AT_ISFILE) && !(pa->a_flags & AF_ISDESK))
         {
+#if CONF_DESK_STANDALONE
+            WORD more;
+#endif
             type = 0;
             if (pa->a_flags & AF_APPDIR)
                 type |= INF_AT_APPDIR;
@@ -1748,9 +1826,13 @@ void app_save(WORD todisk)
                 type |= INF_AT_ATARI;
             pcurr += sprintf(pcurr," %X%02X %s@",type,pa->a_funkey,pa->a_pargs);
 #if CONF_DESK_STANDALONE
+            more = ((pa->a_flags & AF_COARSE) ? SP_COARSE : 0) | ((pa->a_flags & AF_SMALL) ? SP_WINDOW : 0)
+                    | (((pa->a_flags & AF_TOSHIGH) == AF_TOSHIGH) ? SP_HIGH : 0);
             if (pa->a_flags & AF_SPACE)
                 pcurr += sprintf(pcurr," %02X %02X %02X %s@",(pa->a_mode>>8)&0x00ff,
-                                pa->a_mode&0x00ff,pa->a_how&0x00ff,pa->a_space);
+                                pa->a_mode&0x00ff,(pa->a_how|more)&0x00ff,pa->a_space);
+            else if (more)
+                pcurr += sprintf(pcurr," 00 00 %02X @",more);
 #endif
         }
         *pcurr++ = '\r';
@@ -2031,5 +2113,161 @@ BOOL app_read_inf(void)
     dos_free(buf);
 
     return ret;
+}
+#endif
+
+
+#if CONF_DESK_STANDALONE
+#define INST_MAGIC  0x494e5354L     /* INST */
+
+void app_describe(INSTALLED *i, const ANODE *pa, const char *olddata)
+{
+    bzero(i, sizeof(INSTALLED));
+    i->i_flags = pa->a_flags;
+    i->i_funkey = pa->a_funkey;
+    i->i_mode = pa->a_mode;
+    i->i_how = pa->a_how;
+    strlcpy(i->i_appl, pa->a_pappl, sizeof(i->i_appl));
+    strlcpy(i->i_olddata, olddata, sizeof(i->i_olddata));
+    strlcpy(i->i_data, pa->a_pdata, sizeof(i->i_data));
+    strlcpy(i->i_args, pa->a_pargs, sizeof(i->i_args));
+    if (pa->a_flags & AF_SPACE)
+        strlcpy(i->i_space, pa->a_space, sizeof(i->i_space));
+}
+
+
+/* is it one of those that the user has installed? */
+static BOOL inst_one(ANODE *pa)
+{
+    return (pa->a_type == AT_ISFILE) && !(pa->a_flags & (AF_ISDESK|AF_WINDOW)) && is_installed(pa);
+}
+
+
+BOOL app_share(WORD to, const INSTALLED *one)
+{
+    INSTBLOCK *b;
+    ANODE *pa;
+    WORD msg[8], n = 1;
+
+    if (!one)
+        for (pa = G.g_ahead; pa; pa = pa->a_next)
+            if (inst_one(pa))
+                n++;
+    b = dos_alloc_anyram(sizeof(INSTBLOCK) + n * (LONG)sizeof(INSTALLED));
+    if (!b)
+        return FALSE;
+    b->magic = INST_MAGIC;
+    b->from = gl_apid;
+    b->all = !one;
+    b->count = 0;
+    if (one)
+        memcpy(&b->app[b->count++], one, sizeof(INSTALLED));
+    else
+        for (pa = G.g_ahead; pa; pa = pa->a_next)
+            if (inst_one(pa))
+                app_describe(&b->app[b->count++], pa, pa->a_pdata);
+
+    bzero(msg, sizeof(msg));
+    msg[0] = MS_INSTALLED;
+    msg[1] = gl_apid;
+    msg[3] = HIWORD((LONG)b);
+    msg[4] = LOWORD((LONG)b);
+    if (appl_write(to, sizeof(msg), msg))
+        return TRUE;
+    dos_free(b);
+
+    return FALSE;
+}
+
+
+static ANODE *inst_find(const char *appl, const char *data)
+{
+    ANODE *pa;
+
+    for (pa = G.g_ahead; pa; pa = pa->a_next)
+        if (inst_one(pa) && (strcmp(pa->a_pappl, appl) == 0) && (strcmp(pa->a_pdata, data) == 0))
+            break;
+
+    return pa;
+}
+
+
+/* (the room for texts does not come back: only if it is another one) */
+static void inst_text(const char *text, char **pp)
+{
+    if (!*pp || strcmp(*pp, text))
+        scan_str((char *)text, pp);
+}
+
+
+BOOL app_shared(const INSTBLOCK *b)
+{
+    const INSTALLED *i;
+    ANODE *pa, *next, *q;
+    WORD n;
+
+    if (b->magic != INST_MAGIC)
+        return FALSE;
+
+    if (b->all)                         /* those that EMUDESK.INF still has */
+    {
+        for (pa = G.g_ahead; pa; pa = next)
+        {
+            next = pa->a_next;
+            if (!inst_one(pa))
+                continue;
+            for (n = 0; n < b->count; n++)
+                if (!strcmp(pa->a_pappl, b->app[n].i_appl) && !strcmp(pa->a_pdata, b->app[n].i_data))
+                    break;
+            if (n == b->count)
+                app_free(pa);
+        }
+    }
+
+    /* the first one in the list counts: they keep their order */
+    for (n = b->count - 1; n >= 0; n--)
+    {
+        i = &b->app[n];
+        pa = inst_find(i->i_appl, i->i_olddata);
+        if (i->i_remove)
+        {
+            if (pa)
+                app_free(pa);
+            continue;
+        }
+        if (!pa)
+        {
+            pa = app_alloc();
+            if (!pa)
+                break;
+            pa->a_pappl = pa->a_pdata = pa->a_pargs = pa->a_space = NULL;
+        }
+        for (q = G.g_ahead; q; q = q->a_next)
+        {
+            if (q == pa)
+                continue;
+            if (i->i_funkey && (q->a_funkey == i->i_funkey))
+                q->a_funkey = 0;
+            if (i->i_flags & AF_AUTORUN)
+                q->a_flags &= ~AF_AUTORUN;
+        }
+        pa->a_flags = i->i_flags;
+        pa->a_funkey = i->i_funkey;
+        pa->a_letter = '\0';
+        pa->a_type = AT_ISFILE;
+        pa->a_obid = NIL;
+        pa->a_mode = i->i_mode;
+        pa->a_how = i->i_how;
+        inst_text(i->i_appl, &pa->a_pappl);
+        inst_text(i->i_data, &pa->a_pdata);
+        inst_text(i->i_args, &pa->a_pargs);
+        if (i->i_flags & AF_SPACE)
+            inst_text(i->i_space, &pa->a_space);
+        pa->a_aicon = IG_APPL;
+        pa->a_dicon = IG_DOCU;
+        pa->a_xspot = pa->a_yspot = 0;
+    }
+
+    return TRUE;
 }
 #endif

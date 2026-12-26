@@ -51,6 +51,9 @@ void b_delay(WORD amnt);    /* called only from aes/gemdosif.S */
 
 GLOBAL WORD     button, xrat, yrat, kstate, mclick, mtrans;
 GLOBAL WORD     pr_button, pr_xrat, pr_yrat, pr_mclick;
+GLOBAL WORD     dn_xrat, dn_yrat;       /* where the button went down */
+static BOOL     dn_known;
+static AESPD    *dn_owner;              /* who has not been told yet, or NULL */
 
                                 /*  when it's outside the control rectangle.      */
 
@@ -87,6 +90,14 @@ static WORD chk_ctrl(WORD mx, WORD my)
 {
     WORD    wh;
 
+#if CONF_WITH_WORKSPACES
+    /*
+     * a window that floats above the active one: a click there tells its program,
+     * unless somebody has the mouse for himself, with a popup or a dialog
+     */
+    if (!gl_ctmown && !ml_ocnt && wm_floating(mx, my))
+        return -1;
+#endif
     /* if inside ctrl rectangle, then owned by active process */
     if (inside(mx, my, &ctrl))
         return 1;
@@ -103,6 +114,19 @@ static WORD chk_ctrl(WORD mx, WORD my)
     }
     else
         return 0;
+}
+
+
+/*
+ * The button went down here.  It goes through the fork ring between the movements
+ * of the mouse; bchange() comes later, when it is sure that it is no double click,
+ * and the mouse may be somewhere else by then.
+ */
+void bplace(LONG fdata)
+{
+    dn_xrat = xrat;
+    dn_yrat = yrat;
+    dn_known = TRUE;
 }
 
 
@@ -127,6 +151,9 @@ void b_click(WORD state)
         }
         else
         {
+            if (state && (fpcnt < NFORKS / 2))
+                forkq(bplace, 0L);
+
             /*
              * if someone cares about multiple clicks and this is not
              * a null mouse then set up delay else just fork it
@@ -343,7 +370,7 @@ AESPD *chkown(void)
 }
 
 
-void bchange(LONG fdata)
+static void button_at(LONG fdata)
 {
     WORD new = HIWORD(fdata);
     WORD clicks = LOWORD(fdata);
@@ -408,6 +435,52 @@ void bchange(LONG fdata)
         if (gl_newown && !gl_ctmown)
             set_mown(gl_newown);
     }
+}
+
+
+/*
+ * the button has changed.  A click belongs to whatever was below the mouse at
+ * that time, not to what is there now
+ */
+void bchange(LONG fdata)
+{
+    WORD x = xrat, y = yrat;
+
+    if (!HIWORD(fdata) || !gl_mint)
+    {
+        button_at(fdata);
+        return;
+    }
+    if (!dn_known)              /* played by appl_tplay() */
+    {
+        dn_xrat = x;
+        dn_yrat = y;
+    }
+    dn_known = FALSE;
+    xrat = dn_xrat;
+    yrat = dn_yrat;
+    button_at(fdata);
+    dn_owner = gl_mowner;
+    xrat = x;
+    yrat = y;
+}
+
+
+/*
+ * A program gets a click: tell it, once, where that was, not where the mouse is now.
+ * It would look there for its window, and find one of another program.
+ */
+void click_place(LONG buparm, WORD rets[])
+{
+    WORD val = (buparm >> 8) & buparm & 0x00ff;
+
+    if ((dn_owner != rlr) || !ws_shown())
+        return;
+    if ((val != 0) == ((buparm & 0xff000000L) != 0))    /* it waits for the button to come up */
+        return;
+    dn_owner = NULL;
+    rets[0] = dn_xrat;
+    rets[1] = dn_yrat;
 }
 
 

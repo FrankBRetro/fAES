@@ -64,8 +64,21 @@ typedef struct
 #define WSM_SHOW    1
 #define WSM_NEW     2
 #define WSM_CLOSE   3
+#define WSM_SMALL   5           /* in a window, or as large as the picture */
+#define WSM_ALLWIN  6           /* side by side: all windows, */
+#define WSM_ITSWIN  7           /* those of the program that has the menu, */
+#define WSM_ALLWS   8           /* all workspaces */
 #define WSM_LAYERS  4
+#define WSM_HIDE    9           /* the program that has the menu, */
+#define WSM_OTHERS  10          /* all but that, */
+#define WSM_HIDEALL 11          /* all but the desktop */
+#define WSM_SHOWALL 12
+void ws_chosen(WSPICK *pick);           /* does it: in gemctrl.c */
 BOOL mn_wshit(WORD x, WORD y);
+BOOL mn_onplace(WORD x, WORD y);
+WORD mn_place(WORD w, const ULONG *pic);
+void mn_noplace(AESPD *p);
+BOOL mn_placehit(WORD x, WORD y, WORD buttons);
 void mn_wsdo(WSPICK *pick);
 #endif
 void mn_getownid(AESPD **owner,WORD *id,WORD item);

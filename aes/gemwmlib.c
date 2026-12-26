@@ -44,6 +44,7 @@
 #include "rectfunc.h"
 
 #include "string.h"
+#include "gemdos.h"
 #include "intmath.h"
 #include "asm.h"
 #include "gemlayer.h"
@@ -224,6 +225,48 @@ static void w_obadd(OBJECT olist[], WORD parent, WORD child)
 }
 
 
+#if CONF_WITH_WORKSPACES
+/* WF_TAB + 8, where windows are layers: it is above all others, and never the active one */
+static BOOL w_floats(WORD wh)
+{
+    return gl_layers && (gl_win[wh].w_tab[0] & 8);
+}
+
+
+/* the highest one that can be active, or NIL */
+static WORD w_tail(void)
+{
+    WORD wh, top = NIL;
+
+    for (wh = W_TREE[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = W_TREE[wh].ob_next)
+        if (!w_floats(wh))
+            top = wh;
+
+    return top;
+}
+
+
+/* another one has come to the top: those that float go above it again, in their order */
+static void w_floatup(void)
+{
+    WORD wh, next, top = w_tail();
+
+    if (!gl_layers || (top == NIL))
+        return;
+    for (wh = W_TREE[ROOT].ob_head; wh != top; wh = next)
+    {
+        next = W_TREE[wh].ob_next;
+        if (w_floats(wh))
+            ob_order(gl_wtree, wh, NIL);
+    }
+}
+#else
+# define w_floats(wh)   FALSE
+# define w_tail()       (W_TREE[ROOT].ob_tail)
+# define w_floatup()
+#endif
+
+
 static void w_setup(AESPD *ppd, WORD w_handle, WORD kind)
 {
     WINDOW *pwin;
@@ -241,6 +284,7 @@ static void w_setup(AESPD *ppd, WORD w_handle, WORD kind)
     pwin->w_tools = NULL;
     pwin->w_glass[0] = 100;                 /* one does not see through it */
     pwin->w_glass[1] = pwin->w_glass[2] = pwin->w_glass[3] = 0;
+    pwin->w_tab[0] = pwin->w_tab[1] = pwin->w_tab[2] = 0;
 
 #if CONF_WITH_WINDOW_COLOURS
     /* set default window object colours */
@@ -414,6 +458,9 @@ static void w_cpwalk(WORD wh, WORD obj, WORD depth, BOOL usetrue)
 {
     GRECT   c;
 
+    if (w_floats(wh))                   /* it has no border, and no shadow */
+        return;
+
     if (wh == NIL)          /* no window is active */
         return;
 
@@ -429,6 +476,14 @@ static void w_cpwalk(WORD wh, WORD obj, WORD depth, BOOL usetrue)
 
     w_bldactive(wh);
     do_walk(wh, gl_awind, obj, depth, &c);
+}
+
+
+/* The title of a window that is not the active one: with few colours it is drawn with a
+ * pattern of white dots; else in grey, which w_setcolor() sees to */
+static WORD name_state(BOOL istop)
+{
+    return (istop || (gl_nplanes >= 4)) ? NORMAL : DISABLED;
 }
 
 
@@ -449,6 +504,9 @@ static void w_setcolor(WINDOW *pw, WORD gadget, BOOL istop)
         else if ((gadget == W_VSLIDE) || (gadget == W_HSLIDE))
             color |= 0x10;
     }
+
+    if ((gl_nplanes >= 4) && !istop && ((color & 0xff00) == 0x1100))
+        color = (color & 0x00ff) | 0x9900;      /* nobody has chosen: dark grey */
 
     obj = &W_ACTIVE[gadget];
     if ((obj->ob_type&0xff) == G_BOXTEXT)
@@ -539,6 +597,168 @@ static void w_bldhbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w
 }
 
 
+#if CONF_WITH_WORKSPACES
+/*
+ * The title bars can look as those of other systems (AIS_THEME, WF_TAB): the Mac draws
+ * them so (host/theme.c), and we put the gadgets where that system has them.
+ */
+#define TH_HAIKU    1
+#define THEMES      10
+enum { TG_NONE = -1, TG_CLOSER, TG_FULLER, TG_ICON, TG_DEPTH };
+
+static const struct
+{
+    SBYTE left[3];                   /* from the left edge on */
+    SBYTE right[4];                  /* from the right edge on */
+    SBYTE just;                      /* the name: TE_LEFT, or in the middle */
+} looks[THEMES] =
+{
+    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_FULLER, TG_ICON, TG_DEPTH, TG_NONE }, TE_CNTR },    /* GEM */
+    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_FULLER, TG_ICON, TG_DEPTH, TG_NONE }, TE_CNTR },    /* Haiku */
+    { { TG_NONE, TG_NONE, TG_NONE }, { TG_CLOSER, TG_FULLER, TG_ICON, TG_DEPTH }, TE_LEFT },    /* Windows 95 */
+    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_DEPTH, TG_FULLER, TG_ICON, TG_NONE }, TE_LEFT },    /* Amiga 1.3 */
+    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_DEPTH, TG_FULLER, TG_ICON, TG_NONE }, TE_LEFT },    /* Amiga 3 */
+    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_ICON, TG_FULLER, TG_DEPTH, TG_NONE }, TE_CNTR },    /* Classic Mac */
+    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_ICON, TG_FULLER, TG_DEPTH, TG_NONE }, TE_CNTR },    /* Platinum */
+    { { TG_CLOSER, TG_ICON, TG_FULLER }, { TG_DEPTH, TG_NONE, TG_NONE, TG_NONE }, TE_CNTR },    /* Aqua */
+    { { TG_ICON, TG_NONE, TG_NONE }, { TG_CLOSER, TG_FULLER, TG_DEPTH, TG_NONE }, TE_CNTR },    /* NeXTSTEP */
+    { { TG_DEPTH, TG_CLOSER, TG_NONE }, { TG_FULLER, TG_ICON, TG_NONE, TG_NONE }, TE_CNTR }     /* RISC OS */
+};
+
+
+/* the theme of a window: what its program wants, else what the user has chosen */
+static WORD theme_of(WORD wh)
+{
+    WINDOW *pw = &gl_win[wh];
+    WORD n;
+
+    if (!gl_layers || (pw->w_flags & VF_ICON) || !(pw->w_kind & (NAME | MOVER)))
+        return 0;
+    n = (pw->w_tab[0] >> 8) & 0xff;
+    if (n)
+        n--;
+    else if (pw->w_tab[0] & 2)
+        n = TH_HAIKU;
+    else
+        n = gl_setting[AIS_THEME];
+
+    return (n < THEMES) ? n : 0;
+}
+
+
+/* is its title bar only as wide as what is in it? */
+static BOOL is_tab(WORD wh)
+{
+    return gl_layers && ((gl_win[wh].w_tab[0] & 1) || (theme_of(wh) == TH_HAIKU))
+        && (gl_win[wh].w_kind & NAME) && !(gl_win[wh].w_flags & VF_ICON);
+}
+
+
+/* which gadgets it has: bits, by TG_xxx */
+static WORD has_gadgets(WORD wh, WORD width)
+{
+    WINDOW *pw = &gl_win[wh];
+    WORD n = 0;
+
+    if (pw->w_kind & CLOSER)
+    {
+        n |= 1 << TG_CLOSER;
+        width -= adj_wbox;
+    }
+    if (pw->w_kind & FULLER)
+    {
+        n |= 1 << TG_FULLER;
+        width -= adj_wbox;
+    }
+    /*
+     * MiNT mode: next to it, on each window that has a title and is wide
+     * enough: iconify, and depth.  There is one gadget for the depth, as
+     * on the Amiga: the window goes behind the others, or, if it is not
+     * the active one, to the front.
+     */
+    if (gl_mint && gl_setting[AIS_GADGETS] && (pw->w_kind & (NAME | MOVER)) && !(pw->w_flags & VF_ICON)
+     && ((width >= 7 * adj_wbox) || is_tab(wh)))
+        n |= (1 << TG_ICON) | (1 << TG_DEPTH);
+
+    return n;
+}
+
+
+/* the width of the title bar of a window */
+WORD wm_tab(WORD wh)
+{
+    WINDOW *pw = &gl_win[wh];
+    GRECT cur;
+    WORD w, i, n;
+
+    w_getsize(WS_CURR, wh, &cur);
+    if (!is_tab(wh))
+        return cur.g_w;
+
+    w = (strlen(pw->w_pname) + 1) * gl_wchar + 6 * ADJ3DSTD;
+    n = has_gadgets(wh, cur.g_w);
+    for (i = 0; i < 4; i++)
+        if (n & (1 << i))
+            w += adj_wbox;
+
+    return min(w, cur.g_w);
+}
+
+
+/*
+ * where its gadgets are, for the Mac: the width of one, then the closer, the fuller,
+ * the iconifier and the depth, -1: there is none.  Returns the theme.
+ */
+WORD wm_gadgets(WORD wh, WORD *where)
+{
+    WORD i, k, n = theme_of(wh), width = wm_tab(wh), has = has_gadgets(wh, width), x;
+
+    where[0] = adj_wbox;
+    for (i = 0; i < 4; i++)
+        where[1 + i] = -1;
+    for (i = 0, x = 0; i < 3; i++)
+    {
+        k = looks[n].left[i];
+        if ((k != TG_NONE) && (has & (1 << k)))
+        {
+            where[1 + k] = x;
+            x += adj_wbox;
+        }
+    }
+    for (i = 0, x = width; i < 4; i++)
+    {
+        k = looks[n].right[i];
+        if ((k != TG_NONE) && (has & (1 << k)))
+        {
+            x -= adj_wbox;
+            where[1 + k] = x;
+        }
+    }
+
+    return n;
+}
+
+
+/* is x, y beside the tab of the window, where one sees what is behind it? */
+static BOOL beside_tab(WORD wh, WORD x, WORD y)
+{
+    GRECT t;
+
+    if ((wh <= 0) || !is_tab(wh))
+        return FALSE;
+
+    w_getsize(WS_CURR, wh, &t);
+
+    return (y < t.g_y + adj_hbox) && (x >= t.g_x + wm_tab(wh));
+}
+
+
+WORD wm_titleheight(void)
+{
+    return adj_hbox;
+}
+#endif
+
 void w_bldactive(WORD w_handle)
 {
     BOOL    istop, havevbar, havehbar;
@@ -549,6 +769,9 @@ void w_bldactive(WORD w_handle)
 #pragma GCC diagnostic pop
     GRECT   t;
     WORD    tempw;
+#if CONF_WITH_WORKSPACES
+    WORD    where[5], i, look;
+#endif
     WINDOW  *pw;
 
     if (w_handle == NIL)
@@ -558,6 +781,10 @@ void w_bldactive(WORD w_handle)
 
     istop = (gl_wtop == w_handle);  /* set if it is on top */
     kind = pw->w_kind;              /* get the kind of window */
+#if CONF_WITH_WORKSPACES
+    if ((pw->w_tab[1] || theme_of(w_handle)) && (pw->w_tabtop != istop))
+        lay_sync();                 /* its title bar has another colour now */
+#endif
     w_nilit(NUM_ELEM, W_ACTIVE);
 
     /* start adding pieces & adjusting sizes */
@@ -577,8 +804,36 @@ void w_bldactive(WORD w_handle)
     if (kind & TGADGETS)
     {
         w_setcolor(pw, W_TITLE, istop);
+#if CONF_WITH_WORKSPACES
+        t.g_w = wm_tab(w_handle);
+#endif
         w_adjust(W_BOX, W_TITLE, t.g_x, t.g_y, t.g_w, adj_hbox);
         tempw = t.g_w;
+#if CONF_WITH_WORKSPACES
+        look = wm_gadgets(w_handle, where);
+        for (i = 0; i < 4; i++)
+        {
+            static const UBYTE object[4] = { W_CLOSER, W_FULLER, W_SMALLER, W_BOTTOMER };
+
+            if (where[1 + i] < 0)
+                continue;
+            w_setcolor(pw, object[i], istop);
+            w_adjust(W_TITLE, object[i], where[1 + i] + ADJ3DSTD, t.g_y + ADJ3DSTD, gl_wbox, gl_hbox);
+            tempw -= adj_wbox;
+            /* the name begins after those on the left */
+            if (where[1 + i] == t.g_x)
+                t.g_x += adj_wbox;
+        }
+        for (i = 0; i < 4; i++)         /* (they are not in this order) */
+            if ((where[1 + i] >= 0) && (where[1 + i] == t.g_x) && (t.g_x < W_ACTIVE[W_TITLE].ob_width / 2))
+                t.g_x += adj_wbox;
+        gl_aname.te_just = looks[look].just;
+        if ((gl_aname.te_just == TE_LEFT) && (t.g_x == 0))
+        {
+            t.g_x += gl_wchar / 2;      /* not right at the edge */
+            tempw -= gl_wchar / 2;
+        }
+#else
         if (kind & CLOSER)
         {
             w_setcolor(pw, W_CLOSER, istop);
@@ -608,12 +863,13 @@ void w_bldactive(WORD w_handle)
             tempw -= adj_wbox;
             w_adjust(W_TITLE, W_BOTTOMER, t.g_x+tempw+ADJ3DSTD, t.g_y+ADJ3DSTD, gl_wbox, gl_hbox);
         }
+#endif
         if (kind & NAME)
         {
             w_setcolor(pw, W_NAME, istop);
             tempw -= 2 * ADJ3DSTD;
             w_adjust(W_TITLE, W_NAME, t.g_x+ADJ3DSTD, t.g_y+ADJ3DSTD, tempw, gl_hbox);
-            W_ACTIVE[W_NAME].ob_state = istop ? NORMAL : DISABLED;
+            W_ACTIVE[W_NAME].ob_state = name_state(istop);
 #if !CONF_WITH_WINDOW_COLOURS
             gl_aname.te_color = istop ? TOPPED_COLOR : UNTOPPED_COLOR;
 #endif
@@ -625,7 +881,7 @@ void w_bldactive(WORD w_handle)
              */
             tempw -= 2 * ADJ3DSTD;
             w_adjust(W_TITLE, W_NAME, t.g_x+ADJ3DSTD, t.g_y+ADJ3DSTD, tempw, gl_hbox);
-            W_ACTIVE[W_NAME].ob_state = istop ? NORMAL : DISABLED;
+            W_ACTIVE[W_NAME].ob_state = name_state(istop);
             gl_aname.te_color = 0;
         }
 
@@ -634,6 +890,7 @@ void w_bldactive(WORD w_handle)
         t.g_x = 0;
         t.g_y += adj_hbox;
         t.g_h -= adj_hbox;
+        t.g_w = W_ACTIVE[W_BOX].ob_width;
     }
 
     /* do info area */
@@ -854,7 +1111,7 @@ void w_bldactive(WORD w_handle)
         {
             w_setcolor(pw, W_NAME, istop);
             w_adjust(W_TITLE, W_NAME, t.g_x, t.g_y, tempw, gl_hbox);
-            W_ACTIVE[W_NAME].ob_state = istop ? NORMAL : DISABLED;
+            W_ACTIVE[W_NAME].ob_state = name_state(istop);
 #if !CONF_WITH_WINDOW_COLOURS
             gl_aname.te_color = istop ? TOPPED_COLOR : UNTOPPED_COLOR;
 #endif
@@ -999,7 +1256,7 @@ void wm_lost(AESPD *p)
     GRECT t;
 
     p->p_flags &= ~AP_LOST;
-    for (wh = 0; wh < NUM_WIN; wh++)
+    for (wh = 0; wh < gl_nwin; wh++)
     {
         if ((gl_win[wh].w_owner != p) || !gl_win[wh].w_lost.g_w)
             continue;
@@ -1313,7 +1570,7 @@ WORD wm_highest(AESPD *p)
 
 
 /* what the user has chosen, for all workspaces: see WSO_SETTING */
-UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85 };
+UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85, 1, 0, 100, 1 };
 
 /* draw the borders of all windows */
 void wm_borders(void)
@@ -1455,7 +1712,7 @@ static void draw_change(WORD w_handle, GRECT *pt)
 
     /* remember oldtop & set new one */
     oldtop = gl_wtop;
-    gl_wtop = W_TREE[ROOT].ob_tail;
+    gl_wtop = w_tail();
     if (gl_wtop == w_idle)
         gl_wtop = NIL;
     else
@@ -1492,7 +1749,7 @@ static void draw_change(WORD w_handle, GRECT *pt)
         {
             /* handle top request (sizes of prev and current are the same) */
             /* return if this isn't a top request */
-            if ((w_handle != W_TREE[ROOT].ob_tail) || (w_handle == oldtop))
+            if ((w_handle != w_tail()) || (w_handle == oldtop))
                 return;
 
             /* draw oldtop covered with deactivated borders */
@@ -1573,7 +1830,7 @@ static void draw_change(WORD w_handle, GRECT *pt)
     }
 
     /* update gl_wtop after close, or open */
-    if (oldtop != W_TREE[ROOT].ob_tail)
+    if (oldtop != w_tail())
     {
         if (gl_wtop != NIL)
         {
@@ -1623,6 +1880,38 @@ static void w_owns(WINDOW *pwin, ORECT *po, GRECT *pt, GRECT *poutwds)
 
 
 /*
+ * room for the windows of the workspace: on SpriNTtoMac there may be as many as
+ * anybody wants.  FALSE: no memory
+ */
+#if CONF_WITH_WORKSPACES
+BOOL wm_room(WSPACE *w)
+{
+    static void *more;              /* of the first one: it stays */
+    WORD n = lay_room() ? MORE_WIN : NUM_WIN;
+    LONG size = n * (LONG)(sizeof(OBJECT) + sizeof(WINDOW)) + ORECTS((LONG)n) * sizeof(ORECT);
+    char *p;
+
+    p = (w->ws_num == 1) ? more : NULL;
+    if (!p)
+        p = dos_alloc_anyram(size);
+    if (!p)
+        return FALSE;
+    if (w->ws_num == 1)
+        more = p;
+    bzero(p, size);
+    w->ws_nwin = n;
+    w->ws_win = (WINDOW *)p;
+    p += n * (LONG)sizeof(WINDOW);
+    w->ws_tree = (OBJECT *)p;
+    p += n * (LONG)sizeof(OBJECT);
+    w->ws_olist = (ORECT *)p;
+
+    return TRUE;
+}
+#endif
+
+
+/*
  *  (Re)initialize window manager internal variables, excluding window colours
  */
 void wm_init(void)
@@ -1635,13 +1924,28 @@ void wm_init(void)
     /* init default owner to be current process */
     ppd = rlr;
 
+    /* the memory for them; an additional workspace has it already */
+#if CONF_WITH_WORKSPACES
+    if (!ws->ws_win && ((ws->ws_num != 1) || !gl_mint || !lay_room() || !wm_room(ws)))
+#endif
+    {
+        static OBJECT tree1[NUM_WIN];
+        static WINDOW win1[NUM_WIN];
+        static ORECT olist1[ORECTS(NUM_WIN)];
+
+        ws->ws_nwin = NUM_WIN;
+        ws->ws_tree = tree1;
+        ws->ws_win = win1;
+        ws->ws_olist = olist1;
+    }
+
     /* init owner rectangles */
     or_start();
 
     /* init window extent objects */
-    bzero(W_TREE, NUM_WIN * sizeof(OBJECT));
-    w_nilit(NUM_WIN, W_TREE);
-    for (i = 0; i < NUM_WIN; i++)
+    bzero(W_TREE, gl_nwin * sizeof(OBJECT));
+    w_nilit(gl_nwin, W_TREE);
+    for (i = 0; i < gl_nwin; i++)
     {
         gl_win[i].w_flags = 0x0;
         gl_win[i].w_rlist = NULL;
@@ -1753,9 +2057,9 @@ WORD wm_create(WORD kind, GRECT *pt)
 {
     WORD i;
 
-    for (i = 0; (i < NUM_WIN) && (gl_win[i].w_flags & VF_INUSE); i++)
+    for (i = 0; (i < gl_nwin) && (gl_win[i].w_flags & VF_INUSE); i++)
         ;
-    if (i < NUM_WIN)
+    if (i < gl_nwin)
     {
         w_setup(rlr, i, kind);
 #if CONF_WITH_WORKSPACES
@@ -1778,7 +2082,7 @@ static WINDOW *get_pwin(WORD w_handle)
 {
     WINDOW *pwin;
 
-    if ((w_handle < 0) || (w_handle >= NUM_WIN))
+    if ((w_handle < 0) || (w_handle >= gl_nwin))
         return NULL;
 
     pwin = &gl_win[w_handle];
@@ -1833,8 +2137,10 @@ BOOL wm_open(WORD w_handle, GRECT *pt)
     oldtop = gl_wtop;
     pwin->w_flags |= VF_ISOPEN;
     w_obadd(W_TREE, ROOT, w_handle);
+    w_floatup();
     draw_change(w_handle, &t);
-    tell_top(WM_UNTOPPED, oldtop);
+    if (!w_floats(w_handle))
+        tell_top(WM_UNTOPPED, oldtop);
     w_setsize(WS_PREV, w_handle, pt);
 
     wm_update(END_UPDATE);
@@ -1923,14 +2229,17 @@ BOOL wm_close(WORD w_handle)
     if (gl_mint)
     {
         if (w_handle == w_idle)
-            w_idle = W_TREE[ROOT].ob_tail;
-        else if ((w_handle == gl_wtop) && other_app(W_TREE[ROOT].ob_tail, pwin->w_owner))
+            w_idle = w_tail();
+        else if ((w_handle == gl_wtop) && other_app(w_tail(), pwin->w_owner))
         {
             next = wm_highest(pwin->w_owner);
             if (next != NIL)
+            {
                 ob_order(gl_wtree, next, NIL);
+                w_floatup();
+            }
             else if (pwin->w_owner && (pwin->w_owner == gl_mnppd) && gl_mnppd->p_mntree)
-                w_idle = W_TREE[ROOT].ob_tail;
+                w_idle = w_tail();
         }
     }
 
@@ -1985,7 +2294,7 @@ BOOL wm_ishidden(AESPD *p)
 {
     WORD wh;
 
-    for (wh = 1; wh < NUM_WIN; wh++)
+    for (wh = 1; wh < gl_nwin; wh++)
         if ((gl_win[wh].w_flags & VF_HIDDEN) && (gl_win[wh].w_owner == p))
             return TRUE;
 
@@ -2008,6 +2317,7 @@ void wm_hideapp(AESPD *p)
         if ((wh == DESKWH) || (pwin->w_owner != p))
             continue;
         w_getsize(WS_CURR, wh, &t);
+        lay_fly(wh, FALSE);
         ob_delete(gl_wtree, wh);
         if (wh == w_idle)
             w_idle = NIL;
@@ -2031,17 +2341,19 @@ void wm_showapp(AESPD *p)
     for (;;)
     {
         best = NIL;
-        for (wh = 1; wh < NUM_WIN; wh++)
+        for (wh = 1; wh < gl_nwin; wh++)
             if ((gl_win[wh].w_flags & VF_HIDDEN) && (gl_win[wh].w_owner == p)
              && ((best == NIL) || (gl_win[wh].w_hidden - gl_win[best].w_hidden < 0)))
                 best = wh;
         if (best == NIL)
             break;
         pwin = &gl_win[best];
+        lay_fly(best, TRUE);
         w_getsize(WS_CURR, best, &t);
         w_setsize(WS_CURR, best, &gl_rzero);
         pwin->w_flags = (pwin->w_flags & ~VF_HIDDEN) | VF_ISOPEN;
         w_obadd(W_TREE, ROOT, best);
+        w_floatup();
         r = t;
         draw_change(best, &r);
         w_setsize(WS_PREV, best, &t);
@@ -2098,11 +2410,11 @@ void wm_iconplace(GRECT *pt)
         for (col = 1; col < cols - 1; col++)    /* not over the trash can */
         {
             pt->g_x = col * (pt->g_w + 4);
-            for (wh = 1; wh < NUM_WIN; wh++)
+            for (wh = 1; wh < gl_nwin; wh++)
                 if ((gl_win[wh].w_flags & VF_ICON) && (W_TREE[wh].ob_x == pt->g_x)
                  && (W_TREE[wh].ob_y == pt->g_y))
                     break;
-            if (wh == NUM_WIN)
+            if (wh == gl_nwin)
                 return;
         }
     }
@@ -2289,8 +2601,15 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
         poutwds[2] = window_above(w_handle);
         poutwds[3] = window_below(w_handle);
         break;
+    case WF_TAB:
+        memcpy(poutwds, pwin->w_tab, sizeof(pwin->w_tab));
+        break;
     case WF_GLASS:
         memcpy(poutwds, pwin->w_glass, sizeof(pwin->w_glass));
+        break;
+    case WF_TITLE:
+        poutwds[0] = pwin->w_owner ? pwin->w_owner->p_pid : -1;
+        strlcpy(*(char **)pinwds, (pwin->w_kind & NAME) && pwin->w_pname ? pwin->w_pname : "", 80);
         break;
     case WF_BEVENT:
         poutwds[0] = (pwin->w_flags & VF_BEVENT) != 0;
@@ -2350,8 +2669,11 @@ static void wm_mktop(WORD w_handle)
     GRECT   t, p;
     WORD    oldtop = gl_wtop;
 
+    if (w_floats(w_handle))
+        return;
     w_idle = NIL;
     ob_order(gl_wtree, w_handle, NIL);
+    w_floatup();
     w_getsize(WS_PREV, w_handle, &p);
     w_getsize(WS_CURR, w_handle, &t);
     draw_change(w_handle, &t);
@@ -2376,9 +2698,9 @@ static void wm_mkbottom(WORD w_handle)
     allrects();
 
     if (w_idle != NIL)                          /* no window is active */
-        w_idle = W_TREE[ROOT].ob_tail;
+        w_idle = w_tail();
     else
-        gl_wtop = W_TREE[ROOT].ob_tail;
+        gl_wtop = w_tail();
     if (gl_mint && (gl_wtop != oldtop))
         mn_followtop();
     w_setactive();
@@ -2404,25 +2726,12 @@ static void wm_mkbottom(WORD w_handle)
 
 
 #if CONF_WITH_WORKSPACES
-/*
- *  This workspace is to have its windows as layers, or not: draw everything the
- *  other way.  FALSE: not now, as there is a dialog.
- */
-BOOL wm_layers(BOOL on)
+/* the desktop and all windows */
+static void draw_all(void)
 {
     GRECT t;
     WORD wh;
 
-    if (!lay_can())
-        return FALSE;
-    if (on == (gl_layers != 0))
-        return TRUE;
-    if (gl_ndlg || ws->ws_ocnt)
-        return FALSE;
-    wm_update(BEG_UPDATE);
-    ws->ws_nolayers = !on;
-    lay_init();
-    allrects();
     rc_copy(&gl_rfull, &t);
     w_drawdesk(&t);
     for (wh = W_TREE[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = W_TREE[wh].ob_next)
@@ -2433,9 +2742,38 @@ BOOL wm_layers(BOOL on)
         w_cpwalk(wh, 0, MAX_DEPTH, TRUE);
         w_redraw(wh, &t);
     }
+}
+
+
+/*
+ *  This workspace is to have its windows as layers, or not: draw everything the
+ *  other way.  FALSE: not now, as there is a dialog.
+ */
+BOOL wm_layers(BOOL on)
+{
+    if (!lay_can())
+        return FALSE;
+    if (on == (gl_layers != 0))
+        return TRUE;
+    if (gl_ndlg || ws->ws_ocnt)
+        return FALSE;
+    wm_update(BEG_UPDATE);
+    ws->ws_nolayers = !on;
+    lay_init();
+    allrects();
+    draw_all();
     wm_update(END_UPDATE);
 
     return TRUE;
+}
+
+
+/* the screen has been lost */
+void wm_again(void)
+{
+    wm_update(BEG_UPDATE);
+    draw_all();
+    wm_update(END_UPDATE);
 }
 #endif
 
@@ -2461,6 +2799,7 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
 {
     BOOL    do_cpwalk = FALSE;
     BOOL    ret = TRUE;
+    BOOL    light = FALSE;
     WORD    gadget = -1;
     WINDOW  *pwin;
 
@@ -2472,7 +2811,16 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
             return FALSE;
     }
 
-    wm_update(BEG_UPDATE);      /* grab the window sync */
+    /*
+     * where windows are layers these change nothing for others: no need to wait until a
+     * menu is closed, or a window has been dragged (a program may change its title often)
+     */
+    if (gl_layers && ((w_field == WF_NAME) || (w_field == WF_INFO) || (w_field == WF_HSLIDE) || (w_field == WF_VSLIDE)
+     || (w_field == WF_HSLSIZ) || (w_field == WF_VSLSIZ) || (w_field == WF_GLASS) || (w_field == WF_GLASSES)
+     || (w_field == WF_TAB)))
+        light = TRUE;
+    if (!light)
+        wm_update(BEG_UPDATE);  /* grab the window sync */
 
     /*
      * validate input
@@ -2499,6 +2847,13 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         if (pwin->w_flags & VF_ISOPEN)
         {
             gadget = W_NAME;
+#if CONF_WITH_WORKSPACES
+            if (is_tab(w_handle))
+            {
+                gadget = W_TITLE;       /* it has another width now */
+                lay_sync();
+            }
+#endif
             do_cpwalk = TRUE;   /* update name applies to all open windows */
         }
         break;
@@ -2570,6 +2925,16 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
     case WF_BOTTOM:
         if ((w_handle != DESKWH) && (pwin->w_flags & VF_ISOPEN))
             wm_mkbottom(w_handle);
+        break;
+    case WF_TAB:
+        memcpy(pwin->w_tab, pinwds, sizeof(pwin->w_tab));
+        lay_sync();
+        if (gl_layers && (pwin->w_flags & VF_ISOPEN))
+        {
+            gadget = W_TITLE;
+            do_cpwalk = TRUE;
+        }
+        ret = gl_layers != 0;
         break;
     case WF_GLASS:
         memcpy(pwin->w_glass, pinwds, sizeof(pwin->w_glass));
@@ -2661,7 +3026,8 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
     if (do_cpwalk)
         w_cpwalk(w_handle, gadget, MAX_DEPTH, TRUE);
 
-    wm_update(END_UPDATE);      /* give up the sync */
+    if (!light)
+        wm_update(END_UPDATE);  /* give up the sync */
 
     return ret;
 }
@@ -2671,9 +3037,41 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
  *  Given an x and y location, will figure out which window the mouse is in
  */
 
+#if CONF_WITH_WORKSPACES
+/* is a window there that floats?  They are the highest ones */
+BOOL wm_floating(WORD x, WORD y)
+{
+    WORD top = W_TREE[ROOT].ob_tail;
+
+    if (!gl_layers || (top == NIL) || !w_floats(top))
+        return FALSE;
+    top = wm_find(x, y);
+
+    return (top > 0) && w_floats(top);
+}
+#endif
+
+
 WORD wm_find(WORD x, WORD y)
 {
+#if CONF_WITH_WORKSPACES
+    WORD i, wh = ob_find(gl_wtree, 0, 2, x, y);
+    GRECT t;
+
+    if (!beside_tab(wh, x, y))
+        return wh;
+    /* the highest of the others that is there: the lowest comes first */
+    for (i = W_TREE[ROOT].ob_head, wh = DESKWH; (i != NIL) && (i != ROOT); i = W_TREE[i].ob_next)
+    {
+        w_getsize(WS_TRUE, i, &t);
+        if (inside(x, y, &t) && !beside_tab(i, x, y))
+            wh = i;
+    }
+
+    return wh;
+#else
     return ob_find(gl_wtree, 0, 2, x, y);
+#endif
 }
 
 
@@ -2798,7 +3196,7 @@ void wm_new(void)
                 wm_update(END_MCTRL);
         while (wind_spb.sy_tas && (wind_spb.sy_owner == rlr))
             wm_update(END_UPDATE);
-        for (wh = 1; wh < NUM_WIN; wh++)
+        for (wh = 1; wh < gl_nwin; wh++)
         {
             if (!(gl_win[wh].w_flags & VF_INUSE) || (gl_win[wh].w_owner != rlr))
                 continue;
@@ -2816,7 +3214,7 @@ void wm_new(void)
         wm_update(END_UPDATE);
 
     /* Delete windows: */
-    for (wh = 1; wh < NUM_WIN; wh++)
+    for (wh = 1; wh < gl_nwin; wh++)
     {
         if (gl_win[wh].w_flags & VF_ISOPEN)
             wm_close(wh);

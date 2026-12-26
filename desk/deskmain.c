@@ -64,6 +64,10 @@
 #include "gembind.h"
 #include "scancode.h"
 
+#if CONF_DESK_STANDALONE
+WORD num_wnodes = FEW_WNODES;           /* how many windows we may have */
+#endif
+
 /* structure pointed to by return value from Keytbl() */
 typedef struct {
     UBYTE *normal;
@@ -644,7 +648,8 @@ static void men_update(void)
     else    /* real window */
     {
         WNODE *pw = win_find(G.g_cwin);
-        pn_count(pw, &nsel, &napp);
+        if (pw)                 /* it may be closed already */
+            pn_count(pw, &nsel, &napp);
     }
     nwin = win_count();     /* number of open windows */
 
@@ -732,6 +737,89 @@ static void men_update(void)
 }
 
 
+/*
+ * SpriNT, on an Atari or on the Mac: who made what this is made of.  'where' is 1 for
+ * what is in both, 2 for the Mac only, 3 for an Atari only.
+ */
+#define ABOUT_WIDTH 40
+
+static const struct
+{
+    WORD where;
+    const char *text;
+} credits[] =
+{
+    { 2, "* S p r i N T t o M a c *" },
+    { 3, "* S p r i N T *" },
+    { 1, "Version 1.0 \"Tyndrum\"" },
+    { 1, "\275 2026 Francis C Bullen" },
+    { 1, "" },
+    { 1, "Free software: GNU GPL, version 2 or" },
+    { 1, "later. Share it and change it as you" },
+    { 1, "like. There is no warranty." },
+    { 1, "" },
+    { 1, "It is made of, and with thanks to:" },
+    { 2, "Hatari: Thomas Huth, Nicolas Pomarede" },
+    { 2, "  and the Hatari team" },
+    { 2, "WinUAE, UAE: Toni Wilen, Bernd Schmidt" },
+    { 2, "ARAnyM, its JIT: the ARAnyM team, TomB" },
+    { 1, "EmuTOS: \275 The EmuTOS development team" },
+    { 1, "  and Digital Research, Caldera, Lineo" },
+    { 2, "SoftFloat, libretro, stb_image" },
+    { 2, "" },
+    { 2, "Each has its own notes: see COPYING." }
+};
+
+static void about_sprint(WORD system)
+{
+    OBJECT tree[ARRAY_SIZE(credits) + 2], *obj;
+    WORD i, n = 1, last;
+    static const char ok[] = "OK";
+
+    bzero(tree, sizeof(tree));
+    for (i = 0, obj = tree + 1; i < ARRAY_SIZE(credits); i++)
+    {
+        if ((credits[i].where != 1) && (credits[i].where != ((system == 2) ? 2 : 3)))
+            continue;
+        obj->ob_type = G_STRING;
+        obj->ob_spec = (LONG)credits[i].text;
+        obj->ob_width = strlen(credits[i].text);
+        obj->ob_x = (n <= 3) ? (ABOUT_WIDTH - obj->ob_width) / 2 : 1;
+        obj->ob_y = n;
+        obj->ob_height = 1;
+        obj->ob_head = obj->ob_tail = NIL;
+        obj->ob_next = n + 1;
+        n++;
+        obj++;
+    }
+    last = n;
+    obj->ob_type = G_BUTTON;
+    obj->ob_flags = SELECTABLE | DEFAULT | EXIT | LASTOB | FL3DBAK | FL3DIND;
+    obj->ob_spec = (LONG)ok;
+    obj->ob_x = 16;
+    obj->ob_y = n + 1;
+    obj->ob_width = 8;
+    obj->ob_height = 1;
+    obj->ob_head = obj->ob_tail = NIL;
+    obj->ob_next = ROOT;
+    tree[ROOT].ob_next = NIL;
+    tree[ROOT].ob_head = 1;
+    tree[ROOT].ob_tail = last;
+    tree[ROOT].ob_type = G_BOX;
+    tree[ROOT].ob_flags = FL3DBAK;
+    tree[ROOT].ob_state = OUTLINED;
+    tree[ROOT].ob_spec = 135424L;
+    tree[ROOT].ob_width = ABOUT_WIDTH;
+    tree[ROOT].ob_height = n + 3;
+    for (i = 0; i <= last; i++)
+        rsrc_obfix(tree, i);
+
+    start_dialog(tree);
+    form_do(tree, 0);
+    end_dialog(tree);
+}
+
+
 static WORD do_deskmenu(WORD item)
 {
     WORD done, touchob;
@@ -742,6 +830,11 @@ static WORD do_deskmenu(WORD item)
     {
     case ABOUITEM:
         display_free_stack();
+        if (which_system())
+        {
+            about_sprint(which_system());
+            break;
+        }
         tree = desk_rs_trees[ADDINFO];
         /* draw the form        */
         start_dialog(tree);
@@ -1090,6 +1183,9 @@ static WORD hndl_button(WORD clicks, WORD mx, WORD my, WORD button, WORD keystat
 
     wh = wind_find(mx, my);
 
+    if ((wh != DESKWH) && !win_find(wh))    /* it is not ours: the mouse has moved on */
+        return FALSE;
+
     if (wh != G.g_cwin)
         desk_clear_all();
 
@@ -1406,6 +1502,52 @@ void desk_tell_others(const char *path)
 }
 
 
+/* id of the next other desktop, or -1; first: from the start */
+static WORD other_desktop(BOOL first)
+{
+    char name[9];
+    WORD type, id, more;
+
+    if (!multitasking() || ((UWORD)global[0] < 0x0400))
+        return -1;
+    for (more = appl_search(first ? 0 : 1, name, &type, &id); more; more = appl_search(1, name, &type, &id))
+        if ((id != gl_apid) && (strncmp(name, "EMUDESK ", 8) == 0))
+            return id;
+
+    return -1;
+}
+
+
+/* an application has been installed, changed or removed here: so do the others */
+void desk_installed(const ANODE *pa, const char *olddata, BOOL removed)
+{
+    static INSTALLED one;
+    WORD id;
+
+    app_describe(&one, pa, olddata);
+    one.i_remove = removed;
+    for (id = other_desktop(TRUE); id >= 0; id = other_desktop(FALSE))
+        app_share(id, &one);
+}
+
+
+/*
+ * This desktop is a new one: the others may have more than EMUDESK.INF, as the
+ * user has not saved it yet.  Any of them can tell.
+ */
+static void ask_installed(void)
+{
+    WORD msg[8], id = other_desktop(TRUE);
+
+    if (id < 0)
+        return;
+    bzero(msg, sizeof(msg));
+    msg[0] = MS_INSTASK;
+    msg[1] = gl_apid;
+    appl_write(id, sizeof(msg), msg);
+}
+
+
 /*
  *  The port for STREX: DESK.1, and DESK.2... for the desktops of other
  *  workspaces.  The messages are those of its SDK (rexxst.h, MIT licence).
@@ -1671,6 +1813,24 @@ static void port_message(WORD *pmsg)
     {
     case MS_CHANGED:
         fun_rebld_sum(MAKE_ULONG(msg[3], msg[4]));
+        break;
+    case MS_INSTASK:
+        app_share(msg[1], NULL);
+        break;
+    case MS_INSTALLED:
+        if (app_shared((INSTBLOCK *)MAKE_ULONG(msg[3], msg[4])))
+        {
+            win_bdall();                /* f_pa and f_isap of the FNODEs */
+            win_shwall();
+            men_update();
+        }
+        i = msg[1];
+        msg[0] = MS_INSTDONE;
+        msg[1] = gl_apid;
+        appl_write(i, sizeof(msg), msg);
+        break;
+    case MS_INSTDONE:
+        dos_free((void *)MAKE_ULONG(msg[3], msg[4]));
         break;
     case RXS_HELLO:
         port_open();
@@ -1971,6 +2131,17 @@ static void cnx_get(void)
     for (nw = 0; nw < NUM_WNODES; nw++)
     {
         pws = &cnxsave->cs_wnode[nw];
+#if CONF_DESK_STANDALONE
+        if ((nw >= FEW_WNODES) && !pws->w_save)     /* not in the file: near one that is */
+        {
+            WSAVE *near = &cnxsave->cs_wnode[nw % FEW_WNODES];
+
+            pws->x_save = near->x_save + nw / FEW_WNODES * 16;
+            pws->y_save = near->y_save + nw / FEW_WNODES * 16;
+            pws->w_save = near->w_save;
+            pws->h_save = near->h_save;
+        }
+#endif
 
         /* Check for valid position */
         if (pws->x_save >= G.g_desk.g_w)
@@ -2455,6 +2626,7 @@ void static close_desktop_windows(void)
 BOOL deskmain(void)
 {
     WORD ii, done, flags;
+    LONG size;
     UWORD ev_which, mx, my, button, kstate, kret, bret;
     BOOL rc;
     OBJECT *menutree;
@@ -2487,14 +2659,19 @@ BOOL deskmain(void)
     detect_features();
 
     /* allocate desktop context save area */
-    G.g_cnxsave = dos_alloc_anyram(sizeof(CSAVE));
+#if CONF_DESK_STANDALONE
+    if (has_workspaces(&ii) && shel_write(SHW_WORKSPACE, WSO_LAYERS, 0xff, NULL, NULL))
+        num_wnodes = MAX_WNODES;
+#endif
+    size = sizeof(CSAVE) - (MAX_WNODES - NUM_WNODES) * (LONG)sizeof(WSAVE);
+    G.g_cnxsave = dos_alloc_anyram(size);
     if (!G.g_cnxsave)
     {
         KDEBUG(("insufficient memory for desktop prefs save area (need %ld bytes)\n",
-                (LONG)sizeof(CSAVE)));
+                size));
         nomem_alert();              /* infinite loop */
     }
-    bzero(G.g_cnxsave, sizeof(CSAVE));
+    bzero(G.g_cnxsave, size);
 
     /* initialize resources */
     if (desk_rs_init() < 0)         /* copies OBJECTs and TEDINFOs in ROM to RAM */
@@ -2609,6 +2786,7 @@ BOOL deskmain(void)
             title[10] = '0' + mine;
         menu_register(gl_apid, title);
         port_open();
+        ask_installed();
 #else
         menu_register(gl_apid, "  Desktop");
 #endif

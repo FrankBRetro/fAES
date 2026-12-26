@@ -12,7 +12,7 @@
 
 #if CONF_DESK_STANDALONE
 
-#define NUM_CICN    8           /* IG_HARD to IG_DOCU */
+#define NUM_CICN    9           /* IG_HARD to IG_DOCU, IG_HELP */
 #define CICN_SIZE   32          /* wide and high */
 
 /* made by tools/mkcicons.py */
@@ -23,6 +23,7 @@ typedef struct
 } CICNDATA;
 
 extern const CICNDATA cicn_data[NUM_CICN];
+extern const ICONBLK help_icon;                 /* IG_HELP in black and white */
 
 #endif
 

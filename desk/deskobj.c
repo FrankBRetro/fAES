@@ -69,6 +69,9 @@ static WORD sob_malloc(void)
      */
     num_obs = (NUM_WNODES+1) * ((G.g_desk.g_w-gl_wchar)/G.g_iwspc) * ((G.g_desk.g_h-gl_hchar)/G.g_ihspc);
 
+    if (num_obs > 30000L)       /* a WORD has their number */
+        num_obs = 30000L;
+
     /* In case we're memory-constrained, we limit ourselves to 5% of
      * available memory, or MIN_WOBS, whichever is greater.  In practice,
      * this should not be a restriction.

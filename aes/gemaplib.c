@@ -469,7 +469,7 @@ void ap_cleanup(AESPD *p)
     p->p_evwait = p->p_evflg = 0;
     p->p_stat &= ~WAITIN;
 
-    for (wh = 1; wh < NUM_WIN; wh++)
+    for (wh = 1; wh < gl_nwin; wh++)
     {
         if ((gl_win[wh].w_flags & VF_INUSE) && (gl_win[wh].w_owner == p))
             wm_delete(wh);              /* closes it first if open */
@@ -477,6 +477,9 @@ void ap_cleanup(AESPD *p)
 
     mn_handover(p);
     mn_unregister();
+#if CONF_WITH_WORKSPACES
+    mn_noplace(p);
+#endif
 #if CONF_WITH_MENU_EXTENSION
     mn_detachall();
 #endif

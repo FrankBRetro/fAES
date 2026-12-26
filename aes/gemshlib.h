@@ -21,6 +21,7 @@ extern char sh_desktop[];               /* the same with its path, once it has b
 
 void sh_cnf(void);
 void sh_cnfrun(void);
+WORD sh_tellall(WORD *msg, AESPD *not);
 WORD sh_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *ptail);
 WORD sh_get(void *pbuffer, WORD len);
 

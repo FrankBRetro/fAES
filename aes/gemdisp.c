@@ -129,7 +129,7 @@ void forker(void)
         enable_interrupts();
 
         /* see if recording */
-        if (gl_recd)
+        if (gl_recd && (g.f_code != bplace))
         {
             /* check for stop key */
             if ((g.f_code == kchange) && ((g.f_data&KEYMASK) == KEYSTOP))

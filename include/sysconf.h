@@ -34,6 +34,8 @@
 # define NUM_WIN    8
 #endif
 
+#define MORE_WIN    1000                /* ... on SpriNTtoMac, for each workspace */
+
 #define NUM_ACCS    6                   /* maximum number of desk accessory   */
                                         /* files (.ACC) that will be loaded   */
                                         /* AND the maximum number of desk     */

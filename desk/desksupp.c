@@ -1036,6 +1036,8 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
 #if CONF_DESK_STANDALONE
         pro_tosmode = pa->a_flags & (AF_TOSLOW|AF_TOSMED);
         pro_space = (pa->a_flags & AF_SPACE) ? pa : NULL;
+        pro_coarse = (pa->a_flags & AF_COARSE) != 0;
+        pro_small = (pa->a_flags & AF_SMALL) != 0;
 #endif
         return pro_run(isgraf, pa->a_pappl, G.g_work, G.g_cwin, curr);
     }
@@ -1082,6 +1084,8 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
 #if CONF_DESK_STANDALONE
         pro_tosmode = ret ? pa->a_flags & (AF_TOSLOW|AF_TOSMED) : 0;
         pro_space = (ret && (pa->a_flags & AF_SPACE)) ? pa : NULL;
+        pro_coarse = ret && (pa->a_flags & AF_COARSE);
+        pro_small = ret && (pa->a_flags & AF_SMALL);
 #endif
         return ret ? pro_run(isgraf, app_path, G.g_work, G.g_cwin, curr) : FALSE;
     }
@@ -1311,7 +1315,7 @@ WORD do_open(WNODE *pwin, WORD curr)
     }
     else
     {
-        pf = pn_selected(pwin); /* get first selected file */
+        pf = pwin ? pn_selected(pwin) : NULL;   /* get first selected file */
         if (!pf)
             return FALSE;
         pa = pf->f_pa;

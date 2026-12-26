@@ -68,6 +68,9 @@ struct wspace
 {
     WSPACE  *ws_next;
     WORD    ws_num;             /* 1, 2, 3... */
+    BOOL    ws_full;            /* ... but it starts as large as the picture */
+    GRECT   ws_msmall;          /* the gadget for that in the menu bar; g_w is 0: none */
+    WORD    ws_small;           /* number of the one that it is shown on top of, or 0 */
     char    ws_name[16];        /* or empty */
     WORD    ws_leftx, ws_lefty; /* where the pointer was when it was last shown */
     WORD    ws_rawhide;         /* a TOS workspace that is not shown: how often the */
@@ -116,6 +119,8 @@ struct wspace
     OBJECT  *ws_mntree;
     AESPD   *ws_mnppd;
     AESPD   *ws_mnactive;       /* see mn_active */
+    OBJECT  ws_bar[8+NUM_ACCS]; /* a menu bar for programs without one: see own_bar() */
+    char    ws_barname[20];
     WORD    ws_keystate;
 
     /* gemfmlib.c: fm_own() */
@@ -143,10 +148,11 @@ struct wspace
     ORECT   *ws_rul;            /* unused entries of ws_olist */
     TEDINFO ws_aname;
     TEDINFO ws_ainfo;
-    OBJECT  ws_tree[NUM_WIN];
+    WORD    ws_nwin;            /* so many windows, with the desktop: NUM_WIN, or MORE_WIN on SpriNTtoMac */
+    OBJECT  *ws_tree;
     OBJECT  ws_active[NUM_ELEM];
-    WINDOW  ws_win[NUM_WIN];
-    ORECT   ws_olist[NUM_ORECT];
+    WINDOW  *ws_win;
+    ORECT   *ws_olist;
 
 #if CONF_WITH_WORKSPACES
     /* what depends on the resolution (gemgraf.c, gemgsxif.c...) */
@@ -187,6 +193,7 @@ struct wspace
     WORD    ws_planes;          /* 0, or how many of the planes are used: gemplane.c */
     GRECT   ws_mtitle;          /* its menu's title in the menu bar, */
     GRECT   ws_mcycle;          /* and the gadget: g_w is 0 if there is no room */
+    GRECT   ws_mplaces;         /* and left of the title what mn_place() has given away */
     WORD    ws_vwk;             /* ws_handle is one of ours to close */
     VSCREEN ws_vs;              /* for SpriNT */
 #endif
@@ -234,6 +241,7 @@ extern WSPACE ws_only;          /* no pointer to follow: as fast as before */
 #define gl_wtree    (ws->ws_tree)
 #define gl_awind    (ws->ws_active)
 #define gl_win      (ws->ws_win)
+#define gl_nwin     (ws->ws_nwin)
 
 #if CONF_WITH_WORKSPACES
 #define gl_width     (ws->ws_width)
@@ -311,6 +319,7 @@ AESPD *ws_desktop(WSPACE *w);
 #define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
 BOOL ws_newcolours(void);
 void ws_ended(WSPACE *w);
+void ws_again(void);
 WORD ws_exec(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *ptail);
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail);
 #endif

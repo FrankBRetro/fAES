@@ -1068,6 +1068,7 @@ void gem_main(void)
 #if CONF_WITH_WORKSPACES
         rlr->p_ws = NULL;
         rlr->p_next = 0;
+        rlr->p_coarse = 0;
 #endif
         rlr->p_title[0] = '\0';
     }

@@ -25,9 +25,11 @@
 #include "gemws.h"
 #include "gemwmlib.h"
 #include "gemmint.h"
+#include "gemevlib.h"
 #include "gemlayer.h"
 #include "biosbind.h"
 #include "string.h"
+#include "gemdos.h"
 
 #define MV_LAYERS   32
 #define MV_AIM      33
@@ -36,8 +38,15 @@
 #define MV_HOLD     36
 #define MV_DRAG     38
 #define MV_GLASSES  39
+#define MV_FINEFOR  44
+#define MV_SMALL    46
+#define MV_SPREAD   47
+#define MV_ROBOT    51
+#define MV_CAPTION  52
+#define MV_MOVE     48
+#define MV_FLY      53
 
-#define ENTRY       14          /* words for each window: see host/layer.c */
+#define ENTRY       24          /* words for each window: see host/layer.c */
 
 static LONG feature;            /* the native feature SPRINTTOMAC, -1: none */
 
@@ -77,13 +86,25 @@ static BOOL there(void)
 /* the screen that we draw on */
 #define BASE    (ws->ws_layers)
 
+/* the list for the Mac: memory that stays, for all windows of a workspace */
+static WORD *laylist;
+
+BOOL lay_room(void)
+{
+    if (!laylist && there())
+        laylist = dos_alloc_anyram((MORE_WIN + NUM_DLG) * (LONG)ENTRY * sizeof(WORD));
+
+    return laylist != NULL;
+}
+
+
 void lay_sync(void)
 {
-    static WORD list[(NUM_WIN + NUM_DLG) * ENTRY];
+    WORD *const list = laylist;
     WORD *p = list, wh, i;
     GRECT t, desk;
 
-    if (!gl_layers)
+    if (!gl_layers || !list)
         return;
 
     for (wh = ws->ws_tree[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = ws->ws_tree[wh].ob_next)
@@ -99,6 +120,14 @@ void lay_sync(void)
         w_getsize(WS_WORK, wh, &t);
         memcpy(p + 4, gl_win[wh].w_glass, 4 * sizeof(WORD));
         memcpy(p + 8, &t, sizeof(GRECT));
+        /* the title bar, for WF_TAB */
+        p[12] = (gl_win[wh].w_kind & NAME) ? wm_tab(wh) : 0;
+        p[13] = wm_titleheight();
+        gl_win[wh].w_tabtop = (wh == gl_wtop);
+        p[14] = (wh == gl_wtop) ? gl_win[wh].w_tab[1] : 0;
+        p[15] = p[14] ? gl_win[wh].w_tab[2] : 0;
+        p[16] = wm_gadgets(wh, &p[17]) | ((wh == gl_wtop) ? 0x100 : 0)
+              | ((gl_win[wh].w_tab[0] & 4) ? 0x200 : 0);
         p += ENTRY - 2;
     }
     for (i = 0; i < gl_ndlg; i++)
@@ -110,6 +139,7 @@ void lay_sync(void)
         p[4] = ((t.g_w >= gl_width - 8) && (t.g_h >= gl_rfull.g_h - 8)) ? 100 : gl_setting[AIS_BOXES];
         p[5] = GLASS_BLUR | GLASS_MOST;
         memcpy(p + 8, &t, sizeof(GRECT));
+        bzero(p + 12, (ENTRY - 14) * sizeof(WORD));
         p += ENTRY - 2;
     }
     desk = gl_rfull;
@@ -181,10 +211,36 @@ void lay_over(GRECT *pt, BOOL open)
 }
 
 
+/* XGDOS asks the Mac when a program draws text */
+void lay_fine(WORD pid, BOOL on)
+{
+    if (there())
+        lay_nf(feature + MV_FINEFOR, (LONG)pid, (LONG)on);
+}
+
+
 void lay_hold(BOOL on)
 {
     if (gl_layers)
         lay_nf(feature + MV_HOLD, BASE, (LONG)on, (LONG)(rlr->p_pid == 0));
+}
+
+
+/*
+ * The window is shown there, while it is dragged; for its program it stays where it
+ * is until it has WM_MOVED.  'last': the button is up
+ */
+void lay_move(WORD wh, WORD x, WORD y, BOOL last)
+{
+    lay_nf(feature + MV_MOVE, BASE, (LONG)wh, MAKE_ULONG(x, y), (LONG)last);
+}
+
+
+/* the window is hidden with its program, or shown again: that is to be seen */
+void lay_fly(WORD wh, BOOL back)
+{
+    if (gl_layers && gl_setting[AIS_FLY])
+        lay_nf(feature + MV_FLY, BASE, (LONG)wh, (LONG)back);
 }
 
 
@@ -193,7 +249,23 @@ void lay_hold(BOOL on)
 BOOL lay_drag(WSPACE *w)
 {
     return there() && lay_nf(feature + MV_DRAG, 1L, w->ws_vs.vs_base, (LONG)w->ws_width,
-                             (LONG)w->ws_height, (LONG)w->ws_nplanes);
+                             (LONG)w->ws_height, (LONG)w->ws_nplanes, (LONG)w->ws_num);
+}
+
+
+/*
+ * what 1: glide to a, b (65536: the right and lower edge); 2: button a goes down or up (b);
+ * 3: wait a ms; 4: key with scan code a; 5: forget all of it; 0: TRUE if there is still something to do
+ */
+LONG lay_robot(WORD what, LONG a, LONG b, LONG ms)
+{
+    return there() ? lay_nf(feature + MV_ROBOT, (LONG)what, a, b, ms) : -1L;
+}
+
+
+LONG lay_caption(const char *text)
+{
+    return there() ? lay_nf(feature + MV_CAPTION, text) : 0;
 }
 
 
@@ -204,9 +276,148 @@ void lay_nodrag(void)
 }
 
 
-BOOL lay_behind(void)
+/* 0, or 1 for the one behind it, or 0x100 | the number of a workspace: see lay_small() */
+LONG lay_behind(void)
 {
-    return there() && lay_nf(feature + MV_DRAG, 2L);
+    return there() ? lay_nf(feature + MV_DRAG, 2L) : 0;
+}
+
+
+/*
+ * Workspace w is shown in a window on top of another one.  front: it is the one that
+ * is shown now (1) or not (0); -1: it goes; 2: in the window or as large as the
+ * picture, the other way than now; 3: TRUE if it is that large;
+ * 5: its menu bar is dragged; 4: the gadget for it is in the menu bar
+ */
+LONG lay_font(void);
+__asm__(
+    ".text\n"
+    "_lay_font:\n"                 /* the header of the 8x16 font */
+    "       move.l  a2,-(sp)\n"
+    "       move.l  d2,-(sp)\n"
+    "       .word   0xa000\n"
+    "       move.l  8(a1),d0\n"
+    "       move.l  (sp)+,d2\n"
+    "       move.l  (sp)+,a2\n"
+    "       rts\n"
+);
+
+BOOL lay_small(WSPACE *w, WORD front)
+{
+    WSPACE *b;
+
+    if (!w->ws_small || !there())
+        return FALSE;
+    b = ws_nth(w->ws_small);
+    if (!b || (front < 0))
+    {
+        lay_nf(feature + MV_SMALL, (LONG)w->ws_num, 0L, -1L, 0L, 0L, 0L, 0L, 0L, 0L);
+        return FALSE;
+    }
+
+    return lay_nf(feature + MV_SMALL, (LONG)w->ws_num, (LONG)(w->ws_small | (w->ws_vs.vs_tos ? 0x100 : 0) | (w->ws_full ? 0x200 : 0)),
+                  (LONG)front, b->ws_vs.vs_base, MAKE_ULONG(b->ws_width, b->ws_height), (LONG)b->ws_nplanes,
+                  w->ws_name, w->ws_nplanes >= 16 ? w->ws_vs.vs_base : 0L, lay_font()) != 0;
+}
+
+/* ---- all windows, or all workspaces, side by side ---- */
+
+typedef struct
+{
+    LONG number, id;            /* workspace; window, or -1: all of it */
+    LONG base;
+    LONG size;                  /* of its screen */
+    LONG planes;
+    const char *name;
+    LONG at, extent;            /* the window */
+} TILE;
+
+#define TILES   200
+
+static TILE *spread_ws(TILE *t, TILE *end, WSPACE *w)
+{
+    static char name[9][14] = { "Workspace 1" };
+
+    if ((t == end) || (w->ws_num > 9))
+        return t;
+    strcpy(name[w->ws_num - 1], "Workspace 1");
+    name[w->ws_num - 1][10] = '0' + w->ws_num;
+    bzero(t, sizeof(TILE));
+    t->number = w->ws_num;
+    t->id = -1;
+    t->base = w->ws_vs.vs_base;
+    t->size = MAKE_ULONG(w->ws_width, w->ws_height);
+    t->planes = w->ws_nplanes;
+    t->name = w->ws_name[0] ? w->ws_name : name[w->ws_num - 1];
+
+    return t + 1;
+}
+
+
+/* 'only': the windows of this program, or NULL; returns FALSE if nothing was chosen */
+BOOL lay_spread(BOOL spaces, AESPD *only, WSPACE **pw, AESPD **owner, WORD *window)
+{
+    static TILE list[TILES];
+    TILE *t = list, *end = list + TILES;
+    WSPACE *w, *mine = ws;
+    WORD num, wh;
+    LONG ret;
+    GRECT r;
+
+    if (!there())
+        return FALSE;
+    for (num = 1; num < 10; num++)
+    {
+        w = ws_nth(num);
+        if (!w)
+            continue;
+        if (spaces || !w->ws_layers)
+        {
+            if (!only)
+                t = spread_ws(t, end, w);
+            continue;
+        }
+        ws_use(w);
+        for (wh = ws->ws_tree[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = ws->ws_tree[wh].ob_next)
+        {
+            if ((gl_win[wh].w_flags & VF_HIDDEN) || (only && (gl_win[wh].w_owner != only)) || (t == end))
+                continue;
+            w_getsize(WS_TRUE, wh, &r);
+            if (!r.g_w || !r.g_h)
+                continue;
+            spread_ws(t, end, w);
+            t->id = wh;
+            t->name = ((gl_win[wh].w_kind & NAME) && gl_win[wh].w_pname) ? gl_win[wh].w_pname : "";
+            t->at = MAKE_ULONG(r.g_x, r.g_y);
+            t->extent = MAKE_ULONG(r.g_w, r.g_h);
+            t++;
+        }
+        ws_use(mine);
+    }
+    if ((t == list) || !lay_nf(feature + MV_SPREAD, 1L, list, (LONG)(t - list), lay_font()))
+        return FALSE;
+    do
+    {
+        ev_timer(20L);
+        ret = lay_nf(feature + MV_SPREAD, 2L);
+    } while (!ret);
+    if (ret < 0)
+        return FALSE;
+
+    t = &list[ret - 1];
+    w = ws_nth(t->number);
+    *pw = w;
+    *owner = NULL;
+    *window = t->id;
+    if (w && (t->id >= 0))
+    {
+        ws_use(w);                  /* it may have been closed meanwhile */
+        if (gl_win[t->id].w_flags & VF_INUSE)
+            *owner = gl_win[t->id].w_owner;
+        ws_use(mine);
+    }
+
+    return w != NULL;
 }
 
 #endif /* CONF_WITH_WORKSPACES */

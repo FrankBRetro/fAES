@@ -15,6 +15,7 @@
 
 extern WORD     button, xrat, yrat, kstate, mclick, mtrans;
 extern WORD     pr_button, pr_xrat, pr_yrat, pr_mclick;
+extern WORD     dn_xrat, dn_yrat;
 
 #include "gemws.h"
 
@@ -37,6 +38,8 @@ void evremove(EVB *e, UWORD ret);
 void kchange(LONG fdata);
 void post_keybd(CDA *c, UWORD ch);
 void bchange(LONG fdata);
+void bplace(LONG fdata);
+void click_place(LONG buparm, WORD rets[]);
 WORD downorup(WORD new, LONG buparm);
 void mchange(LONG fdata);
 

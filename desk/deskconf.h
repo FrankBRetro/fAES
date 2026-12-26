@@ -27,7 +27,6 @@
  * of the first object in G.g_screenfree; they are chained together via
  * ob_next, and the last object has a value of NIL in ob_next.
  */
-#define NUM_WNODES  7               /* maximum number of desktop windows */
 
 #define WOBS_START  (NUM_WNODES+2)  /* first desktop item object within g_screen[] */
 #define MIN_WOBS    128             /* minimum number of desktop item objects */
@@ -51,6 +50,19 @@
  */
 #ifndef CONF_DESK_STANDALONE
 # define CONF_DESK_STANDALONE 0
+#endif
+
+/*
+ * maximum number of desktop windows: more where windows are layers (SpriNTtoMac)
+ */
+#if CONF_DESK_STANDALONE
+# define FEW_WNODES 7
+# define MAX_WNODES 60
+# define NUM_WNODES num_wnodes
+extern WORD num_wnodes;             /* deskmain.c */
+#else
+# define MAX_WNODES 7
+# define NUM_WNODES MAX_WNODES
 #endif
 #define CONF_DESK_LONGNAMES CONF_DESK_STANDALONE
 

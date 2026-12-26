@@ -669,6 +669,31 @@ struct nf_cookie {
     LONG (*nf_call)(LONG id, ...);
 };
 
+static LONG nf_mac_id(void)
+{
+    ULONG value;
+    struct nf_cookie *nf;
+
+    if (!cookie_get(0x5f5f4e46L, &value))
+        return 0;
+    nf = (struct nf_cookie *)value;
+    if (!nf || (nf->magic != 0x20021021L))
+        return 0;
+
+    return nf->nf_id("SPRINTTOMAC");
+}
+
+/* 0: another system, 1: SpriNT, 2: SpriNTtoMac */
+WORD which_system(void)
+{
+    ULONG value;
+
+    if (!cookie_get(0x53707254L, &value))   /* 'SprT' */
+        return 0;
+
+    return (Supexec((LONG)nf_mac_id) > 0) ? 2 : 1;
+}
+
 static LONG nf_shutdown_id(void)
 {
     ULONG value;

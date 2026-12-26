@@ -32,6 +32,9 @@ void ap_sendmsg(WORD ap_msg[], WORD type, AESPD *towhom,
 void w_update(WORD bottom, GRECT *pt, WORD top, BOOL moved);
 
 void wm_start(void);
+#if CONF_WITH_WORKSPACES
+BOOL wm_room(WSPACE *w);
+#endif
 void wm_init(void);
 
 WORD wm_create(WORD kind, GRECT *pt);
@@ -42,6 +45,9 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds);
 BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds);
 
 WORD wm_find(WORD x, WORD y);
+WORD wm_tab(WORD wh);
+WORD wm_gadgets(WORD wh, WORD *where);
+WORD wm_titleheight(void);
 void wm_update(WORD beg_update);
 WORD wm_highest(AESPD *p);
 WORD wm_sleep(void);
@@ -53,6 +59,8 @@ void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
 void wm_new(void);
 #if CONF_WITH_WORKSPACES
 BOOL wm_layers(BOOL on);
+BOOL wm_floating(WORD x, WORD y);
+void wm_again(void);
 #endif
 extern UBYTE gl_setting[AIS_COUNT];         /* see WSO_SETTING */
 void wm_borders(void);

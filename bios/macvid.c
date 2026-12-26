@@ -41,6 +41,28 @@ BOOL macvid_init(void)
 }
 
 
+/*
+ * The code for a key that goes up can come late, or not at all: ask before a
+ * key is repeated
+ */
+BOOL macvid_keyup(UBYTE scancode)
+{
+    return id && (NFCall(id | MV_KEYUP, (LONG)scancode) == 1);
+}
+
+
+UBYTE macvid_typed(void)
+{
+    static ULONG number;
+    UBYTE c = id ? (UBYTE)NFCall(id | MV_TYPED, number + 1) : 0;
+
+    if (c)
+        number++;
+
+    return c;
+}
+
+
 void *macvid_ramtop(void *top)
 {
     if (id && info.vram && ((ULONG)top > (ULONG)info.vram))

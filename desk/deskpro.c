@@ -30,6 +30,8 @@
 #include "deskglob.h"
 #include "aesbind.h"
 #include "desksupp.h"
+#include "deskact.h"
+#include "gsxdefs.h"
 #include "deskpro.h"
 #include "gembind.h"
 #include "desklong.h"
@@ -49,6 +51,8 @@ char *tail_name;
 #if CONF_DESK_STANDALONE
 UWORD pro_tosmode;
 ANODE *pro_space;
+BOOL pro_coarse;
+BOOL pro_small;
 
 
 /*
@@ -59,10 +63,11 @@ static BOOL space_enter(ANODE *pa)
 {
     WORD n, mode;
 
-    n = shel_write(SHW_WORKSPACE, WSO_FIND, 0, pa->a_space, NULL);
+    mode = ((pa->a_how & SP_MODE) ? (WSO_MODE | pa->a_mode) : 0) | ((pa->a_how & SP_OTHER) ? WSO_OTHER : 0);
+    /* the user may have chosen another screen for it since that one was opened */
+    n = shel_write(SHW_WORKSPACE, WSO_FIND, mode, pa->a_space, NULL);
     if (n <= 0)
     {
-        mode = ((pa->a_how & SP_MODE) ? (WSO_MODE | pa->a_mode) : 0) | ((pa->a_how & SP_OTHER) ? WSO_OTHER : 0);
         n = shel_write(SHW_WORKSPACE, WSO_OPEN, mode, (pa->a_how & SP_DESKTOP) ? NULL : "", "");
         /* EMUDESK.INF may come from another machine: then as this one */
         if ((n <= 0) && (pa->a_how & SP_MODE))
@@ -75,16 +80,20 @@ static BOOL space_enter(ANODE *pa)
     return shel_write(SHW_WORKSPACE, WSO_NEXT, n, NULL, NULL) > 0;
 }
 
-/* the number of ST low or medium for shel_write(SHW_WORKSPACE) */
-static WORD tos_resolution(BOOL medium)
+/* the number of ST low, medium or high (AF_TOSxxx) for shel_write(SHW_WORKSPACE) */
+static WORD tos_resolution(UWORD which)
 {
     WORD mode, now;
+    BOOL medium = (which == AF_TOSMED);
 
     if (has_videl)
     {
         now = VsetMode(-1);
         if (now & MACVID_MODE)      /* the screen of SpriNTtoMac */
             now = (VgetMonitor() == MON_VGA) ? VIDEL_VGA : 0;
+        if (which == AF_TOSHIGH)
+            return VIDEL_COMPAT | (now & (VIDEL_VGA|VIDEL_PAL)) | VIDEL_80COL | VIDEL_1BPP
+                    | ((now & VIDEL_VGA) ? 0 : VIDEL_VERTICAL);
         mode = VIDEL_COMPAT | (now & (VIDEL_VGA|VIDEL_PAL)) | (medium ? (VIDEL_80COL|VIDEL_2BPP) : VIDEL_4BPP);
         if (now & VIDEL_VGA)
             mode |= VIDEL_VERTICAL;
@@ -120,9 +129,12 @@ static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
     desk_busy_on();
 
 #if CONF_DESK_STANDALONE
+    if (pro_small && has_workspaces(&ret))
+        shel_write(SHW_WORKSPACE, WSO_SMALL, (pro_tosmode || pro_space) ? 1 : 0, NULL, NULL);
+    pro_small = FALSE;
     if (pro_tosmode && has_workspaces(&ret))
     {
-        ret = shel_write(SHW_WORKSPACE, WSO_OPEN, WSO_MODE | WSO_TOS | tos_resolution(pro_tosmode & AF_TOSMED),
+        ret = shel_write(SHW_WORKSPACE, WSO_OPEN, WSO_MODE | WSO_TOS | tos_resolution(pro_tosmode),
                         pcmd, ptail);
         pro_tosmode = 0;
         desk_busy_off();
@@ -139,6 +151,9 @@ static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
         return FALSE;
     }
     pro_space = NULL;
+    if (pro_coarse && has_workspaces(&ret))
+        shel_write(SHW_WORKSPACE, WSO_FINE, 0, NULL, NULL);
+    pro_coarse = FALSE;
 #endif
 
 #if CONF_DESK_LONGNAMES
@@ -178,6 +193,14 @@ WORD pro_run(WORD isgraf, char *cmd, char *tail, WORD wh, WORD curr)
     tail[len+2] = 0x0D;     /* follows the nul byte, just like Atari TOS */
     ret = pro_exec(isgraf, 1, cmd, tail);
 
+#if CONF_DESK_STANDALONE
+    /*
+     * the program runs alongside us, so nobody is going to draw the desktop again:
+     * deselect the icon on the screen, too (do_wopen() only does it in the tree)
+     */
+    if (!ret && (wh != -1) && (curr > 0))
+        act_chg(G.g_cwin, G.g_croot, curr, &gl_rfull, FALSE, TRUE);
+#endif
     if (wh != -1)
         do_wopen(FALSE, wh, curr, &G.g_desk);
 

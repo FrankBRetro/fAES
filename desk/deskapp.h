@@ -35,9 +35,12 @@
 #define AF_AUTORUN 0x0080       /* this program is to be autorun */
 #define AF_TOSLOW 0x0100        /* TOS mode: a workspace of its own, in ST low */
 #define AF_TOSMED 0x0200        /* ... in ST medium */
+#define AF_TOSHIGH 0x0300       /* ... in ST high */
 #define AF_ATARI  0x0400        /* in an Atari of its own: see atari_program() */
                             /* flags applicable to icons */
 #define AF_SPACE  0x0800        /* in the workspace a_space, see space_enter() */
+#define AF_COARSE 0x1000        /* SpriNTtoMac: its text stays as it is, see WSO_FINE */
+#define AF_SMALL  0x2000        /* SpriNTtoMac: its workspace is shown in a window, see WSO_SMALL */
 #define AF_ISEXEC 0x4000        /* this is an executable file */
 #define AF_WINDOW 0x8000        /* this is an anode for a window icon */
 
@@ -70,6 +73,7 @@ WORD app_icontype(WORD index, CICON **pcolour);     /* G_CICON or G_ICON for g_i
 #define IG_APPL   6             /* generic application icon */
 #define IG_DOCU   7             /* generic document icon */
 #define NUM_GEM_IBLKS (IG_DOCU+1)
+#define IG_HELP   8             /* help: only the desktop on its own has it, see app_rdicon() */
 
 /*
  * the following values are saved in EMUDESK.INF by EmuTOS 0.9.6 &
@@ -111,6 +115,9 @@ WORD app_icontype(WORD index, CICON **pcolour);     /* G_CICON or G_ICON for g_i
 #define SP_DESKTOP  0x01        /* with a desktop in it */
 #define SP_MODE     0x02        /* a_mode is one, else as the workspace that we are in */
 #define SP_OTHER    0x04        /* WSO_OTHER */
+#define SP_WINDOW   0x10        /* in EMUDESK.INF: AF_SMALL */
+#define SP_HIGH     0x20        /* in EMUDESK.INF: AF_TOSHIGH, the other place says AF_TOSLOW */
+#define SP_COARSE   0x08        /* in EMUDESK.INF: AF_COARSE */
 
 typedef struct _applstr ANODE;
 struct _applstr
@@ -134,6 +141,39 @@ struct _applstr
     WORD a_xspot;               /* desired spot on desk */
     WORD a_yspot;               /* desired spot on desk */
 };
+
+
+#if CONF_DESK_STANDALONE
+/*
+ * Several desktops, one for each workspace: they all have the same installed
+ * applications.  One of them sends a block of these to another one, which copies what
+ * is in it and says so; then the first one frees it.
+ */
+typedef struct
+{
+    WORD i_remove;              /* not installed any more */
+    UWORD i_flags;
+    WORD i_funkey, i_mode, i_how;
+    char i_appl[LEN_DPATH];
+    char i_olddata[8];          /* which one, if it is there several times: a_pdata before */
+    char i_data[8];
+    char i_args[16];
+    char i_space[16];
+} INSTALLED;
+
+typedef struct
+{
+    LONG magic;
+    WORD from;                  /* the desktop that waits for it */
+    WORD all;                   /* TRUE: there are no others */
+    WORD count;
+    INSTALLED app[1];
+} INSTBLOCK;
+
+void app_describe(INSTALLED *i, const ANODE *pa, const char *olddata);
+BOOL app_share(WORD to, const INSTALLED *one);  /* one, or all of them if that is NULL */
+BOOL app_shared(const INSTBLOCK *b);            /* TRUE: the windows have to be made again */
+#endif
 
 
 /*
@@ -172,7 +212,7 @@ typedef struct
     char cs_cache;              /* Cache enabled (boolean) */
     char cs_appdir;             /* Appl dir is default for non-installed apps (boolean) */
     char cs_fullpath;           /* Full path for arg to non-installed apps (boolean) */
-    WSAVE cs_wnode[NUM_WNODES]; /* window save info */
+    WSAVE cs_wnode[MAX_WNODES]; /* window save info: the last one, as there may be room for less */
 } CSAVE;
 
 

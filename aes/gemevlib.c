@@ -93,6 +93,7 @@ UWORD ev_button(WORD bflgclks, UWORD bmask, UWORD bstate, WORD rets[])
     parm = combine_cms(bflgclks,bmask,bstate);
     ret = ev_block(MU_BUTTON, parm);
     ev_rets(rets);
+    click_place(parm, rets);
 
     return ret;
 }
@@ -309,6 +310,8 @@ WORD ev_multi(WORD flags, MOBLK *pmo1, MOBLK *pmo2, LONG tmcount,
         if (which & MU_TIMER)
             apret(MU_TIMER);
     }
+    if (what & MU_BUTTON)
+        click_place(buparm, prets);
 
     /* return what happened */
     return what;

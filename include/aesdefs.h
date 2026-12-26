@@ -597,6 +597,25 @@ typedef struct mform
  * copied.
  */
 #define  GLASS_MOST 0x0004                  /* the colour there is most of: words 3, 4 say nothing */
+/*
+ * our own, where windows are layers: the title bar.  Word 1: 1: only as wide as its text
+ * and gadgets need; beside it one sees, and clicks on, what is behind.  + 2: round
+ * corners and gadgets, in the manner of BeOS.  + (theme + 1) << 8: this theme, see
+ * AIS_THEME, whatever the user has chosen; one with tabs is always as with 1.  0: as
+ * the user wants it.  + 4: the window may cover the menu bar, as a menu does.  + 8 (before
+ * it is opened): it stays above the others and is never the active one; a click sends its
+ * program WM_TOPPED all the same, which then has nothing to do.
+ * Word 2: 0x01RR, word 3: 0xGGBB: its colour while the window is the active one; word 2
+ * is 0: as in the control panel.  wind_set() returns 0 if it has no effect now.
+ */
+#define WF_TAB      0x5755
+/* wind_get() only: words 1, 2 are the address of 80 bytes for the title of that window, also
+ * another program's; returns the number of its owner */
+#define WF_TITLE    0x5756
+/*
+ * a message to all programs, words 1 to 7 are 0: AIS_THEME or AIS_WINDOWS has changed
+ */
+#define MS_THEME    0x5448
 #define WF_TOOLBAR  30          /* the tree of a tool bar, or NULL */
 #define WF_FTOOLBAR 31          /* its rectangle list */
 #define WF_NTOOLBAR 32
@@ -703,16 +722,37 @@ typedef struct mform
                                             /*  nobody has said otherwise for a workspace */
 #define  AIS_MENUS   4                      /*  the same: how opaque menus are, 10 to 100 */
 #define  AIS_BOXES   5                      /*  ... and dialogs */
-#define  AIS_COUNT   6                      /*  returns 0x100 | the value then */
+#define  AIS_OPAQUE  6                      /*  ... windows are dragged as they are, 0 or 1 */
+#define  AIS_THEME   7                      /*  ... the title bars, where windows are layers: */
+                                            /*  0 GEM, 1 Haiku, 2 Windows 95, 3 Amiga 1.3, */
+                                            /*  4 Amiga 3, 5 Classic Mac, 6 Platinum, 7 Aqua, */
+                                            /*  8 NeXTSTEP, 9 RISC OS */
+                                            /*  (new ones go at the end: programs know them) */
+#define  AIS_WINDOWS 8                      /*  ... how opaque programs shall make their own */
+                                            /*  windows, 10 to 100: SpIDE's library asks for it */
+#define  AIS_FLY     9                      /*  ... they fly away when a program is hidden, and back */
+#define  AIS_COUNT   10                     /*  returns 0x100 | the value then */
 #define WSO_LAYERS  7                       /* the same for one: (number << 8) | 0 or 1, or | 0xff: */
                                             /* only read it; number 0 is that of the caller. */
                                             /* Returns 0x100 | the value, 0: not possible there */
 #define WSO_PICTURE 8                       /* returns 1: this AES has G_PICTURE */
 #define WSO_NAME    9                       /* number or 0: the caller's; "program" is its name, up to */
                                             /* 15 letters.  Returns 1 */
-#define WSO_FIND    10                      /* the number of the one with that name, or 0 */
+#define WSO_FIND    10                      /* the number of the one with that name, or 0; */
+                                            /* number: 0, or as for WSO_OPEN: only with that screen */
 #define WSO_NEXT    11                      /* what the caller starts next with SHW_EXEC goes to this */
                                             /* one, which is shown then.  Waits for its desktop */
+#define WSO_FINE    12                      /* 0: no finer text for the program that the caller starts */
+                                            /* next, 1: as always.  Returns 1 */
+#define WSO_SMALL   13                      /* 1: the next workspace that the caller opens is shown */
+                                            /* in a window on top of the one that it is in, if it is */
+                                            /* smaller: ST low twice as large.  SpriNTtoMac only: */
+                                            /* else 0 is returned */
+#define WSO_PLACE   14                      /* a place in the menu bar of the caller's workspace, */
+                                            /* n pixels wide (0: no more). */
+                                            /* "program" are its pixels, 0x00rrggbb, each line as long */
+                                            /* as the next multiple of 16; again whenever they change. */
+                                            /* Returns the height, also if it is NULL; 0: not possible */
 #define WSO_OTHER   0x8000                  /* ... for WSO_OPEN: not as AIS_LAYERS says */
 #define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */
@@ -729,6 +769,9 @@ typedef struct mform
 #define RESCH_COMPLETED 61
 #define SH_WDRAW        72                      /* a drive has changed: redraw its windows */
 #define CH_EXIT         90
+#define BAR_CLICK       0x5754                  /* ours: a click on the place of WSO_PLACE.  1: workspace, */
+                                                /* 3: buttons, 4: x and 5: width of the place, 6: x of the */
+                                                /* mouse, 7: the first line below the menu bar */
 
 
 /*

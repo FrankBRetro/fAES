@@ -46,6 +46,7 @@
 #include "gemasm.h"
 #include "geminput.h"
 #include "gemmint.h"
+#include "gemlayer.h"
 #include "string.h"
 
 #define COOKIE_MINT     0x4d694e54L     /* 'MiNT' */
@@ -65,6 +66,7 @@
 
 UWORD gl_mint;                  /* MiNT version, or 0 */
 BOOL  gl_sprint;                /* the kernel is SpriNT, with spr_sleep() */
+BOOL  gl_threads;               /* ... and has threads */
 BOOL  mint_late;                /* mint_reap() had to leave a dead process for later */
 WORD  gl_poolfirst;             /* index of the first pool AESPD (= totpds without MiNT) */
 
@@ -201,6 +203,25 @@ static __inline__ WORD Pgetpid(void)
          : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
         );
     return (WORD)retval;
+}
+
+/*
+ * SpriNT, 0x1fb: the number of the calling thread, that of the process if it is the
+ * first one or the only one; an older SpriNT does not have it (EINVFN)
+ */
+static __inline__ LONG spr_thread_self(void)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.w  #0x1fb,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #2,sp"
+         : "=r"(retval)
+         :
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
 }
 
 static __inline__ WORD Pgetppid(void)
@@ -437,6 +458,7 @@ void mint_init(void)
         LONG where = spr_resched();     /* an older one does not have it */
 
         gl_sprint = TRUE;
+        gl_threads = spr_thread_self() > 0;
         resched = (where > 0) ? (volatile WORD *)where : NULL;
     }
 }
@@ -543,9 +565,24 @@ static void relock(WORD depth)
 }
 
 
-WORD mint_getpid(void)
+/* the MiNT process that calls, whichever thread of it: what it opens is the program's */
+WORD mint_getprog(void)
 {
     return gl_mint ? Pgetpid() : -1;
+}
+
+
+/*
+ * who calls: the MiNT process.  Another thread of a program is a program of
+ * its own here: the first one may be waiting in evnt_multi(), and gets an
+ * appl_write() from it.
+ */
+WORD mint_getpid(void)
+{
+    if (!gl_mint)
+        return -1;
+
+    return gl_threads ? (WORD)spr_thread_self() : Pgetpid();
 }
 
 
@@ -848,10 +885,12 @@ WORD mint_trap_enter(WORD opcode, AESPB *pb)
 {
     WORD pid, i;
     AESPD *p = NULL;
+    BOOL thread;
 
     aes_lock();
 
-    pid = Pgetpid();
+    pid = mint_getpid();
+    thread = gl_threads && (pid != Pgetpid());
     if (pid == carrier)
         p = carrier_cur;
     else if (pid == sm_pid)
@@ -867,7 +906,7 @@ WORD mint_trap_enter(WORD opcode, AESPB *pb)
             }
         }
 
-        if (!p && (carrier_parent >= 0) && (Pgetppid() == carrier_parent))
+        if (!p && !thread && (carrier_parent >= 0) && (Pgetppid() == carrier_parent))
         {
             /* the program the AES is running: it becomes the carrier */
             carrier = pid;
@@ -889,9 +928,9 @@ WORD mint_trap_enter(WORD opcode, AESPB *pb)
                 ws = ws_caller();
 #endif
             }
-            if (p)
+            if (p && !thread)
                 mint_name(p, pid);
-            else
+            else if (!p)
             {
                 pb->intout[0] = (opcode == 200 && pb->control[0] == 10) ? -1 : 0;
                 aes_unlock();
@@ -921,7 +960,8 @@ void mint_trap_exit(void)
         sm_cur = p;
     else if (p->p_pid < gl_poolfirst)
         carrier_cur = p;
-    else if (!(p->p_flags & (AP_OPEN | AP_ACC)))
+    else if (!(p->p_flags & (AP_OPEN | AP_ACC))
+          && !(gl_threads && wind_spb.sy_tas && (wind_spb.sy_owner == p)))
     {
         /*
          * a pool AESPD after appl_exit() (or a call before appl_init()):
@@ -1056,6 +1096,7 @@ BOOL mint_reap(void)
         pool_check();
 #if CONF_WITH_WORKSPACES
         ws_ended(ws_of(p));
+        ws_again();
 #endif
         done = TRUE;
     }
@@ -1259,6 +1300,10 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
 
     if (pid <= 0)
         return 0;
+#if CONF_WITH_WORKSPACES
+    lay_fine((WORD)pid, !rlr->p_coarse);
+    rlr->p_coarse = 0;
+#endif
 
     /* the program cannot call the AES yet: we hold the lock */
     p = pool_alloc((WORD)pid);

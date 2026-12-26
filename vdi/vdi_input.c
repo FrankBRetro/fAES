@@ -98,7 +98,7 @@ void vdi_v_string(Vwk * vwk)
     } else {                    /* Sample mode */
 
         i = 0;
-        while ((gchr_key() != 0) && (i < j))
+        while ((i < j) && (gchr_key() != 0))    /* not one too many: that key would be lost */
             INTOUT[i++] = TERM_CH & mask;
         CONTRL[4] = i;
     }

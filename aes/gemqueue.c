@@ -164,6 +164,9 @@ BOOL aq_post(AESPD *p, WORD *msg)
 
     if ((msg[0] == WM_REDRAW) && merge_redraw(p, msg))
         return TRUE;
+    /* a slider is moved: one of these is enough, it asks for the value then */
+    if ((msg[0] == MS_THEME) && (p->p_qindex >= 16) && (*(WORD *)(p->p_qaddr + p->p_qindex - 16) == MS_THEME))
+        return TRUE;
     if (16 > (QUEUE_SIZE - p->p_qindex))
         return FALSE;
 

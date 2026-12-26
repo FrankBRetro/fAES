@@ -29,6 +29,7 @@
 #include "gemevlib.h"
 #include "gemwmlib.h"
 #include "gemmnlib.h"
+#include "gemlayer.h"
 #include "geminit.h"
 #include "gemgsxif.h"
 #include "gemgrlib.h"
@@ -188,6 +189,7 @@ static void hctl_icon(WORD wh)
     ox = t.g_x;
     oy = t.g_y;
     r_set(&f, 0, gl_hbox, gl_rscreen.g_w + t.g_w - gl_wbox - 6, MAX_COORDINATE);
+    gr_grab();
     gr_dragbox(t.g_w, t.g_h, ox, oy, &f, &t.g_x, &t.g_y);
 
     ox -= t.g_x;
@@ -228,6 +230,78 @@ static BOOL twice(WORD wh, WORD obj)
 }
 
 
+#if CONF_WITH_WORKSPACES
+/*
+ * SpriNTtoMac: not an outline but the window itself goes with the mouse.  It costs its
+ * program nothing, and all of them go on working.
+ */
+static void drag_window(WORD wh, WORD w, WORD h, GRECT *limits, WORD *px, WORD *py)
+{
+    WORD offx = dn_xrat - *px, offy = dn_yrat - *py;
+    BOOL down;
+    GRECT t;
+
+    r_set(&t, *px, *py, w, h);
+    do
+    {
+        down = button & 0x0001;         /* it may be up already: then where it came up */
+        t.g_x = (down ? xrat : pr_xrat) - offx;
+        t.g_y = (down ? yrat : pr_yrat) - offy;
+        rc_constrain(limits, &t);
+        lay_move(wh, t.g_x, t.g_y, FALSE);
+        if (down)
+            ct_wait();
+    } while (down);
+    lay_move(wh, t.g_x, t.g_y, TRUE);
+    *px = t.g_x;
+    *py = t.g_y;
+}
+
+
+/*
+ * The same for a slider: its program is told all the time where it is, whenever it has
+ * done what it was told before, and moves the slider itself with wind_set().  Returns
+ * the last value if it still has to be told, else -1.
+ */
+static WORD drag_slider(WORD wh, WORD slider, WORD message)
+{
+    AESPD *owner = gl_win[wh].w_owner;
+    BOOL isvert = (message == WM_VSLID), adjust, down;
+    WORD offx, offy, value, told;
+    GRECT c, t;
+
+    adjust = gr_slidewhere(gl_awind, slider - 1, slider, &c, &t);
+    offx = dn_xrat - t.g_x;
+    offy = dn_yrat - t.g_y;
+    told = gr_slidevalue(&c, &t, adjust, isvert);
+
+    wm_update(END_UPDATE);              /* as for the arrows: give up the screen */
+    do
+    {
+        down = button & 0x0001;
+        t.g_x = (down ? xrat : pr_xrat) - offx;
+        t.g_y = (down ? yrat : pr_yrat) - offy;
+        rc_constrain(&c, &t);
+        value = gr_slidevalue(&c, &t, adjust, isvert);
+        if (!(gl_win[wh].w_flags & VF_ISOPEN) || (gl_win[wh].w_owner != owner))
+        {
+            value = told;               /* it has gone */
+            break;
+        }
+        if ((value != told) && (owner->p_stat & WAITIN))
+        {
+            ap_sendmsg(appl_msg, message, owner, wh, value, 0, 0, 0);
+            told = value;
+        }
+        if (down)
+            ct_wait();
+    } while (down);
+    wm_update(BEG_UPDATE);
+
+    return (value == told) ? -1 : value;
+}
+#endif
+
 static void hctl_window(WORD w_handle, WORD mx, WORD my)
 {
     GRECT   t, f;
@@ -238,6 +312,9 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
     WORD    kind;
     WORD    cpt, message;
     WORD    gadget, normal, selected;
+#if CONF_WITH_3D_OBJECTS
+    BOOL    opaque = FALSE;
+#endif
 #if !CONF_WITH_3D_OBJECTS
     BOOL    need_normal = FALSE;
 #endif
@@ -345,6 +422,11 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
         if (kind & MOVER)
         {
 #if CONF_WITH_3D_OBJECTS
+#if CONF_WITH_WORKSPACES
+            if (gl_layers && gl_setting[AIS_OPAQUE])
+                opaque = TRUE;          /* it would be drawn where it was */
+            else
+#endif
             ob_change(gl_awind, gadget, selected, TRUE);
             /* prevent the mover gadget from being moved completely offscreen */
             r_set(&f, 0, gl_hbox, gl_rscreen.g_w+w-gl_wbox-6-2*ADJ3DSTD, MAX_COORDINATE);
@@ -354,7 +436,15 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
 #endif
             wm = x;
             hm = y;
-            gr_dragbox(w, h, x, y, &f, &x, &y);
+#if CONF_WITH_WORKSPACES
+            if (gl_layers && gl_setting[AIS_OPAQUE])
+                drag_window(w_handle, w, h, &f, &x, &y);
+            else
+#endif
+            {
+                gr_grab();
+                gr_dragbox(w, h, x, y, &f, &x, &y);
+            }
             message = WM_MOVED;
             if (gl_mint && (x == wm) && (y == hm))      /* it has not */
             {
@@ -433,6 +523,15 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
         break;
     case W_HELEV:
     case W_VELEV:
+#if CONF_WITH_WORKSPACES
+        if (gl_layers && gl_setting[AIS_OPAQUE])
+        {
+            message = (cpt == W_HELEV) ? WM_HSLID : WM_VSLID;
+            x = drag_slider(w_handle, cpt, message);
+            ct_msgup((x < 0) ? 0 : message, pwin->w_owner, w_handle, x, 0, 0, 0);
+            return;
+        }
+#endif
 #if CONF_WITH_3D_OBJECTS
         ob_change(gl_awind, gadget, selected, TRUE);
 #endif
@@ -447,6 +546,8 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
 
 #if !CONF_WITH_3D_OBJECTS
     if (need_normal)
+#else
+    if (!opaque)
 #endif
         ob_change(gl_awind, gadget, normal, TRUE);
 
@@ -502,7 +603,7 @@ static void app_action(WORD what, AESPD *p)
             app_front(q);
         break;
     case APM_OTHERS:
-        for (wh = 1; wh < NUM_WIN; wh++)
+        for (wh = 1; wh < gl_nwin; wh++)
         {
             q = gl_win[wh].w_owner;
             if ((gl_win[wh].w_flags & VF_ISOPEN) && q && (q != p) && !fm_waits(q))
@@ -511,7 +612,7 @@ static void app_action(WORD what, AESPD *p)
         app_front(p);
         break;
     case APM_ALL:
-        for (wh = 1; wh < NUM_WIN; wh++)
+        for (wh = 1; wh < gl_nwin; wh++)
             if ((gl_win[wh].w_flags & VF_HIDDEN) && (gl_win[wh].w_owner != p))
                 wm_showapp(gl_win[wh].w_owner);
         app_front(p);
@@ -521,12 +622,24 @@ static void app_action(WORD what, AESPD *p)
         break;
     }
 }
+
+
+/* "Quit" in the menu bar that we have made for a program without one */
+static void app_quit(AESPD *p)
+{
+    WORD wh = wm_highest(p);
+
+    if (p->p_flags & AP_APTERM)
+        aq_term(p, AP_TERM);
+    else if (wh != NIL)                 /* most of them end with their window */
+        ct_msgup(WM_CLOSED, p, wh, 0, 0, 0, 0);
+}
 #endif
 
 
 #if CONF_WITH_WORKSPACES
 /* show the workspace of program p, and p there if no dialog is in the way */
-static void go_there(AESPD *p)
+static void go_there(AESPD *p, WORD window)
 {
     WSPACE *w = ws_of(p), *mine = ws;
     WORD msg[8], wh;
@@ -541,7 +654,7 @@ static void go_there(AESPD *p)
         mn_switchto(p);
         fm_front(p, FALSE);
     }
-    wh = wm_highest(p);
+    wh = (window == NIL) ? wm_highest(p) : window;
     ws_use(mine);
 
     if (wh != NIL)
@@ -558,7 +671,7 @@ static void go_there(AESPD *p)
 
 #if CONF_WITH_WORKSPACES
 /* what was chosen in the menu for workspaces */
-static void ws_chosen(WSPICK *pick)
+void ws_chosen(WSPICK *pick)
 {
     WSPACE *w = ws_nth(pick->num);
     AESPD *p;
@@ -571,9 +684,47 @@ static void ws_chosen(WSPICK *pick)
     {
     case WSM_SHOW:
         if (pick->app && w && (ws_of(pick->app) == w))
-            go_there(pick->app);
+            go_there(pick->app, NIL);
         else if (w)
             ws_show(w);
+        break;
+    case WSM_ALLWIN:
+    case WSM_ITSWIN:
+    case WSM_ALLWS:
+        {
+            WSPACE *back = ws;
+            WORD window;
+
+            if (ws->ws_small)       /* the picture is that of the large one */
+                ws_show(ws_nth(ws->ws_small));
+            if (!lay_spread(pick->op == WSM_ALLWS, (pick->op == WSM_ITSWIN) ? pick->app : NULL, &w, &p, &window))
+                ws_show(back);
+            else if (p)
+                go_there(p, window);
+            else
+                ws_show(w);
+        }
+        break;
+    case WSM_SMALL:
+        if (w)
+        {
+            lay_small(w, 2);
+            if (lay_small(w, 3))    /* large: then one wants to see it */
+                ws_show(w);
+        }
+        break;
+    case WSM_HIDE:
+        app_action(APM_HIDE, pick->app);
+        break;
+    case WSM_OTHERS:
+        app_action(APM_OTHERS, pick->app);
+        break;
+    case WSM_HIDEALL:                   /* what the desktop has stays */
+        if (ws_desktop(ws))
+            app_action(APM_OTHERS, ws_desktop(ws));
+        break;
+    case WSM_SHOWALL:
+        app_action(APM_ALL, pick->app);
         break;
     case WSM_LAYERS:
         ws_write(WSO_LAYERS, (ws->ws_num << 8) | !ws->ws_layers, NULL, NULL);
@@ -636,6 +787,8 @@ again:
     }
     if (ws->ws_mcycle.g_w && inside(xrat, yrat, &ws->ws_mcycle))
         return;                     /* the mouse is on the gadget: see ws_button() */
+    if (mn_onplace(xrat, yrat))
+        return;                     /* that has its own program */
 #endif
     if ( gl_mntree )
     {
@@ -668,7 +821,7 @@ again:
 #if CONF_WITH_WORKSPACES
                     if (owner && (ws_of(owner) != ws))
                     {
-                        go_there(owner);
+                        go_there(owner, NIL);
                         return;
                     }
 #endif
@@ -691,7 +844,7 @@ again:
                     if ((owner->p_ws != mine) && !(owner->p_flags & AP_FOLLOW))
                     {
                         do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
-                        go_there(owner);
+                        go_there(owner, NIL);
                         return;
                     }
                 }
@@ -719,6 +872,14 @@ again:
                     fm_front(owner, TRUE);
                     return;
                 }
+#if CONF_WITH_WORKSPACES
+                if (gl_mntree == ws->ws_bar)
+                {
+                    do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
+                    app_quit(owner);
+                    return;
+                }
+#endif
                 mesag = MN_SELECTED;
 #if CONF_WITH_MENU_EXTENSION
                 treehi = HIWORD(tree);
@@ -820,6 +981,7 @@ void ctlmgr(void)
     WORD    rets[6];
     WORD    wh;
     WORD    msgbuf[8];
+    MOBLK   leave;
 
     /*
      * set defaults for multi wait
@@ -841,15 +1003,26 @@ void ctlmgr(void)
 #endif
         if (gl_mntree)                  /* only wait on bar when there  */
             ev_which |= MU_M1;          /* is a menu                    */
+#if CONF_WITH_WORKSPACES
+        /* on a small program's place: the menus have to wait until the mouse leaves that */
+        if (gl_mntree && mn_onplace(xrat, yrat))
+        {
+            ev_which = (ev_which & ~MU_M1) | MU_M2;
+            leave.m_out = TRUE;
+            rc_copy(&ws->ws_mplaces, &leave.m_gr);
+        }
+#endif
 
 #if CONF_WITH_MENU_EXTENSION
-        ev_which = ev_multi(ev_which, &gl_ctwait, &gl_ctwait, NULL,
+        ev_which = ev_multi(ev_which, &gl_ctwait, &leave, NULL,
                                 0x0L, 0x0001ff01L, msgbuf, rets);
 #else
-        ev_which = ev_multi(ev_which, &gl_ctwait, &gl_ctwait,
+        ev_which = ev_multi(ev_which, &gl_ctwait, &leave,
                                 0x0L, 0x0001ff01L, msgbuf, rets);
 #endif
 
+        if (ev_which == MU_M2)
+            continue;
         wm_update(BEG_UPDATE);          /* take the screen */
         /*
          * button down over area ctrl mgr owns.  find out which
@@ -857,6 +1030,15 @@ void ctlmgr(void)
          */
         if (ev_which & MU_BUTTON)
         {
+            /*
+             * a program was busy, and the mouse may have gone on since: what
+             * counts is where the click was
+             */
+            if (gl_mint)
+            {
+                rets[0] = dn_xrat;
+                rets[1] = dn_yrat;
+            }
             wh = wm_find(rets[0], rets[1]);
             if (wh > 0)
                 hctl_window( wh, rets[0], rets[1] );

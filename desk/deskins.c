@@ -46,9 +46,11 @@
 #include "deskins.h"
 #include "desksupp.h"
 #include "deskrez.h"
+#include "deskwall.h"
 #include "gsxdefs.h"
 #include "aesdefs.h"
 #include "biosdefs.h"
+#include "has.h"
 
 
 /*
@@ -452,19 +454,26 @@ static WORD get_funkey(OBJECT *tree,ANODE *pa,BOOL installed)
 #if CONF_DESK_STANDALONE
 /*
  * With workspaces the dialog has one more line, for where a program runs:
- * here; in TOS mode, that is in a workspace of its own in one of the ST's
+ * here, that is on the screen that the desktop is on, as it is; in TOS mode, that is in a workspace of its own in one of the ST's
  * resolutions, for programs that want the screen for themselves; or in an
  * Atari of its own, for those that want the whole machine; or in a workspace with
  * a name, which all programs with the same name there share.  The line is not
  * in the resource, as it makes no sense without our AES and SpriNT.
  */
-#define APTOSMODE   28      /* the text, the box, and the five buttons */
+#define APTOSMODE   28      /* the text, the box, and the six buttons */
 #define APTOSOFF    30
 #define APSPACE     31      /* another workspace: space_dialog() */
 #define APTOSLOW    32
 #define APTOSMED    33
-#define APATARI     34
-#define APTOSOBJS   35
+#define APTOSHIGH   34      /* only if there are two lines for the buttons */
+#define APATARI     35
+#define APFINE      36      /* SpriNTtoMac: the text, the box, and two buttons */
+#define APFINEYES   38
+#define APFINENO    39
+#define APSHOWN     40      /* the same: full screen, or in a window on this one */
+#define APFULL      42
+#define APWINDOW    43
+#define APTOSOBJS   44
 
 static OBJECT app_tree[APTOSOBJS];
 
@@ -574,10 +583,28 @@ static BOOL space_dialog(void)
 }
 
 
+/*
+ * In a window or not: only for a screen of its own.  Finer text: only where windows are layers,
+ * not on one of the ST's screens
+ */
+static void app_shown(OBJECT *tree)
+{
+    WORD i, state = (tree[APTOSOFF].ob_state | tree[APATARI].ob_state) & SELECTED ? DISABLED : NORMAL;
+
+    for (i = APFULL; i <= APWINDOW; i++)
+        tree[i].ob_state = (tree[i].ob_state & ~DISABLED) | state;
+    state = (tree[APTOSOFF].ob_state | tree[APSPACE].ob_state) & SELECTED ? NORMAL : DISABLED;
+    for (i = APFINEYES; i <= APFINENO; i++)
+        tree[i].ob_state = (tree[i].ob_state & ~DISABLED) | state;
+}
+
+
 static OBJECT *app_dialog(void)
 {
     OBJECT *tree = desk_rs_trees[ADINSAPP];
-    WORD i, hc, wc, mine;
+    WORD i, n, hc, wc, mine;
+    UWORD flags;
+    BOOL two;
 
     if (!has_workspaces(&mine))
         return tree;
@@ -595,15 +622,57 @@ static OBJECT *app_dialog(void)
 
     tree[APCANCEL].ob_flags &= ~LASTOB;
     i = tree[APPMFULL-1].ob_y + hc + hc / 2;
+    two = has_videl && (G.g_desk.g_h >= 380);
+    flags = tree[APPMFULL].ob_flags | (wall_can() ? TOUCHEXIT : 0);
     app_object(APTOSMODE, ROOT, G_STRING, NONE, (LONG)_("Runs in:"), tree[APPMFULL-2].ob_x, i, 9 * wc, hc);
     app_object(APTOSMODE+1, ROOT, G_IBOX, NONE, tree[APPMFULL-1].ob_spec,
-                tree[APPMFULL-1].ob_x + tree[APPMFULL-1].ob_width - 30 * wc, i, 30 * wc, hc);
-    app_object(APTOSOFF, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Here"), 0, 0, 5 * wc, hc);
-    app_object(APSPACE, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags | EXIT, (LONG)_("Named"), 5 * wc + wc / 2, 0, 7 * wc, hc);
-    app_object(APTOSLOW, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Low"), 13 * wc + wc / 4, 0, 4 * wc, hc);
-    app_object(APTOSMED, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Med"), 17 * wc + wc / 2 + wc / 4, 0, 4 * wc, hc);
-    app_object(APATARI, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Hatari"), 22 * wc + wc / 4, 0, 7 * wc + wc / 2 + wc / 4, hc);
-    tree[APATARI].ob_flags |= LASTOB;
+                tree[APPMFULL-1].ob_x + tree[APPMFULL-1].ob_width - 30 * wc, i, 30 * wc, two ? 2 * hc + hc / 2 : hc);
+    if (two)
+    {
+        /* the first line: as things are; the second one: a screen of its own */
+        WORD y = hc + hc / 2;
+
+        app_object(APTOSOFF, APTOSMODE+1, G_BUTTON, flags, (LONG)_("This workspace"), 4 * wc + wc / 2, 0, 16 * wc, hc);
+        app_object(APSPACE, APTOSMODE+1, G_BUTTON, flags | EXIT, (LONG)_("Other..."), 20 * wc + wc / 2, y, 9 * wc + wc / 2, hc);
+        app_object(APTOSLOW, APTOSMODE+1, G_BUTTON, flags, (LONG)_("ST Low"), 0, y, 7 * wc + wc / 2, hc);
+        app_object(APTOSMED, APTOSMODE+1, G_BUTTON, flags, (LONG)_("Medium"), 8 * wc, y, 6 * wc + wc / 2, hc);
+        app_object(APTOSHIGH, APTOSMODE+1, G_BUTTON, flags, (LONG)_("High"), 15 * wc, y, 5 * wc, hc);
+        app_object(APATARI, APTOSMODE+1, G_BUTTON, flags, (LONG)_("Hatari"), 22 * wc, 0, 8 * wc, hc);
+        for (n = APINSTAL; n <= APCANCEL; n++)
+            tree[n].ob_y += y;
+        tree[ROOT].ob_height += y;
+        i += y;
+    }
+    else
+    {
+        app_object(APTOSOFF, APTOSMODE+1, G_BUTTON, flags, (LONG)_("Here"), 0, 0, 5 * wc, hc);
+        app_object(APSPACE, APTOSMODE+1, G_BUTTON, flags | EXIT, (LONG)_("Named"), 5 * wc + wc / 2, 0, 7 * wc, hc);
+        app_object(APTOSLOW, APTOSMODE+1, G_BUTTON, flags, (LONG)_("Low"), 13 * wc + wc / 4, 0, 4 * wc, hc);
+        app_object(APTOSMED, APTOSMODE+1, G_BUTTON, flags, (LONG)_("Med"), 17 * wc + wc / 2 + wc / 4, 0, 4 * wc, hc);
+        app_object(APTOSHIGH, APTOSMODE+1, G_BUTTON, flags | HIDETREE, (LONG)"", 0, 0, 1, hc);
+        app_object(APATARI, APTOSMODE+1, G_BUTTON, flags, (LONG)_("Hatari"), 22 * wc + wc / 4, 0, 7 * wc + wc / 2 + wc / 4, hc);
+    }
+    if (wall_can())                 /* SpriNTtoMac: its screens have the room */
+    {
+        i += hc + hc / 2;
+        app_object(APFINE, ROOT, G_STRING, NONE, (LONG)_("Fine text:"), tree[APPMFULL-2].ob_x, i, 10 * wc, hc);
+        app_object(APFINE+1, ROOT, G_IBOX, NONE, tree[APPMFULL-1].ob_spec,
+                    tree[APPMFULL-1].ob_x + tree[APPMFULL-1].ob_width - 13 * wc, i, 13 * wc, hc);
+        app_object(APFINEYES, APFINE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Yes"), 0, 0, 6 * wc, hc);
+        app_object(APFINENO, APFINE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("No"), 7 * wc, 0, 6 * wc, hc);
+        i += hc + hc / 2;
+        app_object(APSHOWN, ROOT, G_STRING, NONE, (LONG)_("That opens as:"), tree[APPMFULL-2].ob_x, i, 16 * wc, hc);
+        app_object(APSHOWN+1, ROOT, G_IBOX, NONE, tree[APPMFULL-1].ob_spec,
+                    tree[APPMFULL-1].ob_x + tree[APPMFULL-1].ob_width - 25 * wc, i, 25 * wc, hc);
+        app_object(APFULL, APSHOWN+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Full screen"), 0, 0, 13 * wc, hc);
+        app_object(APWINDOW, APSHOWN+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Window"), 14 * wc, 0, 11 * wc, hc);
+        tree[APWINDOW].ob_flags |= LASTOB;
+        for (i = APINSTAL; i <= APCANCEL; i++)
+            tree[i].ob_y += 2 * (hc + hc / 2);
+        tree[ROOT].ob_height += 2 * (hc + hc / 2);
+    }
+    else
+        tree[APATARI].ob_flags |= LASTOB;
 
     return tree;
 }
@@ -627,6 +696,11 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
 #endif
     WORD change = 0;    /* -ve means cancel, 0 means no change, +ve means change */
     char name[LEN_ZFNAME];
+#if CONF_DESK_STANDALONE
+    char olddata[8];
+
+    strlcpy(olddata, installed ? pa->a_pdata : "", sizeof(olddata));
+#endif
 
     /*
      * deselect all objects
@@ -694,7 +768,8 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
             space_mode = 0;
             space_how = (gl_nplanes > 8) ? SP_DESKTOP : 0;
         }
-        field = (pa->a_flags & AF_SPACE) ? APSPACE : (pa->a_flags & AF_TOSLOW) ? APTOSLOW : (pa->a_flags & AF_TOSMED) ? APTOSMED :
+        field = (pa->a_flags & AF_SPACE) ? APSPACE : ((pa->a_flags & AF_TOSHIGH) == AF_TOSHIGH) ? APTOSHIGH :
+                (pa->a_flags & AF_TOSLOW) ? APTOSLOW : (pa->a_flags & AF_TOSMED) ? APTOSMED :
                 (pa->a_flags & AF_ATARI) ? APATARI : APTOSOFF;
         if (atari_program())
             tree[APATARI].ob_state &= ~DISABLED;
@@ -702,6 +777,11 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
             tree[APATARI].ob_state |= DISABLED;
         tree[field].ob_state |= SELECTED;
         where = field;
+        tree[APFINEYES].ob_state = tree[APFINENO].ob_state = NORMAL;    /* also if they are not shown */
+        tree[(pa->a_flags & AF_COARSE) ? APFINENO : APFINEYES].ob_state |= SELECTED;
+        tree[APFULL].ob_state = tree[APWINDOW].ob_state = NORMAL;
+        tree[(pa->a_flags & AF_SMALL) ? APWINDOW : APFULL].ob_state |= SELECTED;
+        app_shown(tree);
     }
 #endif
 
@@ -719,10 +799,24 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
             end_dialog(tree);
             if (space_dialog())
                 where = APSPACE;
-            for (field = APTOSOFF; field < APTOSOBJS; field++)
+            for (field = APTOSOFF; field <= APATARI; field++)
                 tree[field].ob_state &= ~SELECTED;
             tree[where].ob_state |= SELECTED;
+            app_shown(tree);
             start_dialog(tree);
+            exitobj = -1;
+            break;
+        case APTOSOFF:
+        case APTOSLOW:
+        case APTOSMED:
+        case APTOSHIGH:
+        case APATARI:
+            if (tree != app_tree)
+                break;
+            where = exitobj & 0x7fff;
+            app_shown(tree);
+            draw_fld(tree, APFINE+1);
+            draw_fld(tree, APSHOWN+1);
             exitobj = -1;
             break;
 #endif
@@ -750,7 +844,7 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
 
 #if CONF_DESK_STANDALONE
             if (tree != app_tree)       /* it cannot be changed now */
-                pa->a_flags &= AF_TOSLOW|AF_TOSMED|AF_ATARI|AF_SPACE;
+                pa->a_flags &= AF_TOSLOW|AF_TOSMED|AF_ATARI|AF_SPACE|AF_COARSE|AF_SMALL;
             else
             {
                 pa->a_flags = 0;
@@ -758,8 +852,14 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
                     pa->a_flags |= AF_TOSLOW;
                 if (tree[APTOSMED].ob_state & SELECTED)
                     pa->a_flags |= AF_TOSMED;
+                if (tree[APTOSHIGH].ob_state & SELECTED)
+                    pa->a_flags |= AF_TOSHIGH;
                 if (tree[APATARI].ob_state & SELECTED)
                     pa->a_flags |= AF_ATARI;
+                if (tree[APFINENO].ob_state & SELECTED)
+                    pa->a_flags |= AF_COARSE;
+                if (tree[APWINDOW].ob_state & SELECTED)
+                    pa->a_flags |= AF_SMALL;
             }
 #else
             pa->a_flags = 0;
@@ -821,11 +921,17 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
             pa->a_dicon = IG_DOCU;
             pa->a_xspot = 0;
             pa->a_yspot = 0;
+#if CONF_DESK_STANDALONE
+            desk_installed(pa, installed ? olddata : pa->a_pdata, FALSE);
+#endif
             change = 1;
             break;
         case APREMOVE:      /* remove an application */
             if (!installed)     /* mustn't remove default ANODE for app type */
                 break;
+#if CONF_DESK_STANDALONE
+            desk_installed(pa, olddata, TRUE);
+#endif
             app_free(pa);
             change = 1;
             break;

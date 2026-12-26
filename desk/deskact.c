@@ -487,7 +487,12 @@ void act_allchg(WORD wh, WORD root, WORD ex_obj, GRECT *pt, GRECT *pc,
 
     /* clearing selections: do all FNODEs, not just the visible ones */
     if (!set)
-        pn_clear(win_find(wh));
+    {
+        WNODE *pw = win_find(wh);
+
+        if (pw)
+            pn_clear(pw);
+    }
 
     offx = tree[root].ob_x;
     offy = tree[root].ob_y;

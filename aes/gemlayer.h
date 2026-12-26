@@ -20,6 +20,7 @@
 #define gl_layers   (ws->ws_layers)
 
 void lay_init(void);            /* a workspace begins, or has another resolution */
+BOOL lay_room(void);            /* call it early, from a process that stays */
 BOOL lay_can(void);             /* could it be so here? */
 void lay_end(LONG base);        /* it is gone */
 void lay_sync(void);            /* the windows or their order have changed */
@@ -27,10 +28,17 @@ WORD lay_aim(WORD id);          /* we draw there now; returns what it was */
 void lay_walk(WORD id);         /* the program will draw there */
 BOOL lay_glasses(WORD wh, const WORD *list, WORD count);     /* WF_GLASSES */
 void lay_over(GRECT *pt, BOOL open);    /* a menu or an alert */
+void lay_fine(WORD pid, BOOL on);       /* may that program have text finer than the pixels? */
 void lay_hold(BOOL on);         /* the program has the screen */
+void lay_move(WORD wh, WORD x, WORD y, BOOL last);       /* a window is dragged */
+void lay_fly(WORD wh, BOOL back);       /* it is hidden with its program, or shown again */
 BOOL lay_drag(WSPACE *w);       /* the screen goes with the mouse; w is behind it */
 void lay_nodrag(void);
-BOOL lay_behind(void);          /* the mouse is on the one behind */
+LONG lay_robot(WORD what, LONG a, LONG b, LONG ms);     /* the mouse for scripts */
+LONG lay_caption(const char *text);             /* over all of the picture; 2: the user is tired of it */
+LONG lay_behind(void);
+BOOL lay_spread(BOOL spaces, AESPD *only, WSPACE **pw, AESPD **owner, WORD *window);
+BOOL lay_small(WSPACE *w, WORD front);          /* the mouse is on the one behind */
 
 #else
 
@@ -41,6 +49,8 @@ static __inline__ WORD lay_aim(WORD id) { return id; }
 #define lay_walk(id)
 #define lay_over(pt, open)
 #define lay_hold(on)
+#define lay_fine(pid, on)
+#define lay_fly(wh, back)
 #define lay_glasses(wh, list, count)    FALSE
 
 #endif

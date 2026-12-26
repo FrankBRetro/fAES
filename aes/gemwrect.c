@@ -44,7 +44,7 @@ void or_start(void)
     WORD i;
 
     rul = NULL;
-    for (i = 0; i < NUM_ORECT; i++)
+    for (i = 0; i < ORECTS(gl_nwin); i++)
     {
         ws->ws_olist[i].o_link = rul;
         rul = &ws->ws_olist[i];

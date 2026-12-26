@@ -92,13 +92,15 @@ typedef struct window
     WORD  w_nkind;
     WORD    w_hidden;       /* VF_HIDDEN: the order in which they were hidden */
     WORD  w_glass[4];           /* WF_GLASS */
+    WORD  w_tab[3];             /* WF_TAB */
+    WORD  w_tabtop;             /* ... whether it was the active one when SpriNTtoMac was told */
     OBJECT *w_tools;            /* tool bar, below the info line (WF_TOOLBAR) */
     GRECT w_lost;               /* MiNT mode: area whose redraw had no room in the queue */
     ORECT *w_rlist;             /* owner rectangle list */
     ORECT *w_rnext;             /* used for search first, search next */
 } WINDOW;
 
-#define NUM_ORECT (NUM_WIN * 10 + 48)   /* is this enough???    */
+#define ORECTS(windows) ((windows) * 10 + 48)   /* is this enough???    */
 
 #define WS_FULL 0
 #define WS_CURR 1
