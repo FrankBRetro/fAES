@@ -87,6 +87,12 @@
 #include "gemflag.h"
 #include "gemobjop.h"
 #include "macvid.h"
+#include "gemlayer.h"
+
+/* in the tree of a menu bar */
+#define THESCREEN       0
+#define THEDESK         3
+#define THEACTIVE       2
 
 #define MAX_WS          9           /* one digit in the Desk menu, one key */
 
@@ -127,6 +133,7 @@ static EVB *mgr_evb[MAX_WS];
 static BOOL want_open;              /* somebody waits for a new one */
 static WORD open_mode;              /* its resolution */
 static WORD opened;                 /* its number */
+static BOOL open_other;             /* WSO_OTHER */
 static BOOL want_clean;             /* there may be an empty one */
 
 
@@ -253,6 +260,12 @@ static void find_vex(void)
         set_sr(sr);
     }
     spr_vscreen(VS_VEX, vex_addr);
+}
+
+
+LONG ws_base(void)
+{
+    return (ws == &ws_first) ? V_BAS_AD : ws->ws_vs.vs_base;
 }
 
 
@@ -1011,8 +1024,8 @@ BOOL ws_show(WSPACE *w)
         if (old->ws_nhide == 0)
             vdi(HIDE_CUR, 0, 0);
     }
-    x = xrat;
-    y = yrat;
+    old->ws_leftx = x = xrat;
+    old->ws_lefty = y = yrat;
 
     ws_front = w;
     spr_vscreen(VS_FRONT, &w->ws_vs);
@@ -1021,8 +1034,16 @@ BOOL ws_show(WSPACE *w)
     {
         Vsync();                    /* not while the pointer is being drawn */
         set_mode(w->ws_vmode);
-        x = muls(x, gl_width) / old->ws_width;      /* the same place */
-        y = muls(y, gl_height) / old->ws_height;
+        if (old->ws_vs.vs_tos && !w->ws_vs.vs_tos && (w->ws_leftx || w->ws_lefty))
+        {
+            x = w->ws_leftx;        /* where it was: nobody has seen it since */
+            y = w->ws_lefty;
+        }
+        else                        /* the same place; not rounded down into the menu bar */
+        {
+            x = (muls(x, gl_width) + gl_width / 2) / old->ws_width;
+            y = (muls(y, gl_height) + gl_height / 2) / old->ws_height;
+        }
         gsx_setmousexy(x, y);
         xrat = x;
         yrat = y;
@@ -1091,6 +1112,37 @@ void ws_menudone(void)
 }
 
 
+/* the next one that SpriNTtoMac can show behind the one in front, or NULL */
+static WSPACE *ws_behind(void)
+{
+    WSPACE *w = ws_front;
+
+    if (!mac_mode(w->ws_vmode) || w->ws_vs.vs_tos)
+        return NULL;
+    do
+        w = w->ws_next ? w->ws_next : &ws_first;
+    while ((w != ws_front) && (!mac_mode(w->ws_vmode) || w->ws_vs.vs_tos));
+
+    return (w != ws_front) ? w : NULL;
+}
+
+
+/* TRUE if the mouse is in the menu bar, where there is no title, and no menu is down */
+static BOOL ws_onbar(void)
+{
+    WSPACE *w = ws_front;
+    WORD title;
+
+    if ((yrat >= w->ws_hbox) || w->ws_mndown)
+        return FALSE;
+    if (!w->ws_mntree)
+        return TRUE;
+    title = ob_find(w->ws_mntree, THEACTIVE, 1, xrat, yrat);
+
+    return (title == NIL) || (title == THEACTIVE);
+}
+
+
 /*
  * A mouse button, before anybody gets it: a click on the gadget in the corner
  * shows the next workspace.  While a dialog is open the menu's title does the
@@ -1102,8 +1154,27 @@ void ws_menudone(void)
 BOOL ws_button(WORD new)
 {
     static BOOL ours;
+    static BOOL held;               /* it moves the screen, or shows the one behind */
     WSPACE *w = ws_front;
     GRECT t;
+
+    /*
+     * SpriNTtoMac: the menu bar pulls the screen down, as on the Amiga.  The Mac
+     * does the rest until the button comes up.  A click on the one behind it
+     * brings that to the front.
+     */
+    if (held)
+    {
+        if (new == 0)
+            held = FALSE;
+        return TRUE;
+    }
+    if (new && !button && ws_first.ws_next && lay_behind())
+    {
+        held = TRUE;
+        ws_show(ws_behind());       /* ('button' does not know of this one) */
+        return TRUE;
+    }
 
     if (ours)
     {
@@ -1131,6 +1202,12 @@ BOOL ws_button(WORD new)
     want_next = FALSE;
     ours = inside(xrat, yrat, &w->ws_mcycle)
         || (w->ws_ocnt && w->ws_mtitle.g_w && inside(xrat, yrat, &w->ws_mtitle));
+    if (!ours && ws_first.ws_next && !inside(xrat, yrat, &w->ws_mtitle) && ws_onbar())
+    {
+        w = ws_behind();
+        held = w && lay_drag(w);
+        return held;
+    }
 
     return ours;
 }
@@ -1308,6 +1385,8 @@ static void free_one(WSPACE *w)
         direct = FALSE;
         ws_use(ws_front == w ? &ws_first : ws_front);
     }
+    lay_nodrag();
+    lay_end(w->ws_vs.vs_base);
     spr_vscreen(VS_FORGET, &w->ws_vs);
     if (!ws_first.ws_next)
     {
@@ -1543,6 +1622,8 @@ static WORD open_one(WORD mode)
     w->ws_mowner = w->ws_cowner = w->ws_ctlpd = p;
     w->ws_mouse = w->ws_prevmouse = *mouse_cursor[ARROW];
     rlr = p;                        /* who owns the desktop until there is one */
+    w->ws_said = open_other;
+    w->ws_nolayers = gl_setting[AIS_LAYERS] ? open_other : !open_other;
     wm_init();
     rlr = me;
 
@@ -1726,6 +1807,7 @@ static WORD ws_full(WORD mode)
         ws_use(mine);
         return 0;
     }
+    fq();                           /* repeats of the key that it was started with */
     spr_vscreen(VS_TAKE, &w->ws_vs);
 
     return n;
@@ -1850,6 +1932,8 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
     switch (op)
     {
     case WSO_OPEN:
+        open_other = (n & WSO_OTHER) != 0;
+        n &= ~WSO_OTHER;
         ret = n & WSO_TOS;
         if (ret && (!pcmd || !*pcmd))
             return 0;
@@ -1899,6 +1983,16 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         if ((n & 0xff) <= 1)
         {
             gl_setting[ret] = n & 0xff;
+            if (ret == AIS_LAYERS)
+                for (w = &ws_first; w; w = w->ws_next)
+                {
+                    if (w->ws_said || w->ws_vs.vs_tos)
+                        continue;
+                    ws_use(w);
+                    if (!wm_layers(gl_setting[AIS_LAYERS]))
+                        w->ws_nolayers = !gl_setting[AIS_LAYERS];
+                    ws_use(mine);
+                }
             if (ret == AIS_GADGETS)
                 for (w = &ws_first; w; w = w->ws_next)
                 {
@@ -1910,6 +2004,22 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
                 }
         }
         return 0x100 | gl_setting[ret];
+    case WSO_LAYERS:
+        w = (n >> 8) ? ws_nth(n >> 8) : ws;
+        if (!w || w->ws_vs.vs_tos)
+            return 0;
+        ws_use(w);
+        ret = lay_can();
+        if (ret && ((n & 0xff) <= 1))
+        {
+            ret = wm_layers(n & 1);
+            if (ret)
+                w->ws_said = TRUE;
+        }
+        if (ret)
+            ret = 0x100 | (w->ws_layers != 0);
+        ws_use(mine);
+        return ret;
     case WSO_FULL:
         if (n)
             return ws_full(n & ~(WSO_MODE|WSO_TOS));
@@ -1978,10 +2088,6 @@ typedef struct
 #define MAX_ARG         6
 #define LEN_ARG         64
 
-/* in the tree of a menu bar */
-#define THESCREEN       0
-#define THEDESK         3
-#define THEACTIVE       2
 
 static SPB script_spb;                  /* one command at a time */
 static char *res, *resend;              /* where the result is written */

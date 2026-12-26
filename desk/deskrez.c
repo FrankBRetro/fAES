@@ -91,6 +91,7 @@ static const WORD falconmode_from_button[] =        /*     VGA           RGB    
 
 /* the dialog is for a new workspace: it may have the resolution we have */
 static BOOL for_workspace;
+BOOL other_layers;                  /* the new one: not as the setting for all says */
 
 /*
  *  change_st_rez(): change desktop ST resolution
@@ -174,7 +175,7 @@ WORD oldres;
 enum
 {
     MR_ROOT, MR_TITLE, MR_SIZES, MR_SIZE, MR_BITS = MR_SIZE + MAC_SIZES, MR_16, MR_32,
-    MR_OTHER, MR_OK, MR_CANCEL, MR_OBJECTS
+    MR_LAYERS, MR_OTHER, MR_OK, MR_CANCEL, MR_OBJECTS
 };
 
 static void mac_object(OBJECT *tree, WORD i, WORD parent, UWORD type, UWORD flags, LONG spec,
@@ -209,7 +210,7 @@ static int change_mac_rez(WORD now, WORD *newmode)
     static const UWORD widths[] = MACVID_WIDTHS, heights[] = MACVID_HEIGHTS;
     static char text[MAC_SIZES][16];
     OBJECT tree[MR_OBJECTS];
-    WORD i, size, mode;
+    WORD i, size, mode, layers;
 
     mac_object(tree, MR_ROOT, NIL, G_BOX, FL3DBAK, 69888L, 0, 0, 44, 16);
     rsrc_obfix(tree, MR_ROOT);
@@ -232,7 +233,13 @@ static int change_mac_rez(WORD now, WORD *newmode)
     mac_object(tree, MR_16, MR_BITS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("65,536 colours"), 0, 0, 18, 1);
     mac_object(tree, MR_32, MR_BITS, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("16 million"), 0, 0, 18, 1);
     tree[MR_32].ob_y = gl_hchar + gl_hchar / 2;
-    mac_object(tree, MR_OTHER, MR_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK, (LONG)_("Falcon or ST..."), 24, 8, 18, 1);
+    mac_object(tree, MR_LAYERS, MR_ROOT, G_BUTTON, SELECTABLE|FL3DIND, (LONG)_("Windows as layers"), 24, 8, 18, 1);
+    layers = shel_write(SHW_WORKSPACE, WSO_SETTING, (AIS_LAYERS << 8) | 0xff, NULL, NULL);
+    if (!for_workspace || !layers)
+        tree[MR_LAYERS].ob_flags |= HIDETREE;
+    if (layers & 1)
+        tree[MR_LAYERS].ob_state |= SELECTED;
+    mac_object(tree, MR_OTHER, MR_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK, (LONG)_("Falcon or ST..."), 24, 10, 18, 1);
     mac_object(tree, MR_OK, MR_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK|DEFAULT, (LONG)_("OK"), 24, 13, 8, 1);
     mac_object(tree, MR_CANCEL, MR_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK|LASTOB, (LONG)_("Cancel"), 34, 13, 8, 1);
 
@@ -249,6 +256,7 @@ static int change_mac_rez(WORD now, WORD *newmode)
     size = inf_gindex(tree, MR_SIZE, MAC_SIZES);
     mode = MACVID_MODE | max(size, 0) * MACVID_SIZE
         | ((tree[MR_16].ob_state & SELECTED) ? VIDEL_TRUECOLOR : MACVID_32BPP);
+    other_layers = layers && (((tree[MR_LAYERS].ob_state & SELECTED) != 0) != (layers & 1));
     if ((mode == now) && !for_workspace)        /* no change */
         return -1;
     *newmode = mode;
@@ -473,6 +481,7 @@ WORD workspace_resolution(void)
 {
     WORD newres = 0, newmode = 0, ret;
 
+    other_layers = FALSE;
     if (has_tt_shifter && (Getrez() == TT_HIGH))
         return TT_HIGH;
     for_workspace = TRUE;

@@ -1079,7 +1079,7 @@ static void screen_blit16(LOCALVARS *vars)
 {
     UWORD *palette, *p, *q;
     UBYTE *src, *dst;
-    WORD fgcol, bgcol, h, w, skew, skew_start;
+    WORD fgcol, bgcol, h, w, skew, skew_start, room;
     UWORD src_mask, mask, skew_mask;
 
     /*
@@ -1133,6 +1133,15 @@ static void screen_blit16(LOCALVARS *vars)
     }
 
     /*
+     * the box of skewed text goes to the right on its way up, but
+     * do_clip() has only seen where it starts: so each line must know how
+     * many pixels there are up to the right edge
+     */
+    room = 0x7fff;
+    if (skew)
+        room = (CLIP ? min(XMAXCL, xres) : xres) - vars->DESTX + 1;
+
+    /*
      * set up source stuff
      */
     src = vars->sform;
@@ -1156,7 +1165,8 @@ static void screen_blit16(LOCALVARS *vars)
         op.dwrap = -v_lin_wr;
         op.planes = v_planes;
         op.mode = vars->WRT_MODE;
-        op.x1 = op.y1 = 0;
+        op.x1 = room;
+        op.y1 = 0;
         op.x2 = vars->width;
         op.y2 = vars->height;
         op.fg = mac_pixel(CUR_WORK->ext, vars->forecol);
@@ -1188,7 +1198,7 @@ static void screen_blit16(LOCALVARS *vars)
         {
             p = (UWORD *)src;
             q = (UWORD *)dst;
-            for (w = vars->width, mask = src_mask; w > 0; w--)
+            for (w = min(vars->width, room), mask = src_mask; w > 0; w--)
             {
                 *q++ = (*p & mask) ? fgcol : bgcol;
                 rorw1(mask);
@@ -1209,6 +1219,7 @@ static void screen_blit16(LOCALVARS *vars)
                     if (src_mask == 0x8000)
                         src++;
                     dst += sizeof(UWORD);
+                    room--;
                 }
             }
         }
@@ -1218,7 +1229,7 @@ static void screen_blit16(LOCALVARS *vars)
         {
             p = (UWORD *)src;
             q = (UWORD *)dst;
-            for (w = vars->width, mask = src_mask; w > 0; w--)
+            for (w = min(vars->width, room), mask = src_mask; w > 0; w--)
             {
                 if (*p & mask)
                     *q = fgcol;
@@ -1240,6 +1251,7 @@ static void screen_blit16(LOCALVARS *vars)
                     if (src_mask == 0x8000)
                         src++;
                     dst += sizeof(UWORD);
+                    room--;
                 }
             }
         }
@@ -1249,7 +1261,7 @@ static void screen_blit16(LOCALVARS *vars)
         {
             p = (UWORD *)src;
             q = (UWORD *)dst;
-            for (w = vars->width, mask = src_mask; w > 0; w--)
+            for (w = min(vars->width, room), mask = src_mask; w > 0; w--)
             {
                 if (*p & mask)
                     *q = ~*q;
@@ -1271,6 +1283,7 @@ static void screen_blit16(LOCALVARS *vars)
                     if (src_mask == 0x8000)
                         src++;
                     dst += sizeof(UWORD);
+                    room--;
                 }
             }
         }
@@ -1280,7 +1293,7 @@ static void screen_blit16(LOCALVARS *vars)
         {
             p = (UWORD *)src;
             q = (UWORD *)dst;
-            for (w = vars->width, mask = src_mask; w > 0; w--)
+            for (w = min(vars->width, room), mask = src_mask; w > 0; w--)
             {
                 /*
                  * behaviour here differs from TOS 4.04 - for further info,
@@ -1306,6 +1319,7 @@ static void screen_blit16(LOCALVARS *vars)
                     if (src_mask == 0x8000)
                         src++;
                     dst += sizeof(UWORD);
+                    room--;
                 }
             }
         }

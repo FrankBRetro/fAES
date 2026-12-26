@@ -447,15 +447,18 @@ static WORD get_funkey(OBJECT *tree,ANODE *pa,BOOL installed)
 
 #if CONF_DESK_STANDALONE
 /*
- * With workspaces the dialog has one more line, for TOS mode: programs that
- * want the machine for themselves get a workspace of their own.  The line is
- * not in the resource, as it makes no sense without our AES and SpriNT.
+ * With workspaces the dialog has one more line, for where a program runs:
+ * here; in TOS mode, that is in a workspace of its own in one of the ST's
+ * resolutions, for programs that want the screen for themselves; or in an
+ * Atari of its own, for those that want the whole machine.  The line is not
+ * in the resource, as it makes no sense without our AES and SpriNT.
  */
-#define APTOSMODE   28      /* the text, the box, and the three buttons */
+#define APTOSMODE   28      /* the text, the box, and the four buttons */
 #define APTOSOFF    30
 #define APTOSLOW    31
 #define APTOSMED    32
-#define APTOSOBJS   33
+#define APATARI     33
+#define APTOSOBJS   34
 
 static OBJECT app_tree[APTOSOBJS];
 
@@ -496,12 +499,14 @@ static OBJECT *app_dialog(void)
 
     tree[APCANCEL].ob_flags &= ~LASTOB;
     i = tree[APPMFULL-1].ob_y + hc + hc / 2;
-    app_object(APTOSMODE, ROOT, G_STRING, NONE, (LONG)_("TOS mode:"), tree[APPMFULL-2].ob_x, i, 9 * wc, hc);
-    app_object(APTOSMODE+1, ROOT, G_IBOX, NONE, tree[APPMFULL-1].ob_spec, tree[APPMFULL-1].ob_x, i, 22 * wc, hc);
-    app_object(APTOSOFF, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Off"), 0, 0, 5 * wc, hc);
-    app_object(APTOSLOW, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Low"), 6 * wc, 0, 5 * wc, hc);
-    app_object(APTOSMED, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Medium"), 12 * wc, 0, 10 * wc, hc);
-    tree[APTOSMED].ob_flags |= LASTOB;
+    app_object(APTOSMODE, ROOT, G_STRING, NONE, (LONG)_("Runs in:"), tree[APPMFULL-2].ob_x, i, 9 * wc, hc);
+    app_object(APTOSMODE+1, ROOT, G_IBOX, NONE, tree[APPMFULL-1].ob_spec,
+                tree[APPMFULL-1].ob_x + tree[APPMFULL-1].ob_width - 30 * wc, i, 30 * wc, hc);
+    app_object(APTOSOFF, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Here"), 0, 0, 6 * wc, hc);
+    app_object(APTOSLOW, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Low"), 7 * wc, 0, 5 * wc, hc);
+    app_object(APTOSMED, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Medium"), 13 * wc, 0, 8 * wc, hc);
+    app_object(APATARI, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Hatari"), 22 * wc, 0, 8 * wc, hc);
+    tree[APATARI].ob_flags |= LASTOB;
 
     return tree;
 }
@@ -572,7 +577,12 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
 #if CONF_DESK_STANDALONE
     if (tree == app_tree)
     {
-        field = (pa->a_flags & AF_TOSLOW) ? APTOSLOW : (pa->a_flags & AF_TOSMED) ? APTOSMED : APTOSOFF;
+        field = (pa->a_flags & AF_TOSLOW) ? APTOSLOW : (pa->a_flags & AF_TOSMED) ? APTOSMED :
+                (pa->a_flags & AF_ATARI) ? APATARI : APTOSOFF;
+        if (atari_program())
+            tree[APATARI].ob_state &= ~DISABLED;
+        else
+            tree[APATARI].ob_state |= DISABLED;
         tree[field].ob_state |= SELECTED;
     }
 #endif
@@ -608,7 +618,7 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
 
 #if CONF_DESK_STANDALONE
             if (tree != app_tree)       /* it cannot be changed now */
-                pa->a_flags &= AF_TOSLOW|AF_TOSMED;
+                pa->a_flags &= AF_TOSLOW|AF_TOSMED|AF_ATARI;
             else
             {
                 pa->a_flags = 0;
@@ -616,6 +626,8 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
                     pa->a_flags |= AF_TOSLOW;
                 if (tree[APTOSMED].ob_state & SELECTED)
                     pa->a_flags |= AF_TOSMED;
+                if (tree[APATARI].ob_state & SELECTED)
+                    pa->a_flags |= AF_ATARI;
             }
 #else
             pa->a_flags = 0;

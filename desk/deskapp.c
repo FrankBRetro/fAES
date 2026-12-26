@@ -111,6 +111,7 @@
 #define INF_E5_ISFULL   0x20    /* 1 => pass full path in args (else filename only) */
 #define INF_AT_TOSLOW   0x04    /* TOS mode, in ST low */
 #define INF_AT_TOSMED   0x08    /* TOS mode, in ST medium */
+#define INF_AT_ATARI    0x0c    /* both: in an Atari of its own */
 #define INF_E5_NOSIZE   0x10    /* 1 => disable 'size to fit' for windows */
 #define INF_E5_NOCACHE  0x08    /* 1 => disable cache */
                                 /* following are defaults if no .INF */
@@ -250,11 +251,11 @@ void app_free(ANODE *pa)
  *  Scans a string into a buffer used for ANODE text (currently G.g_atext[])
  *  and ups the string pointer for next time.
  *
- *  Leading spaces are ignored; the scan is terminated by @, '\r', or
- *  the null character.
+ *  Leading spaces are ignored; the scan is terminated by @, '\r',
+ *  '\n' (a file from another system may have no '\r'), or the null character.
  *
  *  Returns a pointer to the next character to scan: if the scan was
- *  terminated by @ or '\r', this is the following character; otherwise
+ *  terminated by one of the first three, this is the following character; otherwise
  *  this is the terminating character (null).
  */
 char *scan_str(char *pcurr, char **ppstr)
@@ -270,7 +271,7 @@ char *scan_str(char *pcurr, char **ppstr)
     for ( ; *pcurr; pcurr++)    /* copy string */
     {
         /* check for end markers */
-        if ((*pcurr == '\r') || (*pcurr == '@'))
+        if ((*pcurr == '\r') || (*pcurr == '\n') || (*pcurr == '@'))
         {
             pcurr++;
             break;
@@ -475,7 +476,7 @@ static char *app_parse(char *pcurr, ANODE *pa)
                 pa->a_flags |= AF_APPDIR;
             if (temp & INF_AT_ISFULL)
                 pa->a_flags |= AF_ISFULL;
-            pa->a_flags |= AF_TOSMED;
+            pa->a_flags |= ((temp & INF_AT_ATARI) == INF_AT_ATARI) ? AF_ATARI : AF_TOSMED;
         }
         pcurr = scan_2(pcurr+1, &temp);
         pa->a_funkey = temp;
@@ -1428,6 +1429,8 @@ void app_save(WORD todisk)
                 type |= INF_AT_TOSLOW;
             else if (pa->a_flags & AF_TOSMED)
                 type |= INF_AT_TOSMED;
+            else if (pa->a_flags & AF_ATARI)
+                type |= INF_AT_ATARI;
             pcurr += sprintf(pcurr," %X%02X %s@",type,pa->a_funkey,pa->a_pargs);
         }
         *pcurr++ = '\r';

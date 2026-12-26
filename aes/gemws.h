@@ -60,6 +60,7 @@ typedef struct
     WORD    d_obj;              /* the field with the text cursor, or 0, */
     WORD    d_idx;              /* and the position there */
     BOOL    d_focus;            /* it gets what is typed, and the clicks */
+    WORD    d_id;               /* the number of its layer */
 } DLG;
 
 
@@ -67,6 +68,7 @@ struct wspace
 {
     WSPACE  *ws_next;
     WORD    ws_num;             /* 1, 2, 3... */
+    WORD    ws_leftx, ws_lefty; /* where the pointer was when it was last shown */
     WORD    ws_rawhide;         /* a TOS workspace that is not shown: how often the */
     WORD    ws_rawform[37];     /* pointer is switched off, and its form (Line-A's) */
     WORD    ws_back;            /* WSO_FULL: number of the one its program came from */
@@ -123,6 +125,10 @@ struct wspace
 
     /* gemfmlib.c: areas of the screen that belong to a dialog, the last on top */
     WORD    ws_ndlg;
+    BOOL    ws_nolayers;        /* the user does not want them here ... */
+    BOOL    ws_said;            /* ... and has said so for this one */
+    WORD    ws_mndown;          /* a menu is down */
+    LONG    ws_layers;          /* its screen, if windows are layers: gemlayer.c */
     DLG     ws_dlg[NUM_DLG];
     SPB     ws_fsspb;           /* there is one file selector only */
 
@@ -273,6 +279,7 @@ extern WSPACE ws_only;          /* no pointer to follow: as fast as before */
 
 #if CONF_WITH_WORKSPACES
 void ws_init(void);
+LONG ws_base(void);             /* the screen of this workspace */
 void ws_start(void);
 void ws_stop(void);
 void ws_use(WSPACE *w);

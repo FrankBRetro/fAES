@@ -35,6 +35,7 @@
 #define AF_AUTORUN 0x0080       /* this program is to be autorun */
 #define AF_TOSLOW 0x0100        /* TOS mode: a workspace of its own, in ST low */
 #define AF_TOSMED 0x0200        /* ... in ST medium */
+#define AF_ATARI  0x0400        /* in an Atari of its own: see atari_program() */
                             /* flags applicable to icons */
 #define AF_ISEXEC 0x4000        /* this is an executable file */
 #define AF_WINDOW 0x8000        /* this is an anode for a window icon */

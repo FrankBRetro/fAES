@@ -12,5 +12,6 @@
 
 int change_resolution(WORD *newres,WORD *newmode);
 WORD workspace_resolution(void);
+extern BOOL other_layers;
 
 #endif  /* _DESKREZ_H */

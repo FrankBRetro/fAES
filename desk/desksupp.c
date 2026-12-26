@@ -866,6 +866,46 @@ static void show_file(char *name,LONG bufsize,char *iobuf)
 #endif
 
 
+#if CONF_DESK_STANDALONE
+/*
+ *  The program that runs an Atari of its own in a window (ATARI.PRG in
+ *  SpriNTtoMac): it is the one that is installed for floppy disk images,
+ *  documents *.ST. It starts programs as well, with their folder as drive C.
+ */
+char *atari_program(void)
+{
+    ANODE *pa;
+
+    for (pa = G.g_ahead; pa; pa = pa->a_next)
+    {
+        if ((pa->a_type == AT_ISFILE) && !(pa->a_flags & (AF_ISDESK|AF_WINDOW))
+         && is_installed(pa) && (strcmp(pa->a_pdata, "*.ST") == 0))
+            return pa->a_pappl;
+    }
+
+    return NULL;
+}
+
+
+static WORD run_in_atari(char *program, WORD curr)
+{
+    char *cmd = atari_program();
+
+    if (!cmd || !file_exists(cmd, NULL))
+    {
+        form_alert(1, (char *)_("[1][Nothing is installed for|floppy disk images (*.ST),|"
+                                "which would run this in|an Atari of its own.][  OK  ]"));
+        return FALSE;
+    }
+    strcpy(G.g_work + 1, program);
+#if CONF_DESK_LONGNAMES
+    tail_name = G.g_work + 1;
+#endif
+    return pro_run(TRUE, cmd, G.g_work, G.g_cwin, curr);
+}
+#endif
+
+
 /*
  *  Open an application
  *
@@ -970,6 +1010,13 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
             fun_alert_merge(1, STFILENF, filename_start(pa->a_pappl));
             return FALSE;
         }
+#if CONF_DESK_STANDALONE
+        if (pa->a_flags & AF_ATARI)
+        {
+            strcpy(app_path, pa->a_pappl);
+            return run_in_atari(app_path, curr);
+        }
+#endif
         /*
          * set up to open the application, with a command tail based on
          * the application flags.
@@ -1005,6 +1052,10 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
      */
     if (isapp)
     {
+#if CONF_DESK_STANDALONE
+        if (pa->a_flags & AF_ATARI)
+            return run_in_atari(app_path, curr);
+#endif
         ret = TRUE;
 #if CONF_WITH_DESKTOP_SHORTCUTS
         if (tail)

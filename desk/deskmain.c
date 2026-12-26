@@ -470,7 +470,7 @@ static void do_workspace(WORD op)
     if (mode < 0)
         return;
     desk_busy_on();
-    ret = shel_write(SHW_WORKSPACE, WSO_OPEN, WSO_MODE | mode, NULL, NULL);
+    ret = shel_write(SHW_WORKSPACE, WSO_OPEN, WSO_MODE | mode | (other_layers ? WSO_OTHER : 0), NULL, NULL);
     desk_busy_off();
     if (!ret)
         form_alert(1, (char *)_("[1][There is not enough memory|for another workspace.][  OK  ]"));

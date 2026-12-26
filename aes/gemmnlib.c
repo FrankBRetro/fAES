@@ -47,6 +47,7 @@
 #include "intmath.h"
 #include "gemmnext.h"
 #include "geminit.h"
+#include "gemlayer.h"
 
 
 #define THESCREEN 0
@@ -98,6 +99,7 @@ static OBJECT   desk_tree[3+MAX_APPS+NUM_ACCS];
 # define APP_SLOTS  (NUM_ACCS-D.g_accreg)
 #endif
 
+#define HIDDEN_MARK 0xf9                    /* a dot in front of a hidden program */
 static AESPD    *desk_app[MAX_APPS];
 static char     desk_text[MAX_APPS][DESK_TITLELEN];
 static WORD     desk_napps;
@@ -388,6 +390,9 @@ static void menu_sr(WORD saveit, OBJECT *tree, WORD imenu)
     t.g_x -= MENU_THICKNESS;
     t.g_w += 2 * MENU_THICKNESS;
     t.g_h += 2 * MENU_THICKNESS;
+#if CONF_WITH_WORKSPACES
+    ws->ws_mndown = saveit;
+#endif
     if (saveit)
         bb_save(&t);
     else
@@ -444,6 +449,61 @@ static void desk_entry(WORD n, OBJECT *from, char *text, UWORD state)
 }
 
 
+#if CONF_WITH_WORKSPACES                    /* the AES that is loaded */
+/*
+ * MiNT mode: each program in the Desk menu has a submenu, as in MagiC: it can
+ * be hidden with all its windows, and more.  There is one tree for all.
+ */
+static OBJECT   app_tree[1+APM_COUNT];
+static AESPD    *app_chosen;            /* the program whose submenu it was */
+
+static void app_menu(void)
+{
+    const char *text[APM_COUNT];
+    OBJECT  *root = app_tree, *obj;
+    WORD    i;
+
+    text[APM_SHOW-1] = _("  Show");
+    text[APM_HIDE-1] = _("  Hide");
+    text[APM_OTHERS-1] = _("  Hide others");
+    text[APM_OTHERS] = "-----------------";
+    text[APM_ALL-1] = _("  Show all");
+    text[APM_TIDY-1] = _("  Tidy up");
+
+    bzero(app_tree, sizeof(app_tree));
+    root->ob_next = root->ob_head = root->ob_tail = NIL;
+    root->ob_type = G_BOX;
+    root->ob_spec = 0x00ff1100L;        /* as the box of any menu */
+    root->ob_width = 17 * gl_wchar;
+    root->ob_height = APM_COUNT * gl_hchar;
+    for (i = 1; i <= APM_COUNT; i++)
+    {
+        obj = app_tree + i;
+        obj->ob_next = obj->ob_head = obj->ob_tail = NIL;
+        obj->ob_type = G_STRING;
+        obj->ob_state = (text[i-1][0] == '-') ? DISABLED : NORMAL;
+        obj->ob_spec = (LONG)text[i-1];
+        obj->ob_y = (i - 1) * gl_hchar;
+        obj->ob_width = root->ob_width;
+        obj->ob_height = gl_hchar;
+        ob_add(app_tree, ROOT, i);
+    }
+    app_tree[APM_COUNT].ob_flags |= LASTOB;
+}
+
+
+/* for hctl_rect(): was it that submenu?  Then for which program */
+BOOL mn_appaction(OBJECT *tree, AESPD **app)
+{
+    if (tree != app_tree)
+        return FALSE;
+    *app = app_chosen;
+
+    return app_chosen && is_app(app_chosen);
+}
+#endif
+
+
 /*
  * MiNT mode: build the Desk menu in desk_tree, for the menu bar 'tree'
  *
@@ -462,13 +522,24 @@ static void desk_menu(OBJECT *tree)
     dabox = tree[themenus].ob_head;
     ob_actxywh(tree, dabox, &t);
 
-    list_apps(DESK_TITLELEN-1, MAX_APPS);
+    list_apps(DESK_TITLELEN-3, MAX_APPS);
+#if CONF_WITH_WORKSPACES
+    app_menu();
+#endif
 
     width = t.g_w / gl_wchar;
     for (i = 0; i < desk_napps; i++)
     {
-        len = strlen(desk_text[i]) + 1;
+        len = strlen(desk_text[i]) + 3;     /* and the arrow of the submenu */
         width = max(width, len);
+    }
+    for (i = 0; i < desk_napps; i++)
+    {
+        for (len = strlen(desk_text[i]); (len < width) && (len < DESK_TITLELEN-1); )
+            desk_text[i][len++] = ' ';
+        desk_text[i][len] = '\0';
+        if (wm_ishidden(desk_app[i]))
+            desk_text[i][0] = HIDDEN_MARK;
     }
 
     *root = tree[dabox];
@@ -491,7 +562,13 @@ static void desk_menu(OBJECT *tree)
 
     desk_napps = min(desk_napps, lines - 2 - D.g_accreg);
     for (i = 0; i < desk_napps; i++)
-        desk_entry(n++, NULL, desk_text[i], (desk_app[i] == gl_mnppd) ? CHECKED : NORMAL);
+    {
+        desk_entry(n, NULL, desk_text[i], (desk_app[i] == gl_mnppd) ? CHECKED : NORMAL);
+#if CONF_WITH_WORKSPACES
+        mn_ownsubmenu(desk_tree, n, app_tree);
+#endif
+        n++;
+    }
     for (i = 0; i < NUM_ACCS; i++)
         if (D.g_acctitle[i])
             desk_entry(n++, NULL, D.g_acctitle[i], NORMAL);
@@ -714,7 +791,7 @@ static void wsm_build(void)
     lines = min(lines, WSM_LINES);
 
     ws_info(&count, &mine, &front, &unused);
-    need = count + 5;                   /* the rest of the menu, and all workspaces */
+    need = count + 6;                   /* the rest of the menu, and all workspaces */
     for (num = 1; num < 10; num++)
     {
         w = ws_nth(num);
@@ -751,6 +828,12 @@ static void wsm_build(void)
     i = wsm_line(_("  Close workspace"), WSM_CLOSE, mine, NULL);
     if (mine == 1)                      /* the first one stays */
         wsm_tree[i].ob_state |= DISABLED;
+    if (lay_can())                      /* SpriNTtoMac */
+    {
+        i = wsm_line(_("  Windows as layers"), WSM_LAYERS, mine, NULL);
+        if (gl_layers)
+            wsm_tree[i].ob_state |= CHECKED;
+    }
     i = wsm_line(dashes, WSM_NONE, 0, NULL);
     wsm_tree[i].ob_state |= DISABLED;
 
@@ -1094,6 +1177,10 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
             *ptitle = cur_title;
             if (menu_state == SUBMENU_STATE)
             {
+#if CONF_WITH_WORKSPACES
+                if (smtree == app_tree)
+                    app_chosen = desk_app[cur_item-3];
+#endif
                 *pitem = cur_submenu;
                 *ptree = smtree;
             }

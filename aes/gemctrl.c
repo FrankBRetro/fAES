@@ -94,7 +94,7 @@ static void ct_wait(void)
 /*
  * Send message and wait for the mouse button to come up
  */
-static void ct_msgup(WORD message, AESPD *owner, WORD wh, WORD m1, WORD m2, WORD m3, WORD m4)
+void ct_msgup(WORD message, AESPD *owner, WORD wh, WORD m1, WORD m2, WORD m3, WORD m4)
 {
     if (message)
         ap_sendmsg(appl_msg, message, owner, wh, m1, m2, m3, m4);
@@ -454,6 +454,76 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
 }
 
 
+/* a program was chosen in the Desk menu, or has to follow one that hides */
+static void app_front(AESPD *owner)
+{
+    WORD wh;
+
+    mn_switchto(owner);
+    wm_showapp(owner);
+    fm_front(owner, FALSE);
+    if (fm_waits(owner))
+        return;
+    wh = wm_highest(owner);
+    if (wh == NIL)
+    {
+        if (owner == gl_mnppd)
+            perform_untop(wm_sleep());
+    }
+    else        /* MultiTOS: even if it is on top */
+        ct_msgup(WM_TOPPED, owner, wh, 0, 0, 0, 0);
+}
+
+
+#if CONF_WITH_WORKSPACES
+/* Show, Hide... for a program: see mn_appaction().  One with a dialog stays. */
+static void app_action(WORD what, AESPD *p)
+{
+    AESPD *q;
+    WORD wh;
+
+    switch(what)
+    {
+    case APM_SHOW:
+        app_front(p);
+        break;
+    case APM_HIDE:
+        if (fm_waits(p))
+            break;
+        wm_hideapp(p);
+        if (p != gl_mnppd)
+            break;
+        /* the next one is active now, or the desktop if there are no more windows */
+        q = gl_win[0].w_owner;
+        wh = gl_wtop;
+        if ((wh != NIL) && gl_win[wh].w_owner && gl_win[wh].w_owner->p_mntree)
+            q = gl_win[wh].w_owner;
+        if (q && (q != p))
+            app_front(q);
+        break;
+    case APM_OTHERS:
+        for (wh = 1; wh < NUM_WIN; wh++)
+        {
+            q = gl_win[wh].w_owner;
+            if ((gl_win[wh].w_flags & VF_ISOPEN) && q && (q != p) && !fm_waits(q))
+                wm_hideapp(q);
+        }
+        app_front(p);
+        break;
+    case APM_ALL:
+        for (wh = 1; wh < NUM_WIN; wh++)
+            if ((gl_win[wh].w_flags & VF_HIDDEN) && (gl_win[wh].w_owner != p))
+                wm_showapp(gl_win[wh].w_owner);
+        app_front(p);
+        break;
+    case APM_TIDY:
+        wm_tidy();
+        break;
+    }
+}
+#endif
+
+
 #if CONF_WITH_WORKSPACES
 /* show the workspace of program p, and p there if no dialog is in the way */
 static void go_there(AESPD *p)
@@ -504,6 +574,9 @@ static void ws_chosen(WSPICK *pick)
             go_there(pick->app);
         else if (w)
             ws_show(w);
+        break;
+    case WSM_LAYERS:
+        ws_write(WSO_LAYERS, (ws->ws_num << 8) | !ws->ws_layers, NULL, NULL);
         break;
     case WSM_NEW:
     case WSM_CLOSE:
@@ -572,6 +645,15 @@ again:
         if ( mn_do(&title, &item) )
 #endif
         {
+#if CONF_WITH_WORKSPACES
+            /* the submenu of a program in the Desk menu */
+            if (mn_appaction(tree, &owner))
+            {
+                do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
+                app_action(item, owner);
+                return;
+            }
+#endif
             /* check system menu:   */
             if ((title == THEDESK) && (item >= gl_dafirst))
             {
@@ -591,20 +673,7 @@ again:
                     }
 #endif
                     if (owner)
-                    {
-                        mn_switchto(owner);
-                        fm_front(owner, FALSE);
-                        if (fm_waits(owner))
-                            return;
-                        item = wm_highest(owner);
-                        if (item == NIL)
-                        {
-                            if (owner == gl_mnppd)
-                                perform_untop(wm_sleep());
-                        }
-                        else        /* MultiTOS: even if it is on top */
-                            ct_msgup(WM_TOPPED, owner, item, 0, 0, 0, 0);
-                    }
+                        app_front(owner);
                     return;
                 }
                 mn_getownid(&owner,&item,item); /* get accessory owner & menu id */

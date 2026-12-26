@@ -26,6 +26,7 @@
 #include "geminit.h"
 #include "gemwrect.h"
 #include "rectfunc.h"
+#include "gemlayer.h"
 
 
 #define TOP     0
@@ -171,6 +172,12 @@ void allrects(void)
 {
     WORD i;
 
+    if (gl_layers)
+    {
+        everyobj(gl_wtree, ROOT, NIL, (EVERYOBJ_CALLBACK)newrect, 0, 0, MAX_DEPTH);
+        lay_sync();
+        return;
+    }
     everyobj(gl_wtree, ROOT, NIL, (EVERYOBJ_CALLBACK)newrect, 0, 0, MAX_DEPTH);
     for (i = 0; i < gl_ndlg; i++)
     {
@@ -213,7 +220,8 @@ void newrect(OBJECT *tree, WORD wh)
     gl_mkrect.o_link = NULL;
 
     /* break other window's rects with our current rect */
-    everyobj(tree, ROOT, wh, (EVERYOBJ_CALLBACK)mkrect, 0, 0, MAX_DEPTH);
+    if (!gl_layers)
+        everyobj(tree, ROOT, wh, (EVERYOBJ_CALLBACK)mkrect, 0, 0, MAX_DEPTH);
 
     /* get an orect in this window's list */
     new = get_orect();

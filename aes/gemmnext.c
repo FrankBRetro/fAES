@@ -46,6 +46,7 @@
 
 #include "intmath.h"
 #include "string.h"
+#include "gemlayer.h"
 
 /* globals */
 GLOBAL SMIB *gl_submenu;            /* ptr to array of submenu info blocks */
@@ -172,7 +173,18 @@ static BOOL menu_blit(MLEVEL *l, BOOL save)
         pt->g_w += 2 * MENU_THICKNESS + ADJ3DSTD;
         pt->g_h += 2 * MENU_THICKNESS + ADJ3DSTD;
         rc_intersect(&gl_rfull, pt);
+        if (gl_layers)
+        {
+            lay_over(pt, TRUE);
+            l->save = NULL;
+            return TRUE;
+        }
         l->save = dos_alloc_stram(((pt->g_w + 15L) / 16L) * sizeof(WORD) * pt->g_h * gl_nplanes);
+    }
+    if (gl_layers)
+    {
+        lay_over(pt, FALSE);
+        return TRUE;
     }
     if (!l->save)
         return FALSE;
@@ -384,7 +396,7 @@ static void menu_close(MLEVEL *l)
 
     if (l->cur != NIL)
         tree[l->cur].ob_state &= ~SELECTED;
-    if (l->save)
+    if (l->save || gl_layers)
         menu_blit(l, FALSE);
     if (l->orig)
     {
@@ -888,6 +900,26 @@ WORD mn_attach(WORD flag, OBJECT *tree, WORD item, MENU *mdata)
     }
 
     return rc;
+}
+
+/*
+ * a submenu of the AES itself: for an item of a menu that is made anew each
+ * time that it is pulled down, so nobody would detach it
+ */
+void mn_ownsubmenu(OBJECT *tree, WORD item, OBJECT *sub)
+{
+    SMIB *submenu;
+    MENU m;
+
+    bzero(&m, sizeof(m));
+    m.mn_tree = sub;
+    m.mn_menu = ROOT;
+    m.mn_item = 1;
+    if (!attach_submenu(tree, item, &m))
+        return;
+    submenu = find_submenu_from_tree(sub, ROOT);
+    if (submenu)
+        submenu->s_usage = 1;
 }
 
 /*

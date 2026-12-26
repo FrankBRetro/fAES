@@ -44,6 +44,7 @@
 #include "rectfunc.h"
 #include "scancode.h"
 #include "gemwrect.h"
+#include "gemlayer.h"
 
 
 #define FORWARD 0
@@ -200,6 +201,8 @@ static void draw_dlgs(GRECT *pt)
 
     rc_copy(pt, &r);
     gsx_gclip(&c);
+    if (gl_layers)                      /* they are all there still */
+        return;
     for (i = 0; i < gl_ndlg; i++)
     {
         d = &gl_dlg[i];
@@ -231,6 +234,7 @@ static DLG *dlg_raise(DLG *d)
         *d = d[1];
     }
     *d = save;
+    lay_sync();
     if (covered)
         draw_dlgs(&d->d_r);
 
@@ -260,6 +264,7 @@ void fm_front(AESPD *p, BOOL bell)
 /* the area pt is a dialog's from now on */
 BOOL fm_open(GRECT *pt)
 {
+    static WORD number;
     DLG *d;
     GRECT t;
     WORD i;
@@ -270,9 +275,10 @@ BOOL fm_open(GRECT *pt)
     if (ws->ws_vs.vs_tos)               /* there is nobody else */
         return FALSE;
 #endif
+    lay_walk(LAY_NONE);         /* what comes now is not for the window that it drew in last */
     rc_copy(pt, &t);
     if (!rc_intersect(&gl_rscreen, &t) || (gl_ndlg == NUM_DLG)
-     || ((t.g_w >= gl_rscreen.g_w - 8) && (t.g_h >= gl_rscreen.g_h - 8)))
+     || (!gl_layers && (t.g_w >= gl_rscreen.g_w - 8) && (t.g_h >= gl_rscreen.g_h - 8)))
         return FALSE;
     for (i = 0; i < gl_ndlg; i++)       /* some programs do it twice */
         if ((gl_dlg[i].d_owner == rlr) && rc_equal(&gl_dlg[i].d_r, &t))
@@ -283,6 +289,8 @@ BOOL fm_open(GRECT *pt)
     bzero(d, sizeof(DLG));
     d->d_owner = rlr;
     rc_copy(&t, &d->d_r);
+    number = (number + 1) & 0xff;
+    d->d_id = 0x100 + number;           /* above those of the windows */
     gl_ndlg++;
     allrects();
     wm_update(END_UPDATE);
@@ -306,6 +314,8 @@ static void repair(GRECT *pt)
 {
     GRECT t;
 
+    if (gl_layers)                      /* nothing was ever covered */
+        return;
     rc_copy(pt, &t);
     w_drawdesk(&t);
     rc_copy(pt, &t);
@@ -371,7 +381,7 @@ BOOL fm_covers(void)
     GRECT t;
     WORD i, wh;
 
-    if (!gl_ndlg || !rlr->p_direct || (wind_spb.sy_tas && (wind_spb.sy_owner == rlr)))
+    if (gl_layers || !gl_ndlg || !rlr->p_direct || (wind_spb.sy_tas && (wind_spb.sy_owner == rlr)))
         return FALSE;
     for (wh = 1; wh < NUM_WIN; wh++)
     {

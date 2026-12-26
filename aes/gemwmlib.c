@@ -46,6 +46,7 @@
 #include "string.h"
 #include "intmath.h"
 #include "asm.h"
+#include "gemlayer.h"
 
 /*
  *  defines
@@ -238,6 +239,8 @@ static void w_setup(AESPD *ppd, WORD w_handle, WORD kind)
     pwin->w_hslide = pwin->w_vslide = 0;    /* slider at left/top   */
     pwin->w_hslsiz = pwin->w_vslsiz = -1;   /* use default size     */
     pwin->w_tools = NULL;
+    pwin->w_glass[0] = 100;                 /* one does not see through it */
+    pwin->w_glass[1] = pwin->w_glass[2] = pwin->w_glass[3] = 0;
 
 #if CONF_WITH_WINDOW_COLOURS
     /* set default window object colours */
@@ -309,6 +312,7 @@ static void do_walk(WORD wh, OBJECT *tree, WORD obj, WORD depth, GRECT *pc)
 {
     ORECT   *po;
     GRECT   t;
+    WORD    aim;
 
     if (wh == NIL)
         return;
@@ -320,6 +324,7 @@ static void do_walk(WORD wh, OBJECT *tree, WORD obj, WORD depth, GRECT *pc)
         pc = &gl_rfull;
 
     /* walk owner rectangle list */
+    aim = lay_aim(wh);
     for (po = gl_win[wh].w_rlist; po; po = po->o_link)
     {
         rc_copy(&po->o_gr, &t);
@@ -331,6 +336,7 @@ static void do_walk(WORD wh, OBJECT *tree, WORD obj, WORD depth, GRECT *pc)
             ob_draw(tree, obj, depth);
         }
     }
+    lay_aim(aim);
 }
 
 
@@ -1020,7 +1026,7 @@ static void draw_icon(WORD wh, GRECT *pt)
     GRECT   t, w, c;
     AESPD   *p = gl_win[wh].w_owner;
     char    name[AP_NAMELEN+1];
-    WORD    i;
+    WORD    i, aim = lay_aim(wh);
 
     memcpy(name, p->p_name, AP_NAMELEN);
     for (i = AP_NAMELEN; (i > 0) && (name[i-1] <= ' '); i--)
@@ -1047,6 +1053,7 @@ static void draw_icon(WORD wh, GRECT *pt)
         gsx_attr(TRUE, MD_TRANS, BLACK);
         gr_gtext(TE_CNTR, IBM, name, &t);
     }
+    lay_aim(aim);
 }
 
 
@@ -1097,9 +1104,11 @@ static void draw_tools(WORD wh, GRECT *pt)
 {
     ORECT *po;
     GRECT t, c;
+    WORD aim;
 
     if (!wm_toolrect(wh, &t) || !rc_intersect(pt, &t))
         return;
+    aim = lay_aim(wh);
     for (po = gl_win[wh].w_rlist; po; po = po->o_link)
     {
         rc_copy(&po->o_gr, &c);
@@ -1109,6 +1118,7 @@ static void draw_tools(WORD wh, GRECT *pt)
             ob_draw(gl_win[wh].w_tools, ROOT, MAX_DEPTH);
         }
     }
+    lay_aim(aim);
 }
 
 
@@ -1303,7 +1313,7 @@ WORD wm_highest(AESPD *p)
 
 
 /* what the user has chosen, for all workspaces: see WSO_SETTING */
-UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1 };
+UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1 };
 
 /* draw the borders of all windows */
 void wm_borders(void)
@@ -1379,6 +1389,41 @@ void wm_catchup(void)
  *  that has to occur.  W_REDRAW() will actually issue window redraw
  *  requests based on the rectangle that needs to be cleaned up.
  */
+#if CONF_WITH_WORKSPACES
+/*
+ *  The same when the windows are layers: c is the old size.  Only a window that is
+ *  new, that has got another size or that comes from outside of the screen has to be
+ *  drawn; and the borders of the one that was active, and of the one that is now.
+ */
+static void layer_change(WORD w_handle, GRECT *pt, GRECT *c, WORD oldtop)
+{
+    WORD newtop = (gl_wtop != NIL) ? gl_wtop : NIL;
+    GRECT t, s;
+
+    if ((oldtop != newtop) && (oldtop != NIL) && (oldtop != w_handle)
+     && (gl_win[oldtop].w_flags & VF_ISOPEN))
+        w_cpwalk(oldtop, 0, MAX_DEPTH, TRUE);
+    if (pt->g_w && pt->g_h)
+    {
+        /* was all of it on the screen? */
+        rc_copy(c, &t);
+        rc_copy(c, &s);
+        rc_intersect(&gl_rfull, &t);
+        if ((pt->g_w != c->g_w) || (pt->g_h != c->g_h) || !rc_equal(&t, &s))
+        {
+            w_getsize(WS_TRUE, w_handle, &t);
+            w_cpwalk(w_handle, 0, MAX_DEPTH, TRUE);
+            w_redraw(w_handle, &t);
+        }
+        else if ((oldtop != newtop) && ((w_handle == newtop) || (w_handle == oldtop)))
+            w_cpwalk(w_handle, 0, MAX_DEPTH, TRUE);
+    }
+    if ((oldtop != newtop) && (newtop != NIL) && (newtop != w_handle))
+        w_cpwalk(newtop, 0, MAX_DEPTH, TRUE);
+}
+#endif
+
+
 static void draw_change(WORD w_handle, GRECT *pt)
 {
     GRECT   c, pprev;
@@ -1422,6 +1467,13 @@ static void draw_change(WORD w_handle, GRECT *pt)
 
     /* set ctrl rect and mouse owner */
     w_setactive();
+#if CONF_WITH_WORKSPACES
+    if (gl_layers)
+    {
+        layer_change(w_handle, pt, &c, oldtop);
+        return;
+    }
+#endif
     start = w_handle;       /* init. starting window */
     stop = DESKWH;          /* stop at the top */
 
@@ -1652,6 +1704,8 @@ void wm_init(void)
             adj_wbox--;
     }
 #endif
+
+    lay_init();         /* from here on they may be layers */
 }
 
 
@@ -1767,7 +1821,7 @@ BOOL wm_open(WORD w_handle, GRECT *pt)
     pwin = get_pwin(w_handle);
     if (!pwin)                      /* window doesn't exist */
         return FALSE;
-    if (pwin->w_flags & VF_ISOPEN)  /* window is already open */
+    if (pwin->w_flags & (VF_ISOPEN | VF_HIDDEN))    /* window is already open */
         return FALSE;
 
     rc_copy(pt, &t);
@@ -1841,6 +1895,13 @@ BOOL wm_close(WORD w_handle)
     pwin = get_pwin(w_handle);
     if (!pwin)                          /* window doesn't exist */
         return FALSE;
+    if (pwin->w_flags & VF_HIDDEN)      /* nobody sees it go */
+    {
+        if (pwin->w_flags & VF_ICON)
+            pwin->w_kind = pwin->w_nkind;
+        pwin->w_flags &= ~(VF_HIDDEN | VF_ICON | VF_AUTOICON);
+        return TRUE;
+    }
     if (!(pwin->w_flags & VF_ISOPEN))   /* window isn't open */
         return FALSE;
 
@@ -1908,6 +1969,108 @@ BOOL wm_delete(WORD w_handle)
     pwin->w_lost.g_w = 0;
 
     return TRUE;
+}
+
+
+/*
+ * Hide a program: its windows go from the screen, but it does not know.  They
+ * keep their size and place and come back in the same order.  A window that it
+ * opens, moves or closes meanwhile is no trouble; if it tops one of them, all
+ * come back.
+ */
+BOOL wm_ishidden(AESPD *p)
+{
+    WORD wh;
+
+    for (wh = 1; wh < NUM_WIN; wh++)
+        if ((gl_win[wh].w_flags & VF_HIDDEN) && (gl_win[wh].w_owner == p))
+            return TRUE;
+
+    return FALSE;
+}
+
+
+void wm_hideapp(AESPD *p)
+{
+    static WORD order;
+    WINDOW *pwin;
+    GRECT t, none;
+    WORD wh, next;
+
+    wm_update(BEG_UPDATE);
+    for (wh = W_TREE[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = next)
+    {
+        next = W_TREE[wh].ob_next;      /* upwards */
+        pwin = &gl_win[wh];
+        if ((wh == DESKWH) || (pwin->w_owner != p))
+            continue;
+        w_getsize(WS_CURR, wh, &t);
+        ob_delete(gl_wtree, wh);
+        if (wh == w_idle)
+            w_idle = NIL;
+        rc_copy(&gl_rzero, &none);      /* draw_change() uses it for itself */
+        draw_change(wh, &none);
+        pwin->w_flags = (pwin->w_flags & ~VF_ISOPEN) | VF_HIDDEN;
+        pwin->w_hidden = ++order;
+        draw_change(wh, &t);            /* no more than its size: it is not open */
+    }
+    wm_update(END_UPDATE);
+}
+
+
+void wm_showapp(AESPD *p)
+{
+    WINDOW *pwin;
+    GRECT t, r;
+    WORD wh, best;
+
+    wm_update(BEG_UPDATE);
+    for (;;)
+    {
+        best = NIL;
+        for (wh = 1; wh < NUM_WIN; wh++)
+            if ((gl_win[wh].w_flags & VF_HIDDEN) && (gl_win[wh].w_owner == p)
+             && ((best == NIL) || (gl_win[wh].w_hidden - gl_win[best].w_hidden < 0)))
+                best = wh;
+        if (best == NIL)
+            break;
+        pwin = &gl_win[best];
+        w_getsize(WS_CURR, best, &t);
+        w_setsize(WS_CURR, best, &gl_rzero);
+        pwin->w_flags = (pwin->w_flags & ~VF_HIDDEN) | VF_ISOPEN;
+        w_obadd(W_TREE, ROOT, best);
+        r = t;
+        draw_change(best, &r);
+        w_setsize(WS_PREV, best, &t);
+    }
+    wm_update(END_UPDATE);
+}
+
+
+/* all windows in a cascade, as far as their owners like it; those below first */
+void wm_tidy(void)
+{
+    WORD wh, n = 0, x, y, step = gl_hbox + 2;
+    GRECT t;
+
+    for (wh = W_TREE[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = W_TREE[wh].ob_next)
+    {
+        if ((wh == DESKWH) || (gl_win[wh].w_flags & VF_ICON) || !gl_win[wh].w_owner
+         || !(gl_win[wh].w_kind & MOVER))
+            continue;
+        w_getsize(WS_CURR, wh, &t);
+        x = gl_rfull.g_x + n * 16;
+        y = gl_rfull.g_y + n * step;
+        /* one that is too large for that goes as far as it can */
+        if (x + t.g_w > gl_width)
+            x = max(gl_width - t.g_w, 0) & ~15;
+        if (y + t.g_h > gl_height)
+            y = max(gl_height - t.g_h, gl_rfull.g_y);
+        if ((x != t.g_x) || (y != t.g_y))
+            ct_msgup(WM_MOVED, gl_win[wh].w_owner, wh, x, y, t.g_w, t.g_h);
+        if (gl_rfull.g_y + ++n * step > gl_height / 2)
+            n = 0;
+    }
 }
 
 
@@ -2077,7 +2240,9 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
         break;
     case WF_FIRSTXYWH:
     case WF_NEXTXYWH:
-        if (pwin->w_flags & VF_AUTOICON)        /* nothing of it can be seen */
+        if (w_field == WF_FIRSTXYWH)
+            lay_walk(w_handle);
+        if (pwin->w_flags & (VF_AUTOICON | VF_HIDDEN))  /* nothing of it can be seen */
             break;
         w_getsize(WS_WORK, w_handle, &t);
         po = (w_field == WF_FIRSTXYWH) ? pwin->w_rlist : pwin->w_rnext;
@@ -2120,6 +2285,9 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
         poutwds[1] = (w_handle == DESKWH) || (pwin->w_flags & VF_ISOPEN);
         poutwds[2] = window_above(w_handle);
         poutwds[3] = window_below(w_handle);
+        break;
+    case WF_GLASS:
+        memcpy(poutwds, pwin->w_glass, sizeof(pwin->w_glass));
         break;
     case WF_BEVENT:
         poutwds[0] = (pwin->w_flags & VF_BEVENT) != 0;
@@ -2214,14 +2382,59 @@ static void wm_mkbottom(WORD w_handle)
 
     if (gl_wtop != oldtop)
         w_cpwalk(gl_wtop, 0, MAX_DEPTH, TRUE);
-    w_getsize(WS_CURR, w_handle, &t);
-    t.g_w += DROP_SHADOW_SIZE;
-    t.g_h += DROP_SHADOW_SIZE;
-    w_update(DESKWH, &t, DESKWH, FALSE);
+    if (gl_layers)
+    {
+        if ((gl_wtop != oldtop) && (oldtop != NIL))
+            w_cpwalk(oldtop, 0, MAX_DEPTH, TRUE);
+    }
+    else
+    {
+        w_getsize(WS_CURR, w_handle, &t);
+        t.g_w += DROP_SHADOW_SIZE;
+        t.g_h += DROP_SHADOW_SIZE;
+        w_update(DESKWH, &t, DESKWH, FALSE);
+    }
 
     if (gl_wtop != oldtop)
         tell_top(WM_ONTOP, gl_wtop);
 }
+
+
+#if CONF_WITH_WORKSPACES
+/*
+ *  This workspace is to have its windows as layers, or not: draw everything the
+ *  other way.  FALSE: not now, as there is a dialog.
+ */
+BOOL wm_layers(BOOL on)
+{
+    GRECT t;
+    WORD wh;
+
+    if (!lay_can())
+        return FALSE;
+    if (on == (gl_layers != 0))
+        return TRUE;
+    if (gl_ndlg || ws->ws_ocnt)
+        return FALSE;
+    wm_update(BEG_UPDATE);
+    ws->ws_nolayers = !on;
+    lay_init();
+    allrects();
+    rc_copy(&gl_rfull, &t);
+    w_drawdesk(&t);
+    for (wh = W_TREE[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = W_TREE[wh].ob_next)
+    {
+        if (gl_win[wh].w_flags & VF_HIDDEN)
+            continue;
+        w_getsize(WS_TRUE, wh, &t);
+        w_cpwalk(wh, 0, MAX_DEPTH, TRUE);
+        w_redraw(wh, &t);
+    }
+    wm_update(END_UPDATE);
+
+    return TRUE;
+}
+#endif
 
 
 /* the gadget for the depth, on the active window */
@@ -2342,6 +2555,8 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         break;
 #endif
     case WF_TOP:
+        if (pwin->w_flags & VF_HIDDEN)      /* the same, for the whole program */
+            wm_showapp(pwin->w_owner);
         if (pwin->w_flags & VF_AUTOICON)    /* it wants to be seen */
             wm_uniconify(w_handle, NULL);
         if (w_handle != gl_wtop)
@@ -2352,6 +2567,12 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
     case WF_BOTTOM:
         if ((w_handle != DESKWH) && (pwin->w_flags & VF_ISOPEN))
             wm_mkbottom(w_handle);
+        break;
+    case WF_GLASS:
+        memcpy(pwin->w_glass, pinwds, sizeof(pwin->w_glass));
+        pwin->w_glass[0] = max(0, min(100, pwin->w_glass[0]));
+        lay_sync();
+        ret = gl_layers != 0;
         break;
     case WF_BEVENT:
         if (pinwds[0] & 1)
@@ -2464,10 +2685,15 @@ void wm_update(WORD beg_update)
         {
             if (!tak_flag(&wind_spb))
                 ev_block(MU_MUTEX, (LONG)&wind_spb);
-
+            if (gl_layers && (wind_spb.sy_tas == 1))
+                lay_hold(TRUE);
         }
         else
+        {
+            if (gl_layers && (wind_spb.sy_tas == 1))
+                lay_hold(FALSE);
             unsync(&wind_spb);
+        }
     }
     else
     {

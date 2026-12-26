@@ -16,4 +16,6 @@ void ct_chgown(AESPD *mpd, GRECT *pr);
 void ct_mouse(WORD grabit);
 void ctlmgr(void);
 
+void ct_msgup(WORD message, AESPD *owner, WORD wh, WORD m1, WORD m2, WORD m3, WORD m4);
+
 #endif

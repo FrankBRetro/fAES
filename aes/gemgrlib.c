@@ -37,6 +37,7 @@
 
 #include "intmath.h"
 #include "asm.h"
+#include "gemlayer.h"
 
 /*
  *  Routine to watch the mouse while the button is down and it stays
@@ -128,6 +129,7 @@ static void gr_xor(WORD clipped, WORD cnt, WORD cx, WORD cy, WORD cw, WORD ch,
                    WORD xstep, WORD ystep, WORD dowdht)
 {
     GRECT tmprect;
+    WORD aim = lay_aim(LAY_STRAY);
 
     do
     {
@@ -149,12 +151,14 @@ static void gr_xor(WORD clipped, WORD cnt, WORD cx, WORD cy, WORD cw, WORD ch,
             ch += (2 * ystep);
         }
     } while(cnt--);
+    lay_aim(aim);
 }
 
 
 static void gr_draw(WORD have2box, GRECT *po, GRECT *poff)
 {
     GRECT   t;
+    WORD    aim = lay_aim(LAY_STRAY);
 
     gsx_xbox(po);
     if (have2box)
@@ -163,6 +167,7 @@ static void gr_draw(WORD have2box, GRECT *po, GRECT *poff)
                   po->g_w + poff->g_w, po->g_h + poff->g_h);
         gsx_xbox(&t);
     }
+    lay_aim(aim);
 }
 
 

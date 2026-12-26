@@ -51,12 +51,19 @@ void wm_catchup(void);
 void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
              WORD *px, WORD *py, WORD *pw, WORD *ph);
 void wm_new(void);
+#if CONF_WITH_WORKSPACES
+BOOL wm_layers(BOOL on);
+#endif
 extern UBYTE gl_setting[AIS_COUNT];         /* see WSO_SETTING */
 void wm_borders(void);
 void wm_iconplace(GRECT *pt);
 GRECT *wm_toolrect(WORD wh, GRECT *pt);
 BOOL wm_iconify(WORD wh, GRECT *pt, BOOL ours);
 BOOL wm_uniconify(WORD wh, GRECT *pt);
+BOOL wm_ishidden(AESPD *p);
+void wm_hideapp(AESPD *p);
+void wm_showapp(AESPD *p);
+void wm_tidy(void);
 void wm_iconmove(WORD wh, GRECT *pt);
 void wm_depth(WORD wh);
 

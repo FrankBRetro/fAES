@@ -36,6 +36,7 @@
 #include "asm.h"
 
 #include "cookie.h"
+#include "gemlayer.h"
 
 /*
  * calculate memory size to buffer a display area, given its
@@ -335,6 +336,12 @@ static void bb_set(BOOL save, GRECT *r)
     WORD pxyarray[8], *pts1, *pts2;
     WORD sx, sy, sw, sh, oldsx;
     LONG            size;
+
+    if (gl_layers)              /* a layer of its own: nothing to be saved */
+    {
+        lay_over(r, save);
+        return;
+    }
 
     /* extract x/y/w/h from GRECT */
     r_get(r, &sx, &sy, &sw, &sh);

@@ -67,6 +67,7 @@ typedef struct moblk
 #define VF_BEVENT   0x0008      /* a click in the window does not top it (WF_BEVENT) */
 #define VF_ICON     0x0010      /* the window is iconified ... */
 #define VF_AUTOICON 0x0020      /* ... by us, its owner does not know */
+#define VF_HIDDEN   0x0040      /* with its program: not VF_ISOPEN, but the owner thinks it is */
 
 /* the AES window structure */
 typedef struct window
@@ -89,6 +90,8 @@ typedef struct window
 #endif
     GRECT w_norm;               /* iconified: its size and elements before that */
     WORD  w_nkind;
+    WORD    w_hidden;       /* VF_HIDDEN: the order in which they were hidden */
+    WORD  w_glass[4];           /* WF_GLASS */
     OBJECT *w_tools;            /* tool bar, below the info line (WF_TOOLBAR) */
     GRECT w_lost;               /* MiNT mode: area whose redraw had no room in the queue */
     ORECT *w_rlist;             /* owner rectangle list */

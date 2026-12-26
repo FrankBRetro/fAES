@@ -579,6 +579,15 @@ typedef struct mform
 #define WF_ICONIFY  26          /* AES 4.1 */
 #define WF_UNICONIFY 27
 #define WF_UNICONIFYXYWH 28
+/*
+ * our own, SpriNTtoMac only: one sees through a colour of the window's work area.
+ * Word 1: how opaque it is, 0 - 100 (100: no longer).  Word 2: 1: what is below
+ * is blurred, + 2: all colours, not only this one.  Words 3, 4: 0x00RR, 0xGGBB.
+ * wind_set() returns 0 if it has no effect now, as the windows are no layers
+ */
+#define WF_GLASS    0x5753
+#define  GLASS_BLUR 0x0001
+#define  GLASS_ALL  0x0002
 #define WF_TOOLBAR  30          /* the tree of a tool bar, or NULL */
 #define WF_FTOOLBAR 31          /* its rectangle list */
 #define WF_NTOOLBAR 32
@@ -681,7 +690,13 @@ typedef struct mform
 #define  AIS_GADGETS 0                      /*  windows have depth and iconify, 0 or 1 */
 #define  AIS_DIALOGS 1                      /*  dialogs let the others go on, 0 or 1 */
 #define  AIS_HOTKEYS 2                      /*  Control-Alternate-1, Tab..., 0 or 1 */
-#define  AIS_COUNT   3                      /*  returns 0x100 | the value then */
+#define  AIS_LAYERS  3                      /*  SpriNTtoMac: windows are layers, 0 or 1; where */
+                                            /*  nobody has said otherwise for a workspace */
+#define  AIS_COUNT   4                      /*  returns 0x100 | the value then */
+#define WSO_LAYERS  7                       /* the same for one: (number << 8) | 0 or 1, or | 0xff: */
+                                            /* only read it; number 0 is that of the caller. */
+                                            /* Returns 0x100 | the value, 0: not possible there */
+#define WSO_OTHER   0x8000                  /* ... for WSO_OPEN: not as AIS_LAYERS says */
 #define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */
 #define SHW_XLIMIT  0x0100                  /* LONG[1]: how much memory it may have */

@@ -51,6 +51,7 @@
 #include "has.h"
 #include "mfp.h"
 #include "nvram.h"
+#include "natfeat.h"
 #include "biosext.h"    /* for cache control routines */
 #include "string.h"
 #include "tosvars.h"
@@ -264,6 +265,12 @@ BOOL detect_scsi(void)
         has_scsi = TT_SCSI;
     else if (HAS_VIDEL)
         has_scsi = FALCON_SCSI;             /* must have Falcon SCSI */
+#endif
+
+#if CONF_WITH_MACVID
+    /* SpriNTtoMac has no drives there, and to wait for them takes seconds */
+    if (has_scsi && has_natfeats() && NFID("SPRINTTOMAC"))
+        has_scsi = 0;
 #endif
 
     KDEBUG(("detect_scsi(): has_scsi = 0x%02x\n",has_scsi));

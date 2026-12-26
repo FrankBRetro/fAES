@@ -28,6 +28,7 @@ void do_wfull(WORD wh);
 void win_forget(WNODE *pw);
 WORD do_diropen(WNODE *pw, WORD new_win, WORD curr_icon,
                 char *pathname, GRECT *pt, WORD redraw);
+char *atari_program(void);
 WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, char *tail);
 WORD do_dopen(WORD curr);
 void do_fopen(WNODE *pw, WORD curr, char *pathname, WORD allow_new_win);

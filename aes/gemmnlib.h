@@ -39,6 +39,17 @@ BOOL mn_showother(AESPD *gone);
 void mn_init(void);
 AESPD *mn_deskapp(WORD *item, BOOL *isapp);
 void mn_switchto(AESPD *p);
+#if CONF_WITH_WORKSPACES
+/* the submenu of a program in the Desk menu */
+#define APM_SHOW    1
+#define APM_HIDE    2
+#define APM_OTHERS  3
+/*                  4: a line */
+#define APM_ALL     5
+#define APM_TIDY    6
+#define APM_COUNT   6
+BOOL mn_appaction(OBJECT *tree, AESPD **app);
+#endif
 WORD mn_register(WORD pid, char *pstr);
 #if CONF_WITH_WORKSPACES
 /* what was chosen in the menu for workspaces */
@@ -52,6 +63,7 @@ typedef struct
 #define WSM_SHOW    1
 #define WSM_NEW     2
 #define WSM_CLOSE   3
+#define WSM_LAYERS  4
 BOOL mn_wshit(WORD x, WORD y);
 void mn_wsdo(WSPICK *pick);
 #endif
