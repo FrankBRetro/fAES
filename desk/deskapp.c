@@ -486,6 +486,21 @@ static char *app_parse(char *pcurr, ANODE *pa)
         pcurr++;
     }
     pcurr = scan_str(pcurr, &pa->a_pargs);
+#if CONF_DESK_STANDALONE
+    if ((pa->a_type == AT_ISFILE) && !(pa->a_flags & (AF_ISDESK|AF_WINDOW)) && (*pcurr == ' '))
+    {
+        WORD high;
+
+        /* its workspace: resolution, SP_xxx, name */
+        pcurr = scan_2(pcurr, &high);
+        pcurr = scan_2(pcurr, &pa->a_mode);
+        pa->a_mode |= high << 8;
+        pcurr = scan_2(pcurr, &pa->a_how);
+        pcurr = scan_str(pcurr, &pa->a_space);
+        if (pa->a_space[0])
+            pa->a_flags |= AF_SPACE;
+    }
+#endif
 
 #if CONF_WITH_VIEWER_SUPPORT
     if (is_viewer(pa))
@@ -1732,6 +1747,11 @@ void app_save(WORD todisk)
             else if (pa->a_flags & AF_ATARI)
                 type |= INF_AT_ATARI;
             pcurr += sprintf(pcurr," %X%02X %s@",type,pa->a_funkey,pa->a_pargs);
+#if CONF_DESK_STANDALONE
+            if (pa->a_flags & AF_SPACE)
+                pcurr += sprintf(pcurr," %02X %02X %02X %s@",(pa->a_mode>>8)&0x00ff,
+                                pa->a_mode&0x00ff,pa->a_how&0x00ff,pa->a_space);
+#endif
         }
         *pcurr++ = '\r';
         *pcurr++ = '\n';

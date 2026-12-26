@@ -45,6 +45,10 @@
 #include "intmath.h"
 #include "deskins.h"
 #include "desksupp.h"
+#include "deskrez.h"
+#include "gsxdefs.h"
+#include "aesdefs.h"
+#include "biosdefs.h"
 
 
 /*
@@ -450,15 +454,17 @@ static WORD get_funkey(OBJECT *tree,ANODE *pa,BOOL installed)
  * With workspaces the dialog has one more line, for where a program runs:
  * here; in TOS mode, that is in a workspace of its own in one of the ST's
  * resolutions, for programs that want the screen for themselves; or in an
- * Atari of its own, for those that want the whole machine.  The line is not
+ * Atari of its own, for those that want the whole machine; or in a workspace with
+ * a name, which all programs with the same name there share.  The line is not
  * in the resource, as it makes no sense without our AES and SpriNT.
  */
-#define APTOSMODE   28      /* the text, the box, and the four buttons */
+#define APTOSMODE   28      /* the text, the box, and the five buttons */
 #define APTOSOFF    30
-#define APTOSLOW    31
-#define APTOSMED    32
-#define APATARI     33
-#define APTOSOBJS   34
+#define APSPACE     31      /* another workspace: space_dialog() */
+#define APTOSLOW    32
+#define APTOSMED    33
+#define APATARI     34
+#define APTOSOBJS   35
 
 static OBJECT app_tree[APTOSOBJS];
 
@@ -477,6 +483,96 @@ static void app_object(WORD n, WORD parent, UWORD type, UWORD flags, LONG spec, 
     obj->ob_height = h;
     objc_add(app_tree, parent, n);
 }
+
+/* ---- the workspace that a program is installed for ---- */
+
+#define LEN_SPACE   15
+
+static char space_name[LEN_SPACE + 1];
+static WORD space_mode, space_how;
+
+enum
+{
+    SD_ROOT, SD_TITLE, SD_NAME, SD_HINT, SD_TSCREEN, SD_SCREEN, SD_HERE, SD_CHANGE, SD_DESKTOP, SD_OK, SD_CANCEL,
+    SD_OBJECTS
+};
+
+/* FALSE: cancelled */
+static BOOL space_dialog(void)
+{
+    OBJECT tree[SD_OBJECTS];
+    TEDINFO ted;
+    char name[LEN_SPACE + 1], screen[40], *p;
+    WORD obj, mode = space_mode, how = space_how;
+
+    strcpy(name, space_name);
+    ted.te_ptext = name;
+    ted.te_ptmplt = (char *)_("Name: _______________");
+    ted.te_pvalid = (char *)"XXXXXXXXXXXXXXX";
+    ted.te_font = IBM;
+    ted.te_just = TE_LEFT;
+    ted.te_color = 0x1180;
+    ted.te_thickness = 0;
+    ted.te_txtlen = LEN_SPACE + 1;
+    ted.te_tmplen = strlen(ted.te_ptmplt) + 1;
+
+    mac_object(tree, SD_ROOT, NIL, G_BOX, FL3DBAK, 69888L, 0, 0, 38, 15);
+    rsrc_obfix(tree, SD_ROOT);
+    tree[SD_ROOT].ob_state = OUTLINED;
+    mac_object(tree, SD_TITLE, SD_ROOT, G_STRING, NONE, (LONG)_("Workspace for this program"), 1, 1, 36, 1);
+    tree[SD_TITLE].ob_state = 0xff00|WHITEBAK;
+    mac_object(tree, SD_NAME, SD_ROOT, G_FTEXT, EDITABLE, (LONG)&ted, 4, 3, ted.te_tmplen - 1, 1);
+    mac_object(tree, SD_HINT, SD_ROOT, G_STRING, NONE, (LONG)_("The same name: the same place"), 4, 5, 28, 1);
+    mac_object(tree, SD_TSCREEN, SD_ROOT, G_STRING, NONE, (LONG)_("Screen:"), 2, 7, 7, 1);
+    mac_object(tree, SD_SCREEN, SD_ROOT, G_STRING, NONE, (LONG)screen, 10, 7, 26, 1);
+    mac_object(tree, SD_HERE, SD_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK, (LONG)_("As here"), 10, 9, 10, 1);
+    mac_object(tree, SD_CHANGE, SD_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK, (LONG)_("Choose..."), 22, 9, 12, 1);
+    mac_object(tree, SD_DESKTOP, SD_ROOT, G_BUTTON, SELECTABLE|FL3DIND, (LONG)_("With a desktop"), 2, 11, 18, 1);
+    if (how & SP_DESKTOP)
+        tree[SD_DESKTOP].ob_state |= SELECTED;
+    mac_object(tree, SD_OK, SD_ROOT, G_BUTTON, SELECTABLE|EXIT|DEFAULT|FL3DIND|FL3DBAK, (LONG)_("OK"), 16, 13, 9, 1);
+    mac_object(tree, SD_CANCEL, SD_ROOT, G_BUTTON, SELECTABLE|EXIT|FL3DIND|FL3DBAK|LASTOB, (LONG)_("Cancel"), 27, 13, 9, 1);
+
+    do
+    {
+        if (how & SP_MODE)
+            resolution_name(mode, screen);
+        else
+            strcpy(screen, _("as where it is started"));
+        start_dialog(tree);
+        obj = form_do(tree, SD_NAME) & 0x7fff;
+        end_dialog(tree);
+        tree[obj].ob_state &= ~SELECTED;
+        if (obj == SD_HERE)
+            how &= ~(SP_MODE|SP_OTHER);
+        else if (obj == SD_CHANGE)
+        {
+            WORD m = workspace_resolution();
+
+            if (m >= 0)
+            {
+                mode = m;
+                how |= SP_MODE;
+                how = other_layers ? (how | SP_OTHER) : (how & ~SP_OTHER);
+            }
+        }
+    } while ((obj != SD_OK) && (obj != SD_CANCEL));
+
+    if (obj == SD_CANCEL)
+        return FALSE;
+    for (p = name; *p; p++)
+        if (*p == '@')                  /* the end of a name in EMUDESK.INF */
+            *p = '_';
+    while ((p > name) && (p[-1] == ' '))
+        *--p = '\0';
+    if (name[0])
+        strcpy(space_name, name);
+    space_mode = mode;
+    space_how = (tree[SD_DESKTOP].ob_state & SELECTED) ? (how | SP_DESKTOP) : (how & ~SP_DESKTOP);
+
+    return TRUE;
+}
+
 
 static OBJECT *app_dialog(void)
 {
@@ -502,10 +598,11 @@ static OBJECT *app_dialog(void)
     app_object(APTOSMODE, ROOT, G_STRING, NONE, (LONG)_("Runs in:"), tree[APPMFULL-2].ob_x, i, 9 * wc, hc);
     app_object(APTOSMODE+1, ROOT, G_IBOX, NONE, tree[APPMFULL-1].ob_spec,
                 tree[APPMFULL-1].ob_x + tree[APPMFULL-1].ob_width - 30 * wc, i, 30 * wc, hc);
-    app_object(APTOSOFF, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Here"), 0, 0, 6 * wc, hc);
-    app_object(APTOSLOW, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Low"), 7 * wc, 0, 5 * wc, hc);
-    app_object(APTOSMED, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Medium"), 13 * wc, 0, 8 * wc, hc);
-    app_object(APATARI, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Hatari"), 22 * wc, 0, 8 * wc, hc);
+    app_object(APTOSOFF, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Here"), 0, 0, 5 * wc, hc);
+    app_object(APSPACE, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags | EXIT, (LONG)_("Named"), 5 * wc + wc / 2, 0, 7 * wc, hc);
+    app_object(APTOSLOW, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Low"), 13 * wc + wc / 4, 0, 4 * wc, hc);
+    app_object(APTOSMED, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Med"), 17 * wc + wc / 2 + wc / 4, 0, 4 * wc, hc);
+    app_object(APATARI, APTOSMODE+1, G_BUTTON, tree[APPMFULL].ob_flags, (LONG)_("Hatari"), 22 * wc + wc / 4, 0, 7 * wc + wc / 2 + wc / 4, hc);
     tree[APATARI].ob_flags |= LASTOB;
 
     return tree;
@@ -525,6 +622,9 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
 {
     OBJECT *tree;
     WORD field, exitobj, funkey;
+#if CONF_DESK_STANDALONE
+    WORD where = 0;
+#endif
     WORD change = 0;    /* -ve means cancel, 0 means no change, +ve means change */
     char name[LEN_ZFNAME];
 
@@ -577,13 +677,31 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
 #if CONF_DESK_STANDALONE
     if (tree == app_tree)
     {
-        field = (pa->a_flags & AF_TOSLOW) ? APTOSLOW : (pa->a_flags & AF_TOSMED) ? APTOSMED :
+        if (pa->a_flags & AF_SPACE)
+        {
+            strlcpy(space_name, pa->a_space, sizeof(space_name));
+            space_mode = pa->a_mode;
+            space_how = pa->a_how;
+        }
+        else
+        {
+            /* its own name; with 16 bits and more a desktop costs nothing */
+            WORD i;
+
+            for (i = 0; (i < LEN_SPACE) && pfname[i] && (pfname[i] != '.'); i++)
+                space_name[i] = pfname[i];
+            space_name[i] = '\0';
+            space_mode = 0;
+            space_how = (gl_nplanes > 8) ? SP_DESKTOP : 0;
+        }
+        field = (pa->a_flags & AF_SPACE) ? APSPACE : (pa->a_flags & AF_TOSLOW) ? APTOSLOW : (pa->a_flags & AF_TOSMED) ? APTOSMED :
                 (pa->a_flags & AF_ATARI) ? APATARI : APTOSOFF;
         if (atari_program())
             tree[APATARI].ob_state &= ~DISABLED;
         else
             tree[APATARI].ob_state |= DISABLED;
         tree[field].ob_state |= SELECTED;
+        where = field;
     }
 #endif
 
@@ -594,6 +712,20 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
 
         switch(exitobj&0x7fff)
         {
+#if CONF_DESK_STANDALONE
+        case APSPACE:
+            if (tree != app_tree)
+                break;
+            end_dialog(tree);
+            if (space_dialog())
+                where = APSPACE;
+            for (field = APTOSOFF; field < APTOSOBJS; field++)
+                tree[field].ob_state &= ~SELECTED;
+            tree[where].ob_state |= SELECTED;
+            start_dialog(tree);
+            exitobj = -1;
+            break;
+#endif
         case APINSTAL:      /* (re)install an application */
             if (!installed)
                 pa = app_alloc();
@@ -618,7 +750,7 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
 
 #if CONF_DESK_STANDALONE
             if (tree != app_tree)       /* it cannot be changed now */
-                pa->a_flags &= AF_TOSLOW|AF_TOSMED|AF_ATARI;
+                pa->a_flags &= AF_TOSLOW|AF_TOSMED|AF_ATARI|AF_SPACE;
             else
             {
                 pa->a_flags = 0;
@@ -637,6 +769,15 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
                 pa->a_flags |= AF_ISPARM;
             if (field & 2)
                 pa->a_flags |= AF_ISCRYS;
+#if CONF_DESK_STANDALONE
+            if ((tree == app_tree) && (tree[APSPACE].ob_state & SELECTED))
+            {
+                pa->a_flags |= AF_SPACE;
+                pa->a_mode = space_mode;
+                pa->a_how = space_how;
+                scan_str(space_name, &pa->a_space);
+            }
+#endif
             if (tree[APDEFAPP].ob_state & SELECTED)
                 pa->a_flags |= AF_APPDIR;
             if (tree[APPMFULL].ob_state & SELECTED)

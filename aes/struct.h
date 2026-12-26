@@ -172,6 +172,7 @@ struct aespd                /* process descriptor */
         OBJECT  *p_mntree;      /* menu bar set by this process (menu_bar()), or NULL */
 #if CONF_WITH_WORKSPACES
         struct wspace *p_ws;    /* its workspace (gemws.h); NULL: the first one */
+        WORD    p_next;         /* WSO_NEXT: number, or 0 */
         struct wspace *p_home;  /* WSO_FULL: the one it came from, else NULL */
 #endif
         char    p_file[34];         /* MiNT mode, for shel_read(): the name of the */

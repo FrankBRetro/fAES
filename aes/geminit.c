@@ -1067,6 +1067,7 @@ void gem_main(void)
         rlr->p_mntree = NULL;
 #if CONF_WITH_WORKSPACES
         rlr->p_ws = NULL;
+        rlr->p_next = 0;
 #endif
         rlr->p_title[0] = '\0';
     }

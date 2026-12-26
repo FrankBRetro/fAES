@@ -192,6 +192,11 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
             ret = mn_shown() ? gl_mnppd->p_pid : -1;
             break;
         }
+#if CONF_WITH_WORKSPACES
+        /* not while the user has a menu of the other one open */
+        while (gl_mint && SHOW_IT && ws->ws_mndown && (rlr != ctl_pd))
+            ev_timer(20L);
+#endif
         if (gl_mint && SHOW_IT && mn_background((OBJECT *)MM_ITREE))
             break;
         mn_bar((OBJECT *)MM_ITREE, SHOW_IT);
@@ -448,7 +453,11 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         sh_read((char *)SH_PCMD, (char *)SH_PTAIL);
         break;
     case SHEL_WRITE:
+#if CONF_WITH_WORKSPACES
+        ret = ws_exec(SH_DOEX, SH_ISGR, SH_ISCR, (const char *)SH_PCMD, (const char *)SH_PTAIL);
+#else
         ret = sh_write(SH_DOEX, SH_ISGR, SH_ISCR, (const char *)SH_PCMD, (const char *)SH_PTAIL);
+#endif
         break;
     case SHEL_GET:
         ret = sh_get((void*)SH_PBUFFER, SH_LEN);

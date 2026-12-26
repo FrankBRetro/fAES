@@ -708,6 +708,11 @@ typedef struct mform
                                             /* only read it; number 0 is that of the caller. */
                                             /* Returns 0x100 | the value, 0: not possible there */
 #define WSO_PICTURE 8                       /* returns 1: this AES has G_PICTURE */
+#define WSO_NAME    9                       /* number or 0: the caller's; "program" is its name, up to */
+                                            /* 15 letters.  Returns 1 */
+#define WSO_FIND    10                      /* the number of the one with that name, or 0 */
+#define WSO_NEXT    11                      /* what the caller starts next with SHW_EXEC goes to this */
+                                            /* one, which is shown then.  Waits for its desktop */
 #define WSO_OTHER   0x8000                  /* ... for WSO_OPEN: not as AIS_LAYERS says */
 #define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */

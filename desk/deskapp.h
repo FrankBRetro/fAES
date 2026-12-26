@@ -37,6 +37,7 @@
 #define AF_TOSMED 0x0200        /* ... in ST medium */
 #define AF_ATARI  0x0400        /* in an Atari of its own: see atari_program() */
                             /* flags applicable to icons */
+#define AF_SPACE  0x0800        /* in the workspace a_space, see space_enter() */
 #define AF_ISEXEC 0x4000        /* this is an executable file */
 #define AF_WINDOW 0x8000        /* this is an anode for a window icon */
 
@@ -106,6 +107,11 @@ WORD app_icontype(WORD index, CICON **pcolour);     /* G_CICON or G_ICON for g_i
  *      a_pdata: document type, as TOS wildcard, up to 5 chars (e.g. *.DAT)
  *      a_pargs: fixed argument(s) for application, up to 11 chars
  */
+/* a_how */
+#define SP_DESKTOP  0x01        /* with a desktop in it */
+#define SP_MODE     0x02        /* a_mode is one, else as the workspace that we are in */
+#define SP_OTHER    0x04        /* WSO_OTHER */
+
 typedef struct _applstr ANODE;
 struct _applstr
 {
@@ -118,6 +124,11 @@ struct _applstr
     char *a_pappl;              /* see comments above */
     char *a_pdata;              /* see comments above */
     char *a_pargs;              /* see comments above */
+#if CONF_DESK_STANDALONE
+    char *a_space;              /* AF_SPACE: name of its workspace, */
+    WORD a_mode;                /* the resolution for WSO_OPEN, */
+    WORD a_how;                 /* and SP_xxx */
+#endif
     WORD a_aicon;               /* application icon # */
     WORD a_dicon;               /* data icon # */
     WORD a_xspot;               /* desired spot on desk */

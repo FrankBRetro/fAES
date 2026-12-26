@@ -68,6 +68,7 @@ struct wspace
 {
     WSPACE  *ws_next;
     WORD    ws_num;             /* 1, 2, 3... */
+    char    ws_name[16];        /* or empty */
     WORD    ws_leftx, ws_lefty; /* where the pointer was when it was last shown */
     WORD    ws_rawhide;         /* a TOS workspace that is not shown: how often the */
     WORD    ws_rawform[37];     /* pointer is switched off, and its form (Line-A's) */
@@ -310,6 +311,7 @@ AESPD *ws_desktop(WSPACE *w);
 #define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
 BOOL ws_newcolours(void);
 void ws_ended(WSPACE *w);
+WORD ws_exec(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *ptail);
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail);
 #endif
 

@@ -48,6 +48,32 @@ char *tail_name;
 
 #if CONF_DESK_STANDALONE
 UWORD pro_tosmode;
+ANODE *pro_space;
+
+
+/*
+ * The next program that we start goes to the workspace that it is installed for:
+ * the one with that name, or a new one.  FALSE: there is no room for that.
+ */
+static BOOL space_enter(ANODE *pa)
+{
+    WORD n, mode;
+
+    n = shel_write(SHW_WORKSPACE, WSO_FIND, 0, pa->a_space, NULL);
+    if (n <= 0)
+    {
+        mode = ((pa->a_how & SP_MODE) ? (WSO_MODE | pa->a_mode) : 0) | ((pa->a_how & SP_OTHER) ? WSO_OTHER : 0);
+        n = shel_write(SHW_WORKSPACE, WSO_OPEN, mode, (pa->a_how & SP_DESKTOP) ? NULL : "", "");
+        /* EMUDESK.INF may come from another machine: then as this one */
+        if ((n <= 0) && (pa->a_how & SP_MODE))
+            n = shel_write(SHW_WORKSPACE, WSO_OPEN, 0, (pa->a_how & SP_DESKTOP) ? NULL : "", "");
+        if (n <= 0)
+            return FALSE;
+        shel_write(SHW_WORKSPACE, WSO_NAME, n, pa->a_space, NULL);
+    }
+
+    return shel_write(SHW_WORKSPACE, WSO_NEXT, n, NULL, NULL) > 0;
+}
 
 /* the number of ST low or medium for shel_write(SHW_WORKSPACE) */
 static WORD tos_resolution(BOOL medium)
@@ -105,6 +131,14 @@ static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
         return FALSE;
     }
     pro_tosmode = 0;
+    if (pro_space && has_workspaces(&ret) && !space_enter(pro_space))
+    {
+        pro_space = NULL;
+        desk_busy_off();
+        form_alert(1, (char *)_("[1][There is not enough memory|for another workspace.][  OK  ]"));
+        return FALSE;
+    }
+    pro_space = NULL;
 #endif
 
 #if CONF_DESK_LONGNAMES

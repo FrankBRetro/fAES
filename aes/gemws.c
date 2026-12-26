@@ -1971,6 +1971,52 @@ static BOOL ws_close(WSPACE *w)
  *            in another workspace.  Word 5 of the message is the number of the
  *            one that it is called from
  */
+/* the workspace with this name; small and capital letters are the same */
+static WSPACE *named(const char *name)
+{
+    WSPACE *w;
+    WORD i;
+
+    for (w = &ws_first; w; w = w->ws_next)
+    {
+        if (!w->ws_name[0])
+            continue;
+        for (i = 0; w->ws_name[i] && (toupper(w->ws_name[i]) == toupper(name[i])); i++)
+            ;
+        if (!w->ws_name[i] && (!name[i] || (i == sizeof(w->ws_name) - 1)))
+            return w;
+    }
+
+    return NULL;
+}
+
+
+/* shel_write() of a program: after WSO_NEXT it is started in that workspace */
+WORD ws_exec(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *ptail)
+{
+    WSPACE *w, *mine = ws;
+    WORD ret, mode = doex & 0xff;
+
+    w = (rlr->p_next && ((mode == SHW_NOEXEC) || (mode == SHW_EXEC))) ? ws_nth(rlr->p_next) : NULL;
+    if (!w)
+        return sh_write(doex, isgem, isover, pcmd, ptail);
+
+    rlr->p_next = 0;
+    rlr->p_ws = w;                      /* mint_launch() starts it where we are */
+    ws_use(w);
+    ret = sh_write(doex, isgem, isover, pcmd, ptail);
+    rlr->p_ws = mine;
+    ws_use(mine);
+    if (ret > 0)
+    {
+        w->ws_used = TRUE;
+        ws_show(w);
+    }
+
+    return ret;
+}
+
+
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
 {
     WSPACE *w, *mine = ws;
@@ -2058,6 +2104,31 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         return 0x100 | gl_setting[ret];
     case WSO_PICTURE:
         return 1;
+    case WSO_NAME:
+        w = n ? ws_nth(n) : ws;
+        if (!w || !pcmd)
+            return 0;
+        strlcpy(w->ws_name, pcmd, sizeof(w->ws_name));
+        ws_use(w);
+        mn_again();
+        ws_use(mine);
+        return 1;
+    case WSO_FIND:
+        w = pcmd ? named(pcmd) : NULL;
+        return w ? w->ws_num : 0;
+    case WSO_NEXT:
+        w = ws_nth(n);
+        if (!w || w->ws_vs.vs_tos)
+            return 0;
+        /*
+         * if a desktop is being started there, first that one: else it would be
+         * in front of the program.  It is there when it has a menu bar.
+         */
+        if (!w->ws_mntree && w->ws_used)
+            for (ret = 0; (ret < 100) && (w = ws_nth(n)) && !w->ws_mntree; ret++)
+                ev_timer(50L);
+        rlr->p_next = n;
+        return ws_nth(n) != NULL;
     case WSO_LAYERS:
         w = (n >> 8) ? ws_nth(n >> 8) : ws;
         if (!w || w->ws_vs.vs_tos)

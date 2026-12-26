@@ -14,6 +14,8 @@
 extern char *tail_name;
 #endif
 #if CONF_DESK_STANDALONE
+struct _applstr;
+extern struct _applstr *pro_space;     /* the next one gets the workspace of this anode */
 extern UWORD pro_tosmode;       /* AF_TOSLOW or AF_TOSMED: the next one gets a workspace */
 #endif
 WORD pro_run(WORD isgraf, char *cmd, char *tail, WORD wh, WORD curr);

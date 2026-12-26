@@ -1035,6 +1035,7 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
 #endif
 #if CONF_DESK_STANDALONE
         pro_tosmode = pa->a_flags & (AF_TOSLOW|AF_TOSMED);
+        pro_space = (pa->a_flags & AF_SPACE) ? pa : NULL;
 #endif
         return pro_run(isgraf, pa->a_pappl, G.g_work, G.g_cwin, curr);
     }
@@ -1080,6 +1081,7 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
         }
 #if CONF_DESK_STANDALONE
         pro_tosmode = ret ? pa->a_flags & (AF_TOSLOW|AF_TOSMED) : 0;
+        pro_space = (ret && (pa->a_flags & AF_SPACE)) ? pa : NULL;
 #endif
         return ret ? pro_run(isgraf, app_path, G.g_work, G.g_cwin, curr) : FALSE;
     }

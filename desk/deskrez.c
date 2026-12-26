@@ -471,6 +471,43 @@ int change_resolution(WORD *newres,WORD *newmode)
 
 
 #if CONF_DESK_STANDALONE
+/* what workspace_resolution() has returned, in up to 21 letters */
+void resolution_name(WORD mode, char *s)
+{
+    static const UWORD widths[] = MACVID_WIDTHS, heights[] = MACVID_HEIGHTS;
+    static const WORD ttcolours[] = { 16, 4, 2, 0, 16, 0, 2, 256 };
+    WORD i;
+
+    if (has_videl)
+    {
+        if (mode & MACVID_MODE)
+        {
+            i = (mode & MACVID_SIZES) / MACVID_SIZE;
+            if (i)
+                s += sprintf(s, "%d x %d", widths[i-1], heights[i-1]);
+            else
+                s += sprintf(s, "%s", _("As at start"));
+            sprintf(s, _(", %d bits"), ((mode & VIDEL_BPPMASK) == VIDEL_TRUECOLOR) ? 16 : 32);
+        }
+        else if ((mode & VIDEL_BPPMASK) == VIDEL_TRUECOLOR)
+            sprintf(s, _("%d wide, 16 bits"), (mode & VIDEL_80COL) ? 640 : 320);
+        else
+            sprintf(s, _("%d wide, %d colours"), (mode & VIDEL_80COL) ? 640 : 320, 1 << (1 << (mode & VIDEL_BPPMASK)));
+        return;
+    }
+    if (has_tt_shifter)
+    {
+        sprintf(s, _("TT, %d colours"), ttcolours[mode & 7]);
+        return;
+    }
+    i = mode / WSO_PLANES;
+    mode &= WSO_PLANES - 1;
+    if (!i)
+        i = (mode == ST_LOW) ? 4 : (mode == ST_MEDIUM) ? 2 : 1;
+    sprintf(s, _("%s, %d colours"), (mode == ST_LOW) ? _("Low") : (mode == ST_MEDIUM) ? _("Medium") : _("High"), 1 << i);
+}
+
+
 /*
  *  workspace_resolution(): which resolution is a new workspace to have?
  *

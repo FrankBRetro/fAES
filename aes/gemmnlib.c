@@ -629,7 +629,7 @@ static char     wsm_text[WSM_LINES][WSM_WIDTH+1];
 static WSPICK   wsm_pick[WSM_LINES];    /* op is WSM_NONE: nothing to choose */
 static WORD     wsm_n;
 static OBJECT   wsm_title;              /* the title, for do_chg() */
-static char     wsm_name[14];
+static char     wsm_name[20];
 
 
 static void wsm_drawgadget(void)
@@ -681,9 +681,18 @@ static void wsm_layout(OBJECT *tree)
     rc_copy(&t, &ws->ws_mcycle);
     room -= gl_wbox + gl_wchar;
 
-    strcpy(wsm_name, " Workspace 1 ");
-    wsm_name[11] = '0' + mine;
-    chars = 13;
+    if (ws->ws_name[0])
+    {
+        wsm_name[0] = ' ';
+        strcpy(wsm_name + 1, ws->ws_name);
+        strcat(wsm_name, " ");
+    }
+    else
+    {
+        strcpy(wsm_name, " Workspace 1 ");
+        wsm_name[11] = '0' + mine;
+    }
+    chars = strlen(wsm_name);
     if (room < chars * gl_wchar)
     {
         strcpy(wsm_name, " 1 ");
@@ -812,6 +821,8 @@ static void wsm_build(void)
             continue;
         strcpy(text, "  Workspace 1");
         text[12] = '0' + num;
+        if (w->ws_name[0])
+            strcpy(text + 2, w->ws_name);
         if (w->ws_ocnt)                 /* a dialog is open there */
             strcat(text, " !");
         i = wsm_line(text, WSM_SHOW, num, NULL);
