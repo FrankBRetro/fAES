@@ -874,7 +874,7 @@ static WORD ins_app_dialog(ANODE *pa, char *pathname, char *pfname, BOOL install
             {
                 pa->a_flags |= AF_SPACE;
                 pa->a_mode = space_mode;
-                pa->a_how = space_how;
+                pa->a_how = space_how | (pa->a_how & SP_PLAIN);
                 scan_str(space_name, &pa->a_space);
             }
 #endif

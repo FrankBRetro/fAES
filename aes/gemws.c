@@ -129,6 +129,15 @@ static BOOL direct;                 /* ws_vdi(): this call is ws_show()'s */
  */
 static EVB *mgr_evb[MAX_WS];
 
+/*
+ * Who sends a message.  The gadget and the keys for another workspace are looked at in
+ * forker(), and rlr is -1 there: a 68000 does not even read from there
+ */
+static WORD from_whom(void)
+{
+    return (rlr == (AESPD *)-1) ? 0 : rlr->p_pid;
+}
+
 /* for ws_service() */
 static BOOL want_open;              /* somebody waits for a new one */
 static WORD open_mode;              /* its resolution */
@@ -613,7 +622,7 @@ BOOL ws_newcolours(void)
     {
         bzero(msg, sizeof(msg));
         msg[0] = MS_COLOURS;
-        msg[1] = rlr->p_pid;
+        msg[1] = from_whom();
         aq_post(p, msg);
     }
 
@@ -1143,7 +1152,7 @@ BOOL ws_show(WSPACE *w)
         {
             bzero(msg, sizeof(msg));
             msg[0] = MS_SHOWN;
-            msg[1] = rlr->p_pid;
+            msg[1] = from_whom();
             msg[5] = w->ws_num;
             msg[6] = ws_desktop(w) != NULL;
             aq_post(p, msg);
@@ -2139,6 +2148,29 @@ WORD ws_exec(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *p
 }
 
 
+/* the SpIDE version of a program, if there is one: WSO_BEST */
+static WORD ws_best(char *path)
+{
+    char other[128], *file, *p;
+
+    if (!gl_setting[AIS_SPIDE] || !path || (strlen(path) > sizeof(other) - 8))
+        return 0;
+    for (file = p = path; *p; p++)
+        if (*p == '\\')
+            file = p + 1;
+    if (file == path)
+        return 0;
+    strlcpy(other, path, file - path + 1);
+    strcat(other, "SPIDE\\");
+    strcat(other, file);
+    if (dos_chmod(other, F_GETMOD, 0) < 0)
+        return 0;
+    strcpy(path, other);
+
+    return 1;
+}
+
+
 /*
  * Recent documents, from all programs: WSO_DOCUMENT.  0: path has been opened or written by
  * the caller, or by the program with this file name; 1 to 10: the n-th one, the last one first
@@ -2314,7 +2346,7 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         if (ret >= AIS_COUNT)
             return 0;
         before = gl_setting[ret];
-        if ((ret == AIS_MENUS) || (ret == AIS_BOXES) || (ret == AIS_WINDOWS))
+        if ((ret == AIS_MENUS) || (ret == AIS_BOXES) || (ret == AIS_WINDOWS) || (ret == AIS_DESK))
         {
             if (((n & 0xff) >= 10) && ((n & 0xff) <= 100))
                 gl_setting[ret] = n & 0xff;
@@ -2343,7 +2375,7 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
                     ws_use(mine);
                 }
         }
-        if (((ret == AIS_THEME) || (ret == AIS_WINDOWS)) && (gl_setting[ret] != before))
+        if (((ret == AIS_THEME) || (ret == AIS_WINDOWS) || (ret == AIS_DESK)) && (gl_setting[ret] != before))
         {
             bzero(msg, sizeof(msg));
             msg[0] = MS_THEME;
@@ -2367,6 +2399,8 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
     case WSO_SMALL:
         rlr->p_small = n && lay_can();
         return rlr->p_small;
+    case WSO_BEST:
+        return ws_best((char *)pcmd);
     case WSO_DOCUMENT:
         return ws_document(n, (char *)pcmd, (char *)ptail);
     case WSO_PLACE:
@@ -3246,7 +3280,8 @@ static LONG do_setting(WORD argc, char arg[MAX_ARG][LEN_ARG])
 {
     static const char *const name[AIS_COUNT] =
         { "GADGETS", "BLOCKING", "HOTKEYS", "LAYERS", "MENUS", "DIALOGS", "DRAGGING", "THEME", "WINDOWS", "HIDING",
-          "SNAP", "GROWING", "SOLID", "SIZING", "SCROLLING" };
+          "SNAP", "GROWING", "SOLID", "SIZING", "SCROLLING",
+          "SPIDE", "DESKTOP" };
     WORD i, was, now;
 
     for (i = 0; (i < AIS_COUNT) && (argc > 1); i++)

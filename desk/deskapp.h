@@ -117,6 +117,7 @@ WORD app_icontype(WORD index, CICON **pcolour);     /* G_CICON or G_ICON for g_i
 #define SP_OTHER    0x04        /* WSO_OTHER */
 #define SP_WINDOW   0x10        /* in EMUDESK.INF: AF_SMALL */
 #define SP_HIGH     0x20        /* in EMUDESK.INF: AF_TOSHIGH, the other place says AF_TOSLOW */
+#define SP_PLAIN    0x40        /* not its SpIDE version: WSO_BEST */
 #define SP_COARSE   0x08        /* in EMUDESK.INF: AF_COARSE */
 
 typedef struct _applstr ANODE;

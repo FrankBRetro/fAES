@@ -487,6 +487,10 @@ void w_drawdesk(GRECT *pc)
 }
 
 
+#if CONF_WITH_3D_OBJECTS
+static BOOL no_vslide, no_hslide;       /* see w_bldvbar() */
+#endif
+
 static void w_cpwalk(WORD wh, WORD obj, WORD depth, BOOL usetrue)
 {
     GRECT   c;
@@ -508,6 +512,10 @@ static void w_cpwalk(WORD wh, WORD obj, WORD depth, BOOL usetrue)
     }
 
     w_bldactive(wh);
+#if CONF_WITH_3D_OBJECTS
+    if (((obj == W_VSLIDE) && no_vslide) || ((obj == W_HSLIDE) && no_hslide))
+        return;                         /* there is no room for it */
+#endif
     do_walk(wh, gl_awind, obj, depth, &c);
 }
 
@@ -554,31 +562,46 @@ static void w_setcolor(WINDOW *pw, WORD gadget, BOOL istop)
 /*
  * main routines to build a window with 3D objects
  */
+/*
+ * In a window that is not high (or wide) enough for both arrows and a slider there is
+ * no slider, only a bar behind the arrows, and they share what room there is.  Else they
+ * would be drawn over each other.
+ */
+#define LEAST(box)  (3 * (box))
+
 static void w_bldvbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w, WORD h)
 {
-    WORD size, posn;
+    WORD size, posn, arrow = gl_hbox, step = adj_hbox;
 
     w_setcolor(pw, W_VBAR, istop);
     w_adjust(W_DATA, W_VBAR, x, y, adj_wbox, h);
 
     y = 0;
+    no_vslide = (kind & UPARROW) && (kind & DNARROW) && (h < LEAST(adj_hbox));
+    if (no_vslide && (h < 2 * adj_hbox + 1))
+    {
+        step = h / 2;
+        arrow = step - (adj_hbox - gl_hbox);
+        if (arrow < 4)
+            return;
+    }
 
     if (kind & UPARROW)
     {
         w_setcolor(pw, W_UPARROW, istop);
-        w_adjust(W_VBAR, W_UPARROW, ADJ3DSTD, y+ADJ3DSTD, gl_wbox, gl_hbox);
-        y += adj_hbox;      /* adjust y for VSLIDE */
-        h -= adj_hbox;      /* adjust h for VSLIDE */
+        w_adjust(W_VBAR, W_UPARROW, ADJ3DSTD, y+ADJ3DSTD, gl_wbox, arrow);
+        y += step;          /* adjust y for VSLIDE */
+        h -= step;          /* adjust h for VSLIDE */
     }
 
     if (kind & DNARROW)
     {
-        h -= adj_hbox;      /* adjust h for DNARROW, VSLIDE */
+        h -= step;          /* adjust h for DNARROW, VSLIDE */
         w_setcolor(pw, W_DNARROW, istop);
-        w_adjust(W_VBAR, W_DNARROW, ADJ3DSTD, y+h+ADJ3DSTD-1, gl_wbox, gl_hbox);
+        w_adjust(W_VBAR, W_DNARROW, ADJ3DSTD, y+h+ADJ3DSTD-1, gl_wbox, arrow);
     }
 
-    if (kind & VSLIDE)
+    if ((kind & VSLIDE) && !no_vslide)
     {
         w_setcolor(pw, W_VSLIDE, istop);
         w_adjust(W_VBAR, W_VSLIDE, 0, y, adj_wbox, h);
@@ -594,29 +617,37 @@ static void w_bldvbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w
 
 static void w_bldhbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w, WORD h)
 {
-    WORD size, posn;
+    WORD size, posn, arrow = gl_wbox, step = adj_wbox;
 
     w_setcolor(pw, W_HBAR, istop);
     w_adjust(W_DATA, W_HBAR, x, y, w, adj_hbox);
 
     x = 0;
+    no_hslide = (kind & LFARROW) && (kind & RTARROW) && (w < LEAST(adj_wbox));
+    if (no_hslide && (w < 2 * adj_wbox + 1))
+    {
+        step = w / 2;
+        arrow = step - (adj_wbox - gl_wbox);
+        if (arrow < 4)
+            return;
+    }
 
     if (kind & LFARROW)
     {
         w_setcolor(pw, W_LFARROW, istop);
-        w_adjust(W_HBAR, W_LFARROW, x+ADJ3DSTD, ADJ3DSTD, gl_wbox, gl_hbox);
-        x += adj_wbox;      /* adjust x for HSLIDE */
-        w -= adj_wbox;      /* adjust w for HSLIDE */
+        w_adjust(W_HBAR, W_LFARROW, x+ADJ3DSTD, ADJ3DSTD, arrow, gl_hbox);
+        x += step;          /* adjust x for HSLIDE */
+        w -= step;          /* adjust w for HSLIDE */
     }
 
     if (kind & RTARROW)
     {
-        w -= adj_wbox;      /* adjust w for RTARROW, HSLIDE */
+        w -= step;          /* adjust w for RTARROW, HSLIDE */
         w_setcolor(pw, W_RTARROW, istop);
-        w_adjust(W_HBAR, W_RTARROW, x+w-1+ADJ3DSTD, ADJ3DSTD, gl_wbox, gl_hbox);
+        w_adjust(W_HBAR, W_RTARROW, x+w-1+ADJ3DSTD, ADJ3DSTD, arrow, gl_hbox);
     }
 
-    if (kind & HSLIDE)
+    if ((kind & HSLIDE) && !no_hslide)
     {
         w_setcolor(pw, W_HSLIDE, istop);
         w_adjust(W_HBAR, W_HSLIDE, x, 0, w, adj_hbox);
@@ -1590,7 +1621,7 @@ WORD wm_highest(AESPD *p)
 
 
 /* what the user has chosen, for all workspaces: see WSO_SETTING */
-UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85, 1, 0, 100, 1, 1, 1, 0, CONF_WITH_LAYERS, CONF_WITH_LAYERS };
+UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85, 1, 0, 100, 1, 1, 1, 0, CONF_WITH_LAYERS, CONF_WITH_LAYERS, CONF_WITH_LAYERS, 70 };
 
 /*
  * A slider that the user has got hold of goes with the mouse.  What its program says

@@ -819,7 +819,11 @@ static WORD fm_dowait(OBJECT *tree, WORD start_fld)
      * Who is typing somewhere else shall not type into it.  (A program without
      * a menu bar is an accessory, that the user has just called.)
      */
-    if (!rlr->p_mntree || (gl_mnppd == rlr) || !gl_mnppd)
+    if (!rlr->p_mntree || (gl_mnppd == rlr) || !gl_mnppd
+#if CONF_WITH_WORKSPACES
+     || (rlr->p_flags & AP_LAUNCH)      /* called from the menu at the right */
+#endif
+       )
         set_focus(d);
     else
         Bconout(2, 0x07);

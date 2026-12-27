@@ -739,7 +739,9 @@ typedef struct mform
 #define  AIS_SOLID   12                     /*  as AIS_OPAQUE, where windows are not layers */
 #define  AIS_SIZING  13                     /*  windows are drawn while their size changes */
 #define  AIS_SCROLL  14                     /*  and while a slider is moved */
-#define  AIS_COUNT   15                     /*  returns 0x100 | the value then */
+#define  AIS_SPIDE   15                     /*  programs start in their SpIDE version: WSO_BEST */
+#define  AIS_DESK    16                     /*  ... how opaque the windows of the desktop and of Apps are */
+#define  AIS_COUNT   17                     /*  returns 0x100 | the value then */
 #define WSO_LAYERS  7                       /* the same for one: (number << 8) | 0 or 1, or | 0xff: */
                                             /* only read it; number 0 is that of the caller. */
                                             /* Returns 0x100 | the value, 0: not possible there */
@@ -764,6 +766,10 @@ typedef struct mform
 #define WSO_DOCUMENT 16                     /* 0: "program" is the path of a document that the caller */
                                             /* has opened or saved (or the program with the file name */
                                             /* in "command line"); 1 to 10: gives both, the last first */
+#define WSO_BEST    17                      /* "program" is the path of an installed one, in a buffer */
+                                            /* of 128 bytes or more: if there is a SpIDE version, */
+                                            /* X:\DIR\SPIDE\NAME.PRG for X:\DIR\NAME.PRG, and the user */
+                                            /* wants those, that is there then and 1 is returned */
 #define WSO_PLACE   14                      /* a place in the menu bar of the caller's workspace, */
                                             /* n pixels wide (0: no more). */
                                             /* "program" are its pixels, 0x00rrggbb, each line as long */

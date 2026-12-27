@@ -2262,7 +2262,7 @@ void app_save(WORD todisk)
             pcurr += sprintf(pcurr," %X%02X %s@",type,pa->a_funkey,pa->a_pargs);
 #if CONF_DESK_STANDALONE
             more = ((pa->a_flags & AF_COARSE) ? SP_COARSE : 0) | ((pa->a_flags & AF_SMALL) ? SP_WINDOW : 0)
-                    | (((pa->a_flags & AF_TOSHIGH) == AF_TOSHIGH) ? SP_HIGH : 0);
+                    | (((pa->a_flags & AF_TOSHIGH) == AF_TOSHIGH) ? SP_HIGH : 0) | (pa->a_how & SP_PLAIN);
             if (pa->a_flags & AF_SPACE)
                 pcurr += sprintf(pcurr," %02X %02X %02X %s@",(pa->a_mode>>8)&0x00ff,
                                 pa->a_mode&0x00ff,(pa->a_how|more)&0x00ff,pa->a_space);

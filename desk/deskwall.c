@@ -48,9 +48,9 @@ enum { NONE_AT_ALL, ANY, THIS_ONE };
 
 #define LEN_NAME    64
 
-static WORD kind = ANY;                 /* what the user wants */
+static WORD kind = THIS_ONE;            /* what the user wants; at first the picture of this release */
 static WORD how = FILL;
-static char wanted[LEN_NAME];
+static char wanted[LEN_NAME] = "Tyndrum";
 static WORD solid = 70;                 /* our windows, in per cent */
 
 static FDB wall;                        /* fd_addr NULL: there is none */
@@ -167,6 +167,13 @@ void wall_background(void)
 }
 
 
+/* the AES tells Apps, whose windows look the same */
+static void tell_solid(void)
+{
+    shel_write(SHW_WORKSPACE, WSO_SETTING, (AIS_DESK << 8) | solid, NULL, NULL);
+}
+
+
 /* one sees through the background of our windows, if the AES has them as layers */
 void wall_glass(WORD handle)
 {
@@ -186,6 +193,7 @@ char *wall_read(char *pcurr)
     pcurr = scan_2(pcurr, &solid);
     if ((solid < 10) || (solid > 100))
         solid = 70;
+    tell_solid();
     kind = ((k >= NONE_AT_ALL) && (k <= THIS_ONE)) ? k : ANY;
     how = ((h == TILE) || (h == FIT_WIDTH)) ? h : FILL;
     while (*pcurr == ' ')
@@ -360,6 +368,7 @@ WORD wall_dialog(void)
                 ret = (solid != part[i]);
                 solid = part[i];
             }
+        tell_solid();
         for (pw = G.g_wfirst; pw; pw = pw->w_next)
             if (pw->w_id)
                 wall_glass(pw->w_id);

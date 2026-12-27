@@ -16,6 +16,10 @@
 #include "bdosbind.h"
 #include "biosbind.h"
 #include "xbiosbind.h"
+#include "intmath.h"
+#include "tosvars.h"
+#include "biosext.h"
+#include "vdi_inline.h"
 
 
 /* Local Constants */
@@ -315,6 +319,44 @@ static void (* const esctbl[])(Vwk *) =
 };
 
 
+#if CONF_WITH_MACVID
+/*
+ * v_shapes: boxes, circles, paths, gradients and SVG with all pixels of the Mac's display:
+ * see SpriNTtoMac, doc/SHAPES-FOR-SPIDE.txt.  Escape 21320 ("SH").
+ *
+ * inputs:
+ *   CONTRL[3] = length of the list, 0: is there such a call?
+ *   PTSIN[0], [1] = the origin
+ *   INTIN[] = the list
+ *
+ * output:
+ *   CONTRL[4] = 1
+ *   INTOUT[0] = 1: done, 0: not here, or there is an error in the list
+ */
+static void v_shapes(Vwk *vwk)
+{
+    MACOP op;
+
+    CONTRL[4] = 1;
+    INTOUT[0] = MAC_DRAWS && (v_planes == 32);
+    if (!INTOUT[0] || !CONTRL[3])
+        return;
+    mac_screen(&op);
+    op.x1 = vwk->clip ? vwk->xmn_clip : 0;
+    op.y1 = vwk->clip ? vwk->ymn_clip : 0;
+    op.x2 = vwk->clip ? vwk->xmx_clip : xres;
+    op.y2 = vwk->clip ? vwk->ymx_clip : yres;
+    op.fg = (ULONG)vwk->ext->palette32;
+    op.bg = (ULONG)MAP_COL;
+    op.src = INTIN;
+    op.sx = PTSIN[0];
+    op.sy = PTSIN[1];
+    op.extra = CONTRL[3];
+    INTOUT[0] = macvid_op(MV_SHAPE, &op) != 0;
+}
+#endif
+
+
 /*
  * vdi_v_escape - this routine is called to decode the escape subfunctions
  *
@@ -340,6 +382,14 @@ void vdi_v_escape(Vwk * vwk)
 #if HAVE_BEZIER
     if (escfun == 99) {
         v_bez_qual(vwk);        /* set quality of bezier curves */
+        return;
+    }
+#endif
+
+#if CONF_WITH_MACVID
+    if (escfun == 0x5348)
+    {
+        v_shapes(vwk);
         return;
     }
 #endif

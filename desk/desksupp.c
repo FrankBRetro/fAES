@@ -917,6 +917,19 @@ static void document(const char *path, const char *program)
 }
 
 
+/*
+ * An installed program that starts by its icon or a document: in its SpIDE version, if
+ * there is one and the user wants those.  'path' has LEN_DPATH bytes
+ */
+static void best_version(const ANODE *pa, char *path)
+{
+    WORD mine;
+
+    if ((pa->a_type == AT_ISFILE) && !(pa->a_flags & AF_ISDESK) && !(pa->a_how & SP_PLAIN) && has_workspaces(&mine))
+        shel_write(SHW_WORKSPACE, WSO_BEST, 0, path, NULL);
+}
+
+
 /* "group/name/priority": how nice an installed program is to others, from the launcher */
 static WORD priority(const ANODE *pa)
 {
@@ -960,6 +973,9 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
     WORD isgraf, isparm, installed_datafile;
     char *ptail, *p;
     char app_path[LEN_DPATH];
+#if CONF_DESK_STANDALONE
+    BOOL shortcut = FALSE;
+#endif
 
 #if CONF_WITH_DESKTOP_SHORTCUTS
     /*
@@ -991,6 +1007,9 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
         tmp = app_afind_by_name(AT_ISFILE, AF_ISDESK|AF_WINDOW|AF_VIEWER, pathname, pname, &isapp);
         if (tmp)
             pa = tmp;
+#if CONF_DESK_STANDALONE
+        shortcut = TRUE;
+#endif
     }
 #endif
 
@@ -1085,14 +1104,16 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
         strcpy(filename_start(app_path), pname);
         document(app_path, pa->a_pappl);
         pro_nice = priority(pa);
-#endif
-#if CONF_DESK_STANDALONE
         pro_tosmode = pa->a_flags & (AF_TOSLOW|AF_TOSMED);
         pro_space = (pa->a_flags & AF_SPACE) ? pa : NULL;
         pro_coarse = (pa->a_flags & AF_COARSE) != 0;
         pro_small = (pa->a_flags & AF_SMALL) != 0;
-#endif
+        strcpy(app_path, pa->a_pappl);
+        best_version(pa, app_path);
+        return pro_run(isgraf, app_path, G.g_work, G.g_cwin, curr);
+#else
         return pro_run(isgraf, pa->a_pappl, G.g_work, G.g_cwin, curr);
+#endif
     }
 
     /*
@@ -1142,6 +1163,8 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
 #endif
 #if CONF_DESK_STANDALONE
         pro_nice = ret ? priority(pa) : 0;
+        if (ret && shortcut && is_installed(pa))
+            best_version(pa, app_path);
 #endif
         return ret ? pro_run(isgraf, app_path, G.g_work, G.g_cwin, curr) : FALSE;
     }
