@@ -41,6 +41,7 @@
 #include "biosdefs.h"
 #include "macvid.h"
 #include "xbiosbind.h"
+#include "optimize.h"
 
 #if CONF_DESK_LONGNAMES
 /* where in the command tail the file name is, for pro_run(); else NULL */
@@ -53,6 +54,7 @@ UWORD pro_tosmode;
 ANODE *pro_space;
 BOOL pro_coarse;
 BOOL pro_small;
+WORD pro_nice;
 
 
 /*
@@ -62,10 +64,22 @@ BOOL pro_small;
 static BOOL space_enter(ANODE *pa)
 {
     WORD n, mode;
+    char label[16];
+    const char *name = pa->a_space;
+    BOOL fresh = (name[0] == '*') && !name[1];  /* another one, each time */
 
     mode = ((pa->a_how & SP_MODE) ? (WSO_MODE | pa->a_mode) : 0) | ((pa->a_how & SP_OTHER) ? WSO_OTHER : 0);
     /* the user may have chosen another screen for it since that one was opened */
-    n = shel_write(SHW_WORKSPACE, WSO_FIND, mode, pa->a_space, NULL);
+    n = 0;
+    if (fresh)
+    {
+        strlcpy(label, filename_start(pa->a_pappl), 13);
+        if (strchr(label, '.'))
+            *strchr(label, '.') = '\0';
+        name = label;
+    }
+    else
+        n = shel_write(SHW_WORKSPACE, WSO_FIND, mode, (char *)name, NULL);
     if (n <= 0)
     {
         n = shel_write(SHW_WORKSPACE, WSO_OPEN, mode, (pa->a_how & SP_DESKTOP) ? NULL : "", "");
@@ -74,7 +88,7 @@ static BOOL space_enter(ANODE *pa)
             n = shel_write(SHW_WORKSPACE, WSO_OPEN, 0, (pa->a_how & SP_DESKTOP) ? NULL : "", "");
         if (n <= 0)
             return FALSE;
-        shel_write(SHW_WORKSPACE, WSO_NAME, n, pa->a_space, NULL);
+        shel_write(SHW_WORKSPACE, WSO_NAME, n, (char *)name, NULL);
     }
 
     return shel_write(SHW_WORKSPACE, WSO_NEXT, n, NULL, NULL) > 0;
@@ -183,7 +197,22 @@ static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
         ret = run_with_name(isgraf, pcmd, ptail, tail_name);
     else
 #endif
+#if CONF_DESK_STANDALONE
+    if (pro_nice && has_workspaces(&ret))
+    {
+        LONG x[5];
+
+        bzero(x, sizeof(x));
+        x[0] = (LONG)pcmd;
+        x[2] = pro_nice;
+        ret = shel_write(SHW_EXEC|SHW_XNICE, isgraf, isover, (char *)x, ptail);
+    }
+    else
+#endif
     ret = shel_write(SHW_EXEC, isgraf, isover, pcmd, ptail);
+#if CONF_DESK_STANDALONE
+    pro_nice = 0;
+#endif
 #if CONF_DESK_LONGNAMES
     tail_name = NULL;
 #endif

@@ -428,6 +428,39 @@ void w_setactive(void)
 }
 
 
+#if CONF_WITH_WORKSPACES
+/*
+ * a program has taken its background away (WF_NEWDESK with NULL), or has ended: the
+ * one of the desktop is there again, and gets its clicks.  FALSE: there is none
+ */
+static BOOL wm_olddesk(void)
+{
+    AESPD *p = gl_mint ? ws_desktop(ws) : NULL;
+
+    if (!p || (p == rlr) || !p->p_newdesk)
+        return FALSE;
+    gl_newdesk = p->p_newdesk;
+    gl_newroot = p->p_newroot;
+    gl_win[DESKWH].w_owner = p;
+
+    return TRUE;
+}
+
+/* p (rlr) has ended */
+void wm_nodesk(AESPD *p)
+{
+    BOOL was = p->p_newdesk && (gl_newdesk == p->p_newdesk) && (gl_win[DESKWH].w_owner == p);
+
+    p->p_newdesk = NULL;
+    if (!was)
+        return;
+    gl_newdesk = NULL;                  /* its memory is not there any more */
+    wm_olddesk();
+    w_drawdesk(&gl_rfull);
+}
+#endif
+
+
 /*
  *  Draw the desktop background pattern underneath the current set of windows
  */
@@ -1413,91 +1446,78 @@ static void w_redraw(WORD w_handle, GRECT *pt)
 }
 
 
-/*
- *  Routine to fix rectangles in preparation for a source to destination
- *  blit.  If the source is at -1, then the source and destination left
- *  fringes need to be realigned.
- */
-static BOOL w_mvfix(GRECT *ps, GRECT *pd)
+/* a part of the top window that was not there to be copied */
+static void w_strip(WORD wh, WORD x, WORD y, WORD x2, WORD y2)
 {
-    WORD tmpsx;
+    GRECT t;
 
-    tmpsx = ps->g_x;
-    rc_intersect(&gl_rfull, ps);
-    if (tmpsx == -1)
-    {
-        pd->g_x++;
-        pd->g_w--;
-        return TRUE;
-    }
-
-    return FALSE;
+    if ((x >= x2) || (y >= y2))
+        return;
+    r_set(&t, x, y, x2 - x, y2 - y);
+    if (!rc_intersect(&gl_rfull, &t))
+        return;
+    gsx_sclip(&t);
+    w_cpwalk(wh, 0, MAX_DEPTH, FALSE);
+    w_redraw(wh, &t);
 }
 
 
 /*
- *  Call to move top window.  This involves BLTing the window if none
- *  of it that is partially off the screen needs to be redrawn, else
- *  the whole desktop is just updated.  All uncovered portions of the
- *  desktop are redrawn by later calling w_update.
+ *  Call to move top window.  What can be seen of it is copied; what was beyond an edge
+ *  of the screen, or has not been drawn yet, is drawn in the new place.  All uncovered
+ *  portions of the desktop are redrawn by later calling w_update.
  */
 static BOOL w_move(WORD w_handle, WORD *pstop, GRECT *prc)
 {
     GRECT   s;      /* source */
     GRECT   d;      /* destination */
-    GRECT   *pc;
-    BOOL    sminus1, dminus1;
+    GRECT   f;      /* what is copied: where to */
+    GRECT   t;
+    WORD    dx, dy;
 
     w_getsize(WS_PREV, w_handle, &s);
     s.g_w += DROP_SHADOW_SIZE;
     s.g_h += DROP_SHADOW_SIZE;
     w_getsize(WS_TRUE, w_handle, &d);
+    d.g_w = s.g_w;
+    d.g_h = s.g_h;
+    dx = d.g_x - s.g_x;
+    dy = d.g_y - s.g_y;
+    *pstop = w_handle;
 
-    /* set flags for when part of the source is off the screen */
-    if ( ((s.g_x+s.g_w > gl_width) && (d.g_x < s.g_x))  ||
-         ((s.g_y+s.g_h > gl_height) && (d.g_y < s.g_y)) )
+    rc_intersect(&gl_rfull, &s);
+    rc_copy(&s, &f);
+    f.g_x += dx;
+    f.g_y += dy;
+    gsx_moff();
+    if (!rc_intersect(&gl_rfull, &f))
     {
-        rc_union(&s, &d);
-        *pstop = DESKWH;
+        r_set(&f, 0, 0, 0, 0);
+        w_strip(w_handle, d.g_x, d.g_y, d.g_x + d.g_w, d.g_y + d.g_h);
     }
     else
-    {
-        *pstop = w_handle;
-    }
-
-    /* intersect with full screen and align fringes if -1 xpos */
-    sminus1 = w_mvfix(&s, &d);
-    dminus1 = w_mvfix(&d, &s);
-
-    /* blit what we can */
-    if (*pstop == w_handle)
     {
         gsx_sclip(&gl_rfull);
-        bb_screen(s.g_x, s.g_y, d.g_x, d.g_y, s.g_w, s.g_h);
-        /* cleanup left edge */
-        if (sminus1 != dminus1)
+        bb_screen(f.g_x - dx, f.g_y - dy, f.g_x, f.g_y, f.g_w, f.g_h);
+        w_strip(w_handle, d.g_x, d.g_y, d.g_x + d.g_w, f.g_y);
+        w_strip(w_handle, d.g_x, f.g_y + f.g_h, d.g_x + d.g_w, d.g_y + d.g_h);
+        w_strip(w_handle, d.g_x, f.g_y, f.g_x, f.g_y + f.g_h);
+        w_strip(w_handle, f.g_x + f.g_w, f.g_y, d.g_x + d.g_w, f.g_y + f.g_h);
+        /* its program has not drawn all of it before this */
+        if (gl_mint && aq_redraws(gl_win[w_handle].w_owner, w_handle, &t))
         {
-            if (dminus1)
-                s.g_x--;
-            if (sminus1)
-            {
-                d.g_x--;
-                d.g_w = 1;
-                gsx_sclip(&d);
-                w_cpwalk(gl_wtop, 0, 0, FALSE);
-            }
+            t.g_x += dx;
+            t.g_y += dy;
+            if (rc_intersect(&d, &t) && rc_intersect(&gl_rfull, &t))
+                w_redraw(w_handle, &t);
         }
-        pc = &s;
     }
-    else
-    {
-        pc = &d;
-    }
+    gsx_mon();
 
-    /* clean up the rest by returning clip rect */
-    rc_copy(pc, prc);
+    /* the rest is where it was */
+    rc_copy(&s, prc);
 
-    return (*pstop == w_handle);
+    return TRUE;
 }
 
 
@@ -1570,7 +1590,88 @@ WORD wm_highest(AESPD *p)
 
 
 /* what the user has chosen, for all workspaces: see WSO_SETTING */
-UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85, 1, 0, 100, 1 };
+UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85, 1, 0, 100, 1, 1, 1, 0, CONF_WITH_LAYERS, CONF_WITH_LAYERS };
+
+/*
+ * A slider that the user has got hold of goes with the mouse.  What its program says
+ * about it, often rounded to a line of text, is only kept for when he lets go: else it
+ * would tremble.
+ */
+static WORD held_wh = NIL, held_field, held_value;
+
+/* where it is, 0 to 1000; -1: he has let go */
+void wm_hold(WORD wh, BOOL isvert, WORD value)
+{
+    WORD w[4], field = isvert ? WF_VSLIDE : WF_HSLIDE;
+
+    if (held_wh != wh)
+        held_value = -1;
+    if (value < 0)
+    {
+        value = held_value;
+        held_value = -1;
+    }
+    held_wh = NIL;                      /* for this one */
+    if ((value >= 0) && (gl_win[wh].w_flags & VF_ISOPEN))
+    {
+        w[0] = value;
+        w[1] = w[2] = w[3] = 0;
+        wm_set(wh, field, w);
+    }
+    held_field = field;
+    held_wh = wh;
+}
+
+void wm_letgo(WORD wh, BOOL isvert)
+{
+    wm_hold(wh, isvert, -1);
+    held_wh = NIL;
+}
+
+
+/*
+ * On a screen with 8 planes or fewer the inside of a window that the user moves is put
+ * on whole bytes: SpIDE's library has the same rule for its own windows.
+ */
+void wm_snap(WORD wh, GRECT *pt)
+{
+    GRECT t;
+    WORD shift, x;
+
+    if (!gl_mint || (wh < 0) || !gl_setting[AIS_SNAP] || (gl_nplanes > 8))
+        return;
+    wm_calc(WC_WORK, gl_win[wh].w_kind, pt->g_x, pt->g_y, pt->g_w, pt->g_h, &t.g_x, &t.g_y, &t.g_w, &t.g_h);
+    shift = ((t.g_x + 4) & ~7) - t.g_x;
+    x = pt->g_x + shift;
+    if ((x < 0) && (pt->g_x >= 0))
+        shift += 8;
+    else if ((x + pt->g_w > gl_width) && (pt->g_x + pt->g_w <= gl_width))
+        shift -= 8;
+    x = pt->g_x + shift;
+    if (((x < 0) && (pt->g_x >= 0)) || ((x + pt->g_w > gl_width) && (pt->g_x + pt->g_w <= gl_width)))
+        return;
+    pt->g_x = x;
+}
+
+
+/* the elements of one window */
+void wm_border(WORD wh)
+{
+    wm_update(BEG_UPDATE);
+    if (gl_win[wh].w_flags & VF_ISOPEN)
+        w_cpwalk(wh, 0, MAX_DEPTH, TRUE);
+    wm_update(END_UPDATE);
+}
+
+
+/* the user has moved a window to there: see AIS_SNAP */
+void wm_asked(WORD wh, WORD x, WORD y)
+{
+    gl_win[wh].w_asked = TRUE;
+    gl_win[wh].w_askx = x;
+    gl_win[wh].w_asky = y;
+}
+
 
 /* draw the borders of all windows */
 void wm_borders(void)
@@ -2136,6 +2237,9 @@ BOOL wm_open(WORD w_handle, GRECT *pt)
 
     oldtop = gl_wtop;
     pwin->w_flags |= VF_ISOPEN;
+#if CONF_WITH_LAYERS
+    pwin->w_owner->p_window = TRUE;
+#endif
     w_obadd(W_TREE, ROOT, w_handle);
     w_floatup();
     draw_change(w_handle, &t);
@@ -2302,7 +2406,7 @@ BOOL wm_ishidden(AESPD *p)
 }
 
 
-void wm_hideapp(AESPD *p)
+void wm_hideapp(AESPD *p, BOOL edge)
 {
     static WORD order;
     WINDOW *pwin;
@@ -2317,7 +2421,7 @@ void wm_hideapp(AESPD *p)
         if ((wh == DESKWH) || (pwin->w_owner != p))
             continue;
         w_getsize(WS_CURR, wh, &t);
-        lay_fly(wh, FALSE);
+        lay_fly(wh, FALSE, edge);
         ob_delete(gl_wtree, wh);
         if (wh == w_idle)
             w_idle = NIL;
@@ -2325,13 +2429,14 @@ void wm_hideapp(AESPD *p)
         draw_change(wh, &none);
         pwin->w_flags = (pwin->w_flags & ~VF_ISOPEN) | VF_HIDDEN;
         pwin->w_hidden = ++order;
+        pwin->w_bare = edge;
         draw_change(wh, &t);            /* no more than its size: it is not open */
     }
     wm_update(END_UPDATE);
 }
 
 
-void wm_showapp(AESPD *p)
+void wm_showapp(AESPD *p, BOOL edge)
 {
     WINDOW *pwin;
     GRECT t, r;
@@ -2348,7 +2453,7 @@ void wm_showapp(AESPD *p)
         if (best == NIL)
             break;
         pwin = &gl_win[best];
-        lay_fly(best, TRUE);
+        lay_fly(best, TRUE, edge);
         w_getsize(WS_CURR, best, &t);
         w_setsize(WS_CURR, best, &gl_rzero);
         pwin->w_flags = (pwin->w_flags & ~VF_HIDDEN) | VF_ISOPEN;
@@ -2359,6 +2464,54 @@ void wm_showapp(AESPD *p)
         w_setsize(WS_PREV, best, &t);
     }
     wm_update(END_UPDATE);
+}
+
+
+/* are there windows that wm_bare() has put away? */
+BOOL wm_isbare(void)
+{
+    WORD wh;
+
+    for (wh = 1; wh < gl_nwin; wh++)
+        if ((gl_win[wh].w_flags & VF_HIDDEN) && gl_win[wh].w_bare)
+            return TRUE;
+
+    return FALSE;
+}
+
+
+/* "Show desktop": all windows go, also those of the desktop; again: they are back */
+void wm_bare(void)
+{
+    AESPD *p;
+    WORD wh, best;
+
+    if (!wm_isbare())
+    {
+        for (wh = W_TREE[ROOT].ob_head; (wh != NIL) && (wh != ROOT); )
+        {
+            p = gl_win[wh].w_owner;
+            if ((wh == DESKWH) || !p || fm_waits(p))
+            {
+                wh = W_TREE[wh].ob_next;
+                continue;
+            }
+            wm_hideapp(p, TRUE);
+            wh = W_TREE[ROOT].ob_head;  /* there are fewer now */
+        }
+        return;
+    }
+    for (;;)
+    {
+        best = NIL;
+        for (wh = 1; wh < gl_nwin; wh++)
+            if ((gl_win[wh].w_flags & VF_HIDDEN) && gl_win[wh].w_bare
+             && ((best == NIL) || (gl_win[wh].w_hidden - gl_win[best].w_hidden < 0)))
+                best = wh;
+        if (best == NIL)
+            break;
+        wm_showapp(gl_win[best].w_owner, TRUE);
+    }
 }
 
 
@@ -2869,7 +3022,26 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         if (pwin->w_flags & VF_AUTOICON)    /* for later */
             rc_copy((GRECT *)pinwds, &pwin->w_norm);
         else
-            draw_change(w_handle, (GRECT *)pinwds);
+        {
+            GRECT to = *(GRECT *)pinwds, is;
+            WORD dx, dy;
+
+            /* the program has moved it to the next 8 or 16 pixels: not if the user does not like that */
+            if (gl_mint && pwin->w_asked)
+            {
+                pwin->w_asked = FALSE;
+                w_getsize(WS_CURR, w_handle, &is);
+                dx = to.g_x - pwin->w_askx;
+                dy = to.g_y - pwin->w_asky;
+                if (!gl_setting[AIS_SNAP] && (to.g_w == is.g_w) && (to.g_h == is.g_h)
+                 && (dx > -16) && (dx < 16) && (dy > -16) && (dy < 16))
+                {
+                    to.g_x = pwin->w_askx;
+                    to.g_y = pwin->w_asky;
+                }
+            }
+            draw_change(w_handle, &to);
+        }
         break;
 #if AES_VERSION >= 0x330
     case WF_ICONIFY:
@@ -2914,7 +3086,7 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
 #endif
     case WF_TOP:
         if (pwin->w_flags & VF_HIDDEN)      /* the same, for the whole program */
-            wm_showapp(pwin->w_owner);
+            wm_showapp(pwin->w_owner, FALSE);
         if (pwin->w_flags & VF_AUTOICON)    /* it wants to be seen */
             wm_uniconify(w_handle, NULL);
         if (w_handle != gl_wtop)
@@ -2955,6 +3127,12 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         pwin->w_owner = rlr;
         gl_newdesk = *(OBJECT **) pinwds;
         gl_newroot = pinwds[2];
+#if CONF_WITH_WORKSPACES
+        rlr->p_newdesk = gl_newdesk;
+        rlr->p_newroot = gl_newroot;
+        if (!gl_newdesk && wm_olddesk() && gl_layers)
+            w_drawdesk(&gl_rfull);    /* form_dial() does not do it where windows are layers */
+#endif
         break;
     case WF_HSLSIZ:
         if (pwin->w_hslsiz != pinwds[0])    /* size changed? */
@@ -2971,6 +3149,11 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         }
         break;
     case WF_HSLIDE:
+        if ((held_wh == w_handle) && (held_field == w_field))
+        {
+            held_value = pinwds[0];
+            break;
+        }
         if (pwin->w_hslide != pinwds[0])    /* position changed? */
         {
             pwin->w_hslide = pinwds[0];     /* yes, save new posn */
@@ -2978,6 +3161,11 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         }
         break;
     case WF_VSLIDE:
+        if ((held_wh == w_handle) && (held_field == w_field))
+        {
+            held_value = pinwds[0];
+            break;
+        }
         if (pwin->w_vslide != pinwds[0])    /* position changed? */
         {
             pwin->w_vslide = pinwds[0];     /* yes, save new posn */

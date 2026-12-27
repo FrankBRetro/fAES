@@ -204,7 +204,7 @@ WORD ev_multi(WORD flags, MOBLK *pmo1, MOBLK *pmo2, LONG tmcount,
     }
 
     /* if we own the mouse then do quick chks */
-    if ((rlr == gl_mowner) && ws_shown())
+    if ((rlr == gl_mowner) && ws_shown() && !(gl_dragging && (rlr != ctl_pd)))
     {
         /* quick check button */
         if (flags & MU_BUTTON)

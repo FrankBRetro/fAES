@@ -731,7 +731,15 @@ typedef struct mform
 #define  AIS_WINDOWS 8                      /*  ... how opaque programs shall make their own */
                                             /*  windows, 10 to 100: SpIDE's library asks for it */
 #define  AIS_FLY     9                      /*  ... they fly away when a program is hidden, and back */
-#define  AIS_COUNT   10                     /*  returns 0x100 | the value then */
+#define  AIS_SNAP    10                     /*  the inside of a window lies on whole bytes: the */
+                                            /*  AES sees to it while the user moves it, 0 or 1; */
+                                            /*  with 0 it also stays where the user has put it */
+                                            /*  if its program would move it a little */
+#define  AIS_GROW    11                     /*  boxes that grow and shrink, 0 or 1 */
+#define  AIS_SOLID   12                     /*  as AIS_OPAQUE, where windows are not layers */
+#define  AIS_SIZING  13                     /*  windows are drawn while their size changes */
+#define  AIS_SCROLL  14                     /*  and while a slider is moved */
+#define  AIS_COUNT   15                     /*  returns 0x100 | the value then */
 #define WSO_LAYERS  7                       /* the same for one: (number << 8) | 0 or 1, or | 0xff: */
                                             /* only read it; number 0 is that of the caller. */
                                             /* Returns 0x100 | the value, 0: not possible there */
@@ -748,6 +756,14 @@ typedef struct mform
                                             /* in a window on top of the one that it is in, if it is */
                                             /* smaller: ST low twice as large.  SpriNTtoMac only: */
                                             /* else 0 is returned */
+#define WSO_LAUNCHER 15                     /* 1: the caller is the launcher (2: and its workspace stays): "Programs..." in the menu */
+                                            /* for workspaces sends it AC_OPEN, word 5: the number; */
+                                            /* "New workspace..." MS_WORKSPACE, word 5 the same */
+                                            /* 3: call it, "program" is a group or ""; */
+                                            /* 4: it asks for that name */
+#define WSO_DOCUMENT 16                     /* 0: "program" is the path of a document that the caller */
+                                            /* has opened or saved (or the program with the file name */
+                                            /* in "command line"); 1 to 10: gives both, the last first */
 #define WSO_PLACE   14                      /* a place in the menu bar of the caller's workspace, */
                                             /* n pixels wide (0: no more). */
                                             /* "program" are its pixels, 0x00rrggbb, each line as long */

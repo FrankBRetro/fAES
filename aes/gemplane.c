@@ -331,26 +331,24 @@ static void copy_words(WSPACE *w, const WORD *r, WORD sx, WORD sy)
     if (blitter())
     {
         volatile BLIT *b = BLIT_REGS;
-        WORD inc = group, yinc = LINE - (words - 1) * group;
+        WORD yinc = LINE - (words - 1) * group;
 
-        if (dst > src)                  /* from the end */
+        /*
+         * Down: the last line first, but each from the left.  From the right, without
+         * a shift, the blitter writes the word that it has read before this one.
+         */
+        if (dst > src)
         {
-            LONG end = muls(lines - 1, LINE) + (words - 1) * group;
+            LONG end = muls(lines - 1, LINE);
 
             src += end;
             dst += end;
-            inc = -inc;
-            yinc = -yinc;
-            if (words > 1)
-            {
-                UWORD t = m1;
-
-                m1 = m3;
-                m3 = t;
-            }
+            yinc = -LINE - (words - 1) * group;
         }
-        b->src_xinc = b->dst_xinc = inc;
-        b->src_yinc = b->dst_yinc = yinc;
+        b->src_xinc = group;
+        b->dst_xinc = group;
+        b->src_yinc = yinc;
+        b->dst_yinc = yinc;
         b->mask1 = m1;
         b->mask2 = 0xffff;
         b->mask3 = m3;
@@ -612,7 +610,11 @@ static BOOL copy(WSPACE *w, VWK *v, WORD **pb)
         r[3] = s[3] - dy;
     }
 
-    if (from && to && (op == 3) && !(dx & 15) && dy)
+    /*
+     * the processor copies the words at the edges first: to the left or right they
+     * would be there before the others have been read
+     */
+    if (from && to && (op == 3) && !(dx & 15) && dy && (!dx || blitter()))
     {
         copy_words(w, r, r[0] + dx, r[1] + dy);
         return TRUE;

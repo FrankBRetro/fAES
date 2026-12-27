@@ -17,6 +17,7 @@ extern char *tail_name;
 struct _applstr;
 extern struct _applstr *pro_space;     /* the next one gets the workspace of this anode */
 extern BOOL pro_small;                 /* its workspace is shown in a window */
+extern WORD pro_nice;                  /* for the program that starts next */
 extern BOOL pro_coarse;                /* the next one has no finer text */
 extern UWORD pro_tosmode;       /* AF_TOSLOW or AF_TOSMED: the next one gets a workspace */
 #endif

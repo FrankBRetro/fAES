@@ -135,6 +135,7 @@ struct _applstr
     char *a_space;              /* AF_SPACE: name of its workspace, */
     WORD a_mode;                /* the resolution for WSO_OPEN, */
     WORD a_how;                 /* and SP_xxx */
+    char *a_group;              /* for LAUNCH.ACC only: group/name, or "" */
 #endif
     WORD a_aicon;               /* application icon # */
     WORD a_dicon;               /* data icon # */
@@ -159,6 +160,7 @@ typedef struct
     char i_data[8];
     char i_args[16];
     char i_space[16];
+    char i_group[40];
 } INSTALLED;
 
 typedef struct
@@ -170,6 +172,9 @@ typedef struct
     INSTALLED app[1];
 } INSTBLOCK;
 
+BOOL app_isgroup(const ANODE *pa);
+void app_opengroup(const ANODE *pa);
+void app_shortcut(const void *what, WORD x, WORD y);
 void app_describe(INSTALLED *i, const ANODE *pa, const char *olddata);
 BOOL app_share(WORD to, const INSTALLED *one);  /* one, or all of them if that is NULL */
 BOOL app_shared(const INSTBLOCK *b);            /* TRUE: the windows have to be made again */

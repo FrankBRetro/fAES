@@ -74,9 +74,12 @@ typedef struct
 #define WSM_OTHERS  10          /* all but that, */
 #define WSM_HIDEALL 11          /* all but the desktop */
 #define WSM_SHOWALL 12
+#define WSM_LAUNCH  13          /* the launcher */
+#define WSM_DESK    14          /* all windows away, or those back */
 void ws_chosen(WSPICK *pick);           /* does it: in gemctrl.c */
 BOOL mn_wshit(WORD x, WORD y);
 BOOL mn_onplace(WORD x, WORD y);
+WORD mn_idle(MOBLK *titles, MOBLK *leave, MOBLK *other);
 WORD mn_place(WORD w, const ULONG *pic);
 void mn_noplace(AESPD *p);
 BOOL mn_placehit(WORD x, WORD y, WORD buttons);

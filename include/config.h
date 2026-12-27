@@ -1304,6 +1304,23 @@
 #endif
 
 /*
+ * Set CONF_WITH_LAYERS to 1 for SpriNTtoMac, where windows are layers that the
+ * Mac puts together (gemlayer.c), with all that depends on it: Expose, themes
+ * for the title bars, small workspaces on others, the mouse for scripts
+ */
+#ifndef CONF_WITH_LAYERS
+# define CONF_WITH_LAYERS 0
+#endif
+
+/*
+ * Set CONF_WITH_WALLPAPER to 1 for pictures and see-through windows in the
+ * desktop as a program, on SpriNTtoMac (deskwall.c)
+ */
+#ifndef CONF_WITH_WALLPAPER
+# define CONF_WITH_WALLPAPER 0
+#endif
+
+/*
  * Set CONF_WITH_MENU_EXTENSION to 1 to include AES support for
  * menu_popup(), menu_attach(), menu_istart(), menu_settings().
  *

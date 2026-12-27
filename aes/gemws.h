@@ -77,6 +77,7 @@ struct wspace
     WORD    ws_rawform[37];     /* pointer is switched off, and its form (Line-A's) */
     WORD    ws_back;            /* WSO_FULL: number of the one its program came from */
     BOOL    ws_used;            /* a program has been started in it */
+    BOOL    ws_stays;           /* also without one: the launcher's */
 
     /* gemws.c: its screen, and what there is only one of in the machine */
     void    *ws_mem;            /* its screen, if it is our memory */
@@ -315,7 +316,12 @@ void ws_menudone(void);
 BOOL ws_button(WORD new);
 LONG ws_freemem(void);
 AESPD *ws_desktop(WSPACE *w);
+AESPD *ws_launcher(void);       /* or NULL */
 #define MS_COLOURS   0x5755     /* to a desktop: the user has other colours now */
+#define MS_SHOWN     0x575b     /* to the launcher: word 5: this workspace is shown now, */
+                                /* word 6: 1: it has a desktop */
+#define MS_LEAVE     0x575c     /* to the launcher: word 5: this workspace is being closed */
+#define MS_RECENT    0x575d     /* to the launcher: another document, see WSO_DOCUMENT */
 #define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
 BOOL ws_newcolours(void);
 void ws_ended(WSPACE *w);

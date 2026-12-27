@@ -15,7 +15,7 @@
 
 #include "emutos.h"
 
-#if CONF_WITH_WORKSPACES
+#if CONF_WITH_LAYERS
 
 #include "struct.h"
 #include "obdefs.h"
@@ -26,6 +26,7 @@
 #include "gemwmlib.h"
 #include "gemmint.h"
 #include "gemevlib.h"
+#include "geminput.h"
 #include "gemlayer.h"
 #include "biosbind.h"
 #include "string.h"
@@ -45,6 +46,7 @@
 #define MV_CAPTION  52
 #define MV_MOVE     48
 #define MV_FLY      53
+#define MV_BORN     58
 
 #define ENTRY       24          /* words for each window: see host/layer.c */
 
@@ -122,7 +124,7 @@ void lay_sync(void)
         memcpy(p + 8, &t, sizeof(GRECT));
         /* the title bar, for WF_TAB */
         p[12] = (gl_win[wh].w_kind & NAME) ? wm_tab(wh) : 0;
-        p[13] = wm_titleheight();
+        p[13] = (gl_win[wh].w_kind & (NAME|MOVER|CLOSER|FULLER)) ? wm_titleheight() : 0;
         gl_win[wh].w_tabtop = (wh == gl_wtop);
         p[14] = (wh == gl_wtop) ? gl_win[wh].w_tab[1] : 0;
         p[15] = p[14] ? gl_win[wh].w_tab[2] : 0;
@@ -237,10 +239,19 @@ void lay_move(WORD wh, WORD x, WORD y, BOOL last)
 
 
 /* the window is hidden with its program, or shown again: that is to be seen */
-void lay_fly(WORD wh, BOOL back)
+void lay_fly(WORD wh, BOOL back, BOOL edge)
 {
     if (gl_layers && gl_setting[AIS_FLY])
-        lay_nf(feature + MV_FLY, BASE, (LONG)wh, (LONG)back);
+        lay_nf(feature + MV_FLY, BASE, (LONG)wh, (LONG)((back ? 1 : 0) | (edge ? 2 : 0)));
+}
+
+
+/* a program has been started: its first window grows from where the mouse was */
+void lay_born(WORD pid)
+{
+    if (there())
+        lay_nf(feature + MV_BORN, (LONG)pid,
+               (gl_layers && gl_setting[AIS_FLY]) ? MAKE_ULONG(xrat, yrat) : 0xffffffffUL);
 }
 
 

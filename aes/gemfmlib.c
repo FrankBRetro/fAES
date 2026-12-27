@@ -916,10 +916,12 @@ WORD fm_dial(WORD fmd_type, GRECT *pi, GRECT *pt)
         fm_open(pt);
         break;
     case FMD_GROW:
-        gr_growbox(pi, pt);
+        if (gr_animates())
+            gr_growbox(pi, pt);
         break;
     case FMD_SHRINK:
-        gr_shrinkbox(pi, pt);
+        if (gr_animates())
+            gr_shrinkbox(pi, pt);
         break;
     case FMD_FINISH:
         if (gl_mint)

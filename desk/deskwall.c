@@ -14,7 +14,7 @@
 
 #include "emutos.h"
 
-#if CONF_DESK_STANDALONE
+#if CONF_WITH_WALLPAPER
 
 #include "string.h"
 #include "obdefs.h"
@@ -378,4 +378,4 @@ WORD wall_dialog(void)
     return ret;
 }
 
-#endif /* CONF_DESK_STANDALONE */
+#endif /* CONF_WITH_WALLPAPER */

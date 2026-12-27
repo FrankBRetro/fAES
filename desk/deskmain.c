@@ -1829,6 +1829,9 @@ static void port_message(WORD *pmsg)
         msg[1] = gl_apid;
         appl_write(i, sizeof(msg), msg);
         break;
+    case MS_SHORTCUT:                   /* the launcher puts something on the desktop */
+        app_shortcut((const void *)MAKE_ULONG(msg[3], msg[4]), msg[5], msg[6]);
+        break;
     case MS_INSTDONE:
         dos_free((void *)MAKE_ULONG(msg[3], msg[4]));
         break;

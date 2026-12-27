@@ -64,6 +64,7 @@ GLOBAL WORD     gl_bdely;       /* the current amount of time before the */
                                 /*  button event is considered finished  */
 
 #define ctrl (ws->ws_ctrl)          /* current control rectangle            */
+BOOL gl_dragging;               /* the button is down for the control manager, not for a program */
 static WORD     gl_bpend;       /* number of pending events desiring */
                                 /*  more than a single click         */
 
@@ -686,9 +687,10 @@ void abutton(EVB *e, LONG p)
     WORD bclicks;
 
     /*
-     * a dialog that does not hold the screen: the button is down somewhere else
+     * a dialog that does not hold the screen: the button is down somewhere else.
+     * Or its window is just being dragged
      */
-    if (gl_mint && my_button && (rlr != gl_mowner) && fm_waits(rlr))
+    if (gl_mint && my_button && (rlr != ctl_pd) && (gl_dragging || ((rlr != gl_mowner) && fm_waits(rlr))))
     {
         e->e_parm = p;
         if (LOBYTE(HIWORD(p)) > 1)

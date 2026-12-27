@@ -98,7 +98,11 @@ static void ct_wait(void)
 void ct_msgup(WORD message, AESPD *owner, WORD wh, WORD m1, WORD m2, WORD m3, WORD m4)
 {
     if (message)
+    {
+        if (message == WM_MOVED)
+            wm_asked(wh, m1, m2);
         ap_sendmsg(appl_msg, message, owner, wh, m1, m2, m3, m4);
+    }
 
 #if CONF_WITH_PCGEM
     /*
@@ -189,7 +193,7 @@ static void hctl_icon(WORD wh)
     ox = t.g_x;
     oy = t.g_y;
     r_set(&f, 0, gl_hbox, gl_rscreen.g_w + t.g_w - gl_wbox - 6, MAX_COORDINATE);
-    gr_grab();
+    gr_grab(NIL);
     gr_dragbox(t.g_w, t.g_h, ox, oy, &f, &t.g_x, &t.g_y);
 
     ox -= t.g_x;
@@ -248,6 +252,7 @@ static void drag_window(WORD wh, WORD w, WORD h, GRECT *limits, WORD *px, WORD *
         t.g_x = (down ? xrat : pr_xrat) - offx;
         t.g_y = (down ? yrat : pr_yrat) - offy;
         rc_constrain(limits, &t);
+        wm_snap(wh, &t);
         lay_move(wh, t.g_x, t.g_y, FALSE);
         if (down)
             ct_wait();
@@ -267,14 +272,16 @@ static WORD drag_slider(WORD wh, WORD slider, WORD message)
 {
     AESPD *owner = gl_win[wh].w_owner;
     BOOL isvert = (message == WM_VSLID), adjust, down;
-    WORD offx, offy, value, told;
+    WORD offx, offy, value, told, shown;
     GRECT c, t;
 
     adjust = gr_slidewhere(gl_awind, slider - 1, slider, &c, &t);
     offx = dn_xrat - t.g_x;
     offy = dn_yrat - t.g_y;
-    told = gr_slidevalue(&c, &t, adjust, isvert);
+    told = shown = gr_slidevalue(&c, &t, adjust, isvert);
+    wm_hold(wh, isvert, shown);
 
+    gl_dragging = TRUE;                 /* the programs see no button that is down */
     wm_update(END_UPDATE);              /* as for the arrows: give up the screen */
     do
     {
@@ -288,6 +295,11 @@ static WORD drag_slider(WORD wh, WORD slider, WORD message)
             value = told;               /* it has gone */
             break;
         }
+        if (value != shown)
+        {
+            wm_hold(wh, isvert, value);
+            shown = value;
+        }
         /* one at a time; it may be busy, or work in the background and never wait */
         if ((value != told) && ((owner->p_stat & WAITIN) || !owner->p_qindex))
         {
@@ -297,9 +309,71 @@ static WORD drag_slider(WORD wh, WORD slider, WORD message)
         if (down)
             ct_wait();
     } while (down);
+    gl_dragging = FALSE;
+    wm_letgo(wh, isvert);
     wm_update(BEG_UPDATE);
 
     return (value == told) ? -1 : value;
+}
+
+
+/*
+ * And for a window that is not a layer, or that gets another size: its program is told
+ * all the time, and moves or sizes it itself: for each step the AES copies what it can
+ * and only what comes into sight is drawn.  Returns FALSE if the last one has been told.
+ */
+static BOOL drag_told(WORD wh, WORD message, GRECT *limits, WORD wmin, WORD hmin, GRECT *pt)
+{
+    AESPD *owner = gl_win[wh].w_owner;
+    BOOL moves = (message == WM_MOVED), down;
+    WORD offx = dn_xrat - (moves ? pt->g_x : pt->g_x + pt->g_w), offy = dn_yrat - (moves ? pt->g_y : pt->g_y + pt->g_h);
+    WORD x, y;
+    GRECT told = *pt;
+
+    gl_dragging = TRUE;                 /* the programs see no button that is down */
+    wm_update(END_UPDATE);              /* as for the arrows: give up the screen */
+    do
+    {
+        down = button & 0x0001;
+        x = (down ? xrat : pr_xrat) - offx;
+        y = (down ? yrat : pr_yrat) - offy;
+        if (moves)
+        {
+            pt->g_x = x;
+            pt->g_y = y;
+            rc_constrain(limits, pt);
+            wm_snap(wh, pt);
+        }
+        else
+        {
+            pt->g_w = x - pt->g_x;
+            pt->g_h = y - pt->g_y;
+            if (pt->g_w < wmin)
+                pt->g_w = wmin;
+            if (pt->g_h < hmin)
+                pt->g_h = hmin;
+        }
+        if (!(gl_win[wh].w_flags & VF_ISOPEN) || (gl_win[wh].w_owner != owner))
+        {
+            *pt = told;                 /* it has gone */
+            break;
+        }
+        if (!rc_equal(pt, &told) && ((owner->p_stat & WAITIN) || !owner->p_qindex))
+        {
+            if (moves)
+                wm_asked(wh, pt->g_x, pt->g_y);
+            ap_sendmsg(appl_msg, message, owner, wh, pt->g_x, pt->g_y, pt->g_w, pt->g_h);
+            told = *pt;
+        }
+        if (down)
+            ct_wait();
+    } while (down);
+    gl_dragging = FALSE;
+    if (moves)
+        wm_border(wh);                  /* its patterns have been copied, a little beside those around */
+    wm_update(BEG_UPDATE);
+
+    return !rc_equal(pt, &told);
 }
 #endif
 
@@ -313,6 +387,7 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
     WORD    kind;
     WORD    cpt, message;
     WORD    gadget, normal, selected;
+    BOOL    told = FALSE;       /* the program knows it already */
 #if CONF_WITH_3D_OBJECTS
     BOOL    opaque = FALSE;
 #endif
@@ -424,7 +499,7 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
         {
 #if CONF_WITH_3D_OBJECTS
 #if CONF_WITH_WORKSPACES
-            if (gl_layers && gl_setting[AIS_OPAQUE])
+            if (gl_mint && gl_setting[gl_layers ? AIS_OPAQUE : AIS_SOLID])
                 opaque = TRUE;          /* it would be drawn where it was */
             else
 #endif
@@ -440,10 +515,17 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
 #if CONF_WITH_WORKSPACES
             if (gl_layers && gl_setting[AIS_OPAQUE])
                 drag_window(w_handle, w, h, &f, &x, &y);
+            else if (gl_mint && gl_setting[AIS_SOLID] && !gl_layers)
+            {
+                r_set(&t, x, y, w, h);
+                told = !drag_told(w_handle, WM_MOVED, &f, 0, 0, &t);
+                x = t.g_x;
+                y = t.g_y;
+            }
             else
 #endif
             {
-                gr_grab();
+                gr_grab(w_handle);
                 gr_dragbox(w, h, x, y, &f, &x, &y);
             }
             message = WM_MOVED;
@@ -453,13 +535,21 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
                 if (twice(w_handle, W_NAME) && (kind & FULLER))
                     message = WM_FULLED;
             }
+            else if (told)
+                message = 0;
         }
         break;
     case W_SIZER:
         if (kind & SIZER)
         {
+#if CONF_WITH_WORKSPACES
+            told = gl_mint && gl_setting[AIS_SIZING];
+#endif
 #if CONF_WITH_3D_OBJECTS
-            ob_change(gl_awind, gadget, selected, TRUE);
+            if (told)
+                opaque = TRUE;
+            else
+                ob_change(gl_awind, gadget, selected, TRUE);
 #endif
             w_getsize(WS_WORK, w_handle, &t);
             t.g_x -= x;
@@ -472,8 +562,19 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
                 wm = gl_wbox * 4;
             if (kind & VGADGETS)
                 hm = gl_hbox * 6;
-            gr_rubwind(x, y, wm, hm, &t, &w, &h);
             message = WM_SIZED;
+#if CONF_WITH_WORKSPACES
+            if (told)
+            {
+                r_set(&t, x, y, w, h);
+                if (!drag_told(w_handle, WM_SIZED, NULL, wm, hm, &t))
+                    message = 0;
+                w = t.g_w;
+                h = t.g_h;
+                break;
+            }
+#endif
+            gr_rubwind(x, y, wm, hm, &t, &w, &h);
         }
         break;
     case W_HSLIDE:
@@ -525,7 +626,7 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
     case W_HELEV:
     case W_VELEV:
 #if CONF_WITH_WORKSPACES
-        if (gl_layers && gl_setting[AIS_OPAQUE])
+        if (gl_mint && gl_setting[AIS_SCROLL])
         {
             message = (cpt == W_HELEV) ? WM_HSLID : WM_VSLID;
             x = drag_slider(w_handle, cpt, message);
@@ -562,7 +663,7 @@ static void app_front(AESPD *owner)
     WORD wh;
 
     mn_switchto(owner);
-    wm_showapp(owner);
+    wm_showapp(owner, wm_isbare());
     fm_front(owner, FALSE);
     if (fm_waits(owner))
         return;
@@ -592,7 +693,7 @@ static void app_action(WORD what, AESPD *p)
     case APM_HIDE:
         if (fm_waits(p))
             break;
-        wm_hideapp(p);
+        wm_hideapp(p, FALSE);
         if (p != gl_mnppd)
             break;
         /* the next one is active now, or the desktop if there are no more windows */
@@ -608,14 +709,14 @@ static void app_action(WORD what, AESPD *p)
         {
             q = gl_win[wh].w_owner;
             if ((gl_win[wh].w_flags & VF_ISOPEN) && q && (q != p) && !fm_waits(q))
-                wm_hideapp(q);
+                wm_hideapp(q, FALSE);
         }
         app_front(p);
         break;
     case APM_ALL:
         for (wh = 1; wh < gl_nwin; wh++)
             if ((gl_win[wh].w_flags & VF_HIDDEN) && (gl_win[wh].w_owner != p))
-                wm_showapp(gl_win[wh].w_owner);
+                wm_showapp(gl_win[wh].w_owner, FALSE);
         app_front(p);
         break;
     case APM_TIDY:
@@ -720,6 +821,13 @@ void ws_chosen(WSPICK *pick)
     case WSM_OTHERS:
         app_action(APM_OTHERS, pick->app);
         break;
+    case WSM_DESK:
+        wm_bare();
+        if (gl_wtop != NIL)
+            app_front(gl_win[gl_wtop].w_owner);
+        else if (ws_desktop(ws))
+            mn_switchto(ws_desktop(ws));
+        break;
     case WSM_HIDEALL:                   /* what the desktop has stays */
         if (ws_desktop(ws))
             app_action(APM_OTHERS, ws_desktop(ws));
@@ -730,7 +838,22 @@ void ws_chosen(WSPICK *pick)
     case WSM_LAYERS:
         ws_write(WSO_LAYERS, (ws->ws_num << 8) | !ws->ws_layers, NULL, NULL);
         break;
+    case WSM_LAUNCH:
     case WSM_NEW:
+        p = ws_launcher();
+        if (p)
+        {
+            bzero(msg, sizeof(msg));
+            msg[0] = (pick->op == WSM_NEW) ? MS_WORKSPACE : AC_OPEN;
+            msg[1] = rlr->p_pid;
+            msg[5] = ws->ws_num;
+            msg[6] = ws_desktop(ws) != NULL;
+            aq_post(p, msg);
+            break;
+        }
+        if (pick->op == WSM_LAUNCH)
+            break;
+        FALLTHROUGH;
     case WSM_CLOSE:
         /*
          * the desktop does it: that may need a dialog.  If it has gone from this
@@ -860,7 +983,10 @@ again:
                 treehi = treelo = parent = 0;
 #if CONF_WITH_WORKSPACES
                 if (owner->p_flags & AP_FOLLOW)
+                {
                     treehi = ws->ws_num;
+                    treelo = ws_desktop(ws) != NULL;
+                }
 #endif
 #endif
             }
@@ -983,6 +1109,10 @@ void ctlmgr(void)
     WORD    wh;
     WORD    msgbuf[8];
     MOBLK   leave;
+#if CONF_WITH_WORKSPACES
+    MOBLK   titles, other;
+    WORD    idle;
+#endif
 
     /*
      * set defaults for multi wait
@@ -1012,9 +1142,21 @@ void ctlmgr(void)
             leave.m_out = TRUE;
             rc_copy(&ws->ws_mplaces, &leave.m_gr);
         }
+        idle = mn_idle(&titles, &leave, &other);
+        if (idle)
+            ev_which = (ev_which & ~MU_M1) | idle;
 #endif
 
-#if CONF_WITH_MENU_EXTENSION
+#if CONF_WITH_WORKSPACES
+        ev_which = ev_multi(ev_which, idle ? &titles : &gl_ctwait, &leave, &other,
+                                0x0L, 0x0001ff01L, msgbuf, rets);
+        if (idle)
+            ev_which &= ~(MU_M1 | MU_M2 | MU_M3);   /* now it is another place */
+        else if ((ev_which & MU_M1) && mn_idle(&titles, &leave, &other))
+            ev_which &= ~MU_M1;                     /* into the bar, where there is nothing */
+        if (!ev_which)
+            continue;
+#elif CONF_WITH_MENU_EXTENSION
         ev_which = ev_multi(ev_which, &gl_ctwait, &leave, NULL,
                                 0x0L, 0x0001ff01L, msgbuf, rets);
 #else
@@ -1041,7 +1183,9 @@ void ctlmgr(void)
                 rets[1] = dn_yrat;
             }
             wh = wm_find(rets[0], rets[1]);
-            if (wh > 0)
+            if (gl_mint && inside(rets[0], rets[1], &gl_rmenu))
+                ;                       /* in the menu bar: no window's */
+            else if (wh > 0)
                 hctl_window( wh, rets[0], rets[1] );
             else if (gl_mint && (wh == 0))
                 hctl_desktop();

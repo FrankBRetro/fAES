@@ -243,10 +243,12 @@ void gr_rubbox(WORD xorigin, WORD yorigin, WORD wmin, WORD hmin,
  * not from where the mouse is when we get to it
  */
 static BOOL grabbed;
+static WORD window;                     /* it is the outline of this one */
 
-void gr_grab(void)
+void gr_grab(WORD wh)
 {
     grabbed = gl_mint;
+    window = wh;
 }
 
 
@@ -264,6 +266,7 @@ void gr_dragbox(WORD w, WORD h, WORD sx, WORD sy, GRECT *pc,
     WORD    offx, offy;
     BOOL    down;
     GRECT   o;
+    BOOL    snaps = grabbed;
 
     wm_update(BEG_UPDATE);
     gr_setup(BLACK);
@@ -283,6 +286,8 @@ void gr_dragbox(WORD w, WORD h, WORD sx, WORD sy, GRECT *pc,
         o.g_x = xrat - offx;
         o.g_y = yrat - offy;
         rc_constrain(pc, &o);
+        if (snaps)
+            wm_snap(window, &o);
         down = gr_wait(&o, &gl_rzero);
     } while (down);
 
@@ -323,6 +328,17 @@ void gr_movebox(WORD w, WORD h, WORD srcx, WORD srcy, WORD dstx, WORD dsty)
     gr_scale(signx*(srcx-dstx), signy*(srcy-dsty), &cnt, &xstep, &ystep);
 
     gr_2box(FALSE, cnt, &t, signx*xstep, signy*ystep, FALSE);
+}
+
+
+/* does the user want the next two? */
+BOOL gr_animates(void)
+{
+#if CONF_WITH_WORKSPACES
+    return !gl_mint || gl_setting[AIS_GROW];
+#else
+    return TRUE;
+#endif
 }
 
 

@@ -315,10 +315,12 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         gr_movebox(GR_I1, GR_I2, GR_I3, GR_I4, GR_I5, GR_I6);
         break;
     case GRAF_GROWBOX:
-        gr_growbox((GRECT *)&GR_I1, (GRECT *)&GR_I5);
+        if (gr_animates())
+            gr_growbox((GRECT *)&GR_I1, (GRECT *)&GR_I5);
         break;
     case GRAF_SHRINKBOX:
-        gr_shrinkbox((GRECT *)&GR_I1, (GRECT *)&GR_I5);
+        if (gr_animates())
+            gr_shrinkbox((GRECT *)&GR_I1, (GRECT *)&GR_I5);
         break;
     case GRAF_WATCHBOX:
         ret = gr_watchbox((OBJECT *)GR_TREE, GR_OBJ, GR_INSTATE, GR_OUTSTATE);

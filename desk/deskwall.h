@@ -10,7 +10,7 @@
 #ifndef _DESKWALL_H
 #define _DESKWALL_H
 
-#if CONF_DESK_STANDALONE
+#if CONF_WITH_WALLPAPER
 
 #define WALL_COLOURS -1         /* wall_dialog(): the user wants the other dialog */
 
@@ -20,6 +20,16 @@ void wall_glass(WORD handle);   /* one of our windows is new */
 char *wall_read(char *pcurr);   /* the line of EMUDESK.INF, behind #J ... */
 char *wall_write(char *pcurr);  /* ... and all of it */
 WORD wall_dialog(void);
+
+#else
+
+#define WALL_COLOURS -1
+#define wall_can()          FALSE
+#define wall_background()
+#define wall_glass(handle)
+static __inline__ char *wall_read(char *pcurr) { return pcurr; }
+static __inline__ char *wall_write(char *pcurr) { return pcurr; }
+static __inline__ WORD wall_dialog(void) { return FALSE; }
 
 #endif
 

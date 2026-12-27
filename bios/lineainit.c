@@ -57,6 +57,9 @@ void linea_init(void)
     /* update resolution-dependent values */
     update_rez_dependent();
 
+    /* the mouse pointer saves less or more now */
+    mcs_reset();
+
     KDEBUG(("linea_init(): %dx%d %d-plane (v_lin_wr=%d)\n",
             V_REZ_HZ, V_REZ_VT, v_planes, v_lin_wr));
 }

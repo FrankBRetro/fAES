@@ -681,6 +681,8 @@ void name_get(OBJECT *tree, WORD obj, char *name)
  *
  *  'tail' ends with 'name'; what is before it are single words
  */
+extern WORD pro_nice;                   /* deskpro.c */
+
 WORD run_with_name(WORD isgraf, char *cmd, char *tail, const char *name)
 {
     LONG x[5];
@@ -733,7 +735,12 @@ WORD run_with_name(WORD isgraf, char *cmd, char *tail, const char *name)
     x[0] = (LONG)cmd;
     x[1] = x[2] = x[3] = 0L;
     x[4] = (LONG)env;
+#if CONF_DESK_STANDALONE
+    x[2] = pro_nice;
+    ret = shel_write(SHW_EXEC|SHW_XENV|(pro_nice ? SHW_XNICE : 0), isgraf, 1, (char *)x, tail);
+#else
     ret = shel_write(SHW_EXEC|SHW_XENV, isgraf, 1, (char *)x, tail);
+#endif
     dos_free(env);
 
     return ret;

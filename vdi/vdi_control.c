@@ -177,6 +177,23 @@ static const WORD DEV_TAB_rom[45] = {
 
 
 /*
+ * choose the save area for what is below the mouse pointer.  What is in it is of
+ * no use any more: without this, Setscreen() to another number of planes made the
+ * VBL routine "put back" the old one, into the wrong place, or for SpriNTtoMac's
+ * pointer (which saves nothing) to address 0
+ */
+void mcs_reset(void)
+{
+#if EXTENDED_PALETTE
+    mcs_ptr = (v_planes <= 4) ? &mouse_cursor_save : &ext_mouse_cursor_save;
+#else
+    mcs_ptr = &mouse_cursor_save;
+#endif
+    mcs_ptr->stat = 0;
+}
+
+
+/*
  * update resolution-dependent VDI/lineA variables
  *
  * this function assumes that v_planes, V_REZ_HZ, V_REZ_VT are already set
@@ -185,11 +202,7 @@ void update_rez_dependent(void)
 {
     BYTES_LIN = v_lin_wr = V_REZ_HZ / 8 * v_planes;
 
-#if EXTENDED_PALETTE
-    mcs_ptr = (v_planes <= 4) ? &mouse_cursor_save : &ext_mouse_cursor_save;
-#else
-    mcs_ptr = &mouse_cursor_save;
-#endif
+    mcs_reset();
 
     DEV_TAB[0] = V_REZ_HZ - 1;
     DEV_TAB[1] = V_REZ_VT - 1;

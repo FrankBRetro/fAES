@@ -295,11 +295,13 @@ void ws_start(void)
 /* the AES ends: all others have gone */
 void ws_stop(void)
 {
+#if CONF_WITH_LAYERS
     if (gl_layers)                  /* or the windows would stay there for ever */
     {
         lay_end(gl_layers);
         gl_layers = 0;
     }
+#endif
     ws_watch = 0;
     if (several)
         spr_vscreen(VS_FRONT, NULL);
@@ -1132,6 +1134,22 @@ BOOL ws_show(WSPACE *w)
     mchange(MAKE_ULONG(xrat, yrat));
     ws_use(mine);
 
+    if (!w->ws_vs.vs_tos)
+    {
+        AESPD *p = ws_launcher();
+        WORD msg[8];
+
+        if (p)
+        {
+            bzero(msg, sizeof(msg));
+            msg[0] = MS_SHOWN;
+            msg[1] = rlr->p_pid;
+            msg[5] = w->ws_num;
+            msg[6] = ws_desktop(w) != NULL;
+            aq_post(p, msg);
+        }
+    }
+
     return TRUE;
 }
 
@@ -1331,6 +1349,23 @@ AESPD *ws_desktop(WSPACE *w)
         p = pd_index(i);
         if ((ws_of(p) == w) && (p->p_flags & AP_OPEN) && ((i == 0) || (p->p_mintpid >= 0))
             && (strncmp(p->p_name, "EMUDESK ", AP_NAMELEN) == 0))
+            return p;
+    }
+
+    return NULL;
+}
+
+
+/* the program that shows the installed applications, or NULL: WSO_LAUNCHER */
+AESPD *ws_launcher(void)
+{
+    AESPD *p;
+    WORD i;
+
+    for (i = 0; i < totpds; i++)
+    {
+        p = pd_index(i);
+        if ((p->p_flags & AP_LAUNCH) && (p->p_flags & AP_OPEN) && ((i == 0) || (p->p_mintpid >= 0)))
             return p;
     }
 
@@ -1802,7 +1837,7 @@ BOOL ws_service(void)
         for (w = ws_first.ws_next; w; w = next)
         {
             next = w->ws_next;
-            if (!w->ws_used || ws_programs(w))
+            if (!w->ws_used || w->ws_stays || ws_programs(w))
                 continue;
             if ((w == ws_front) && !ws_show(w->ws_back && ws_nth(w->ws_back) ?
                                             ws_nth(w->ws_back) : &ws_first))
@@ -2009,7 +2044,30 @@ static BOOL ws_close(WSPACE *w)
             else
                 aq_term(p, AP_TERM);
         }
+
+    /* an accessory that has come with its window goes home when that is closed */
+    for (i = 0; i < totpds; i++)
+    {
+        WSPACE *mine = ws;
+        WORD wh, msg[8];
+
+        p = pd_index(i);
+        if ((ws_of(p) != w) || !(p->p_flags & AP_FOLLOW))
+            continue;
+        ws_use(w);
+        wh = wm_highest(p);
+        ws_use(mine);
+        if ((wh == NIL) && !(p->p_flags & AP_LAUNCH))
+            continue;
+        bzero(msg, sizeof(msg));
+        msg[0] = (p->p_flags & AP_LAUNCH) ? MS_LEAVE : WM_CLOSED;
+        msg[1] = rlr->p_pid;
+        msg[3] = wh;
+        msg[5] = w->ws_num;
+        aq_post(p, msg);
+    }
     w->ws_used = TRUE;
+    w->ws_stays = FALSE;
     ws_ended(w);
 
     return TRUE;
@@ -2078,6 +2136,80 @@ WORD ws_exec(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *p
     }
 
     return ret;
+}
+
+
+/*
+ * Recent documents, from all programs: WSO_DOCUMENT.  0: path has been opened or written by
+ * the caller, or by the program with this file name; 1 to 10: the n-th one, the last one first
+ */
+#define DOCUMENTS   10
+#define LEN_DOC     128
+#define LEN_DOCAPP  13
+
+typedef struct
+{
+    char path[LEN_DOC];
+    char app[LEN_DOCAPP + 1];
+} DOCUMENT;
+
+static char launch_group[16];
+
+static WORD ws_document(WORD n, char *path, char *app)
+{
+    static DOCUMENT *docs;              /* none as long as nobody uses it */
+    DOCUMENT one;
+    AESPD *p;
+    WORD i, msg[8];
+
+    if (!path || (n < 0) || (n > DOCUMENTS))
+        return 0;
+    if (n > 0)
+    {
+        if (!docs || !docs[n-1].path[0])
+            return 0;
+        strcpy(path, docs[n-1].path);
+        if (app)
+            strcpy(app, docs[n-1].app);
+        return 1;
+    }
+
+    if ((path[0] == '\0') || (path[1] != ':') || (strlen(path) >= LEN_DOC))
+        return 0;
+    if (!docs)
+    {
+        docs = dos_alloc_anyram(DOCUMENTS * (LONG)sizeof(DOCUMENT));
+        if (!docs)
+            return 0;
+        bzero(docs, DOCUMENTS * (LONG)sizeof(DOCUMENT));
+    }
+    bzero(&one, sizeof(one));
+    strcpy(one.path, path);
+    if (app && *app)
+        strlcpy(one.app, app, sizeof(one.app));
+    else
+    {
+        memcpy(one.app, rlr->p_name, AP_NAMELEN);
+        for (i = AP_NAMELEN - 1; (i >= 0) && (one.app[i] == ' '); i--)
+            one.app[i] = '\0';
+    }
+    for (i = 0; (i < DOCUMENTS - 1) && strcmp(docs[i].path, path); i++)
+        ;
+    if ((i == 0) && !strcmp(docs[0].path, path))
+        return 1;                       /* it is the last one already */
+    memmove(docs + 1, docs, i * (LONG)sizeof(DOCUMENT));
+    docs[0] = one;
+
+    p = ws_launcher();
+    if (p && (p != rlr))
+    {
+        bzero(msg, sizeof(msg));
+        msg[0] = MS_RECENT;
+        msg[1] = rlr->p_pid;
+        aq_post(p, msg);
+    }
+
+    return 1;
 }
 
 
@@ -2150,6 +2282,33 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         else
             rlr->p_flags &= ~AP_FOLLOW;
         return 1;
+    case WSO_LAUNCHER:
+        if (n == 4)                     /* it asks which group */
+        {
+            strcpy((char *)pcmd, launch_group);
+            return 1;
+        }
+        if (n == 3)
+        {
+            AESPD *p = ws_launcher();
+
+            if (!p)
+                return 0;
+            strlcpy(launch_group, pcmd ? pcmd : "", sizeof(launch_group));
+            bzero(msg, sizeof(msg));
+            msg[0] = AC_OPEN;
+            msg[1] = rlr->p_pid;
+            msg[5] = ws->ws_num;
+            msg[6] = ws_desktop(ws) != NULL;
+            msg[7] = launch_group[0] != '\0';
+            return aq_post(p, msg);
+        }
+        rlr->p_flags &= ~AP_LAUNCH;
+        if (n)
+            rlr->p_flags |= AP_LAUNCH;
+        if (n == 2)                     /* and this workspace is there without programs, too */
+            ws->ws_stays = TRUE;
+        return 1;
     case WSO_SETTING:
         ret = (n >> 8) & 0xff;
         if (ret >= AIS_COUNT)
@@ -2208,6 +2367,8 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
     case WSO_SMALL:
         rlr->p_small = n && lay_can();
         return rlr->p_small;
+    case WSO_DOCUMENT:
+        return ws_document(n, (char *)pcmd, (char *)ptail);
     case WSO_PLACE:
         return mn_place(n, (const ULONG *)pcmd);
     case WSO_FIND:
@@ -2434,6 +2595,18 @@ static WORD like(const char *text, const char *arg)
 }
 
 
+/* the name of a program is 8 characters without an end */
+static BOOL is_app(AESPD *p, const char *arg)
+{
+    char name[AP_NAMELEN+1];
+
+    memcpy(name, p->p_name, AP_NAMELEN);
+    name[AP_NAMELEN] = '\0';
+
+    return like(name, arg) == 2;
+}
+
+
 static const char *ob_text(OBJECT *tree, WORD obj)
 {
     OBJECT *o = tree + obj;
@@ -2577,7 +2750,10 @@ static LONG do_menu(WORD argc, char arg[MAX_ARG][LEN_ARG])
         msg[3] = btitle;
         msg[4] = n;
         if (owner->p_flags & AP_FOLLOW)
+        {
             msg[5] = ws->ws_num;
+            msg[6] = ws_desktop(ws) != NULL;
+        }
         return aq_post(owner, msg) ? RC_OK : RC_WARN;
     }
 
@@ -2798,6 +2974,8 @@ static LONG do_window(WORD argc, char arg[MAX_ARG][LEN_ARG])
 }
 
 
+static WSPACE *script_home;     /* the workspace of the program that has sent the command */
+
 static LONG do_workspace(WORD argc, char arg[MAX_ARG][LEN_ARG])
 {
     WSPACE *w;
@@ -2846,7 +3024,13 @@ static LONG do_workspace(WORD argc, char arg[MAX_ARG][LEN_ARG])
         return RC_OK;
     }
     if (is(arg[1], "CLOSE") && (argc > 2))
+    {
+        /* while the command is executed the caller counts as one of the workspace that is
+         * shown: it is not to be ended with that */
+        rlr->p_ws = script_home;
+        ws_use(script_home);
         return ws_write(WSO_CLOSE, number(arg[2]), NULL, NULL) ? RC_OK : RC_WARN;
+    }
 
     return ws_write(WSO_SHOW, number(arg[1]), NULL, NULL) ? RC_OK : RC_ERROR;
 }
@@ -2887,13 +3071,28 @@ static LONG do_app(const char *what)
         p = pd_index(i);
         if (((i >= gl_poolfirst) && (p->p_mintpid < 0)) || (p->p_pid == 1) || (ws_of(p) != ws))
             continue;
-        if ((number(what) == p->p_pid) || (like(p->p_name, what) == 2))
+        if ((number(what) == p->p_pid) || is_app(p, what))
             break;
     }
     if (i == totpds)
         return RC_ERROR;
 
     return to_front(p);
+}
+
+
+/* a character with the key that it is on, and Shift: emulators look at those */
+static ULONG typed(UBYTE c)
+{
+    const UBYTE **table = (const UBYTE **)Keytbl(-1L, -1L, -1L);
+    WORD i, k;
+
+    for (i = 0; i < 2; i++)
+        for (k = 1; k < 128; k++)
+            if (table[i][k] == c)
+                return MAKE_ULONG((k << 8) | c, i ? K_LSHIFT : 0);
+
+    return MAKE_ULONG(c, 0);
 }
 
 
@@ -2924,7 +3123,7 @@ static LONG do_keys(const char *cmd, WORD argc, char arg[MAX_ARG][LEN_ARG])
         /* the program has room for 8 */
         for (n = 0; (gl_mowner->p_cda->c_q.c_cnt >= KBD_SIZE - 1) && (n < 200); n++)
             ev_timer(20L);
-        forkq(kchange, MAKE_ULONG((UBYTE)*s, 0));
+        forkq(kchange, typed((UBYTE)*s));
         dsptch();
     }
 
@@ -3016,7 +3215,7 @@ static LONG do_expose(WORD argc, char arg[MAX_ARG][LEN_ARG])
             p = pd_index(i);
             if (((i >= gl_poolfirst) && (p->p_mintpid < 0)) || (p->p_pid == 1))
                 continue;
-            if ((number(arg[1]) == p->p_pid) || (like(p->p_name, arg[1]) == 2))
+            if ((number(arg[1]) == p->p_pid) || is_app(p, arg[1]))
                 pick.app = p;
         }
         if (!pick.app)
@@ -3046,7 +3245,8 @@ static LONG do_expose(WORD argc, char arg[MAX_ARG][LEN_ARG])
 static LONG do_setting(WORD argc, char arg[MAX_ARG][LEN_ARG])
 {
     static const char *const name[AIS_COUNT] =
-        { "GADGETS", "BLOCKING", "HOTKEYS", "LAYERS", "MENUS", "DIALOGS", "DRAGGING", "THEME", "WINDOWS", "HIDING" };
+        { "GADGETS", "BLOCKING", "HOTKEYS", "LAYERS", "MENUS", "DIALOGS", "DRAGGING", "THEME", "WINDOWS", "HIDING",
+          "SNAP", "GROWING", "SOLID", "SIZING", "SCROLLING" };
     WORD i, was, now;
 
     for (i = 0; (i < AIS_COUNT) && (argc > 1); i++)
@@ -3090,6 +3290,48 @@ static LONG do_bar(void)
 }
 
 
+#if CONF_WITH_LAYERS
+/* START [IN n] [COARSE] program [arguments]: in workspace n; COARSE: no finer text for it */
+static LONG do_start(const char *cmd, WORD argc, char arg[MAX_ARG][LEN_ARG])
+{
+    char tail[CMDTAILSIZE];
+    WORD i, n, skip = 1;
+
+    if ((argc > 3) && is(arg[1], "IN"))
+    {
+        if (!ws_write(WSO_NEXT, number(arg[2]), NULL, NULL))
+            return RC_WARN;
+        skip = 3;
+    }
+    if ((argc > skip + 1) && is(arg[skip], "COARSE"))
+    {
+        ws_write(WSO_FINE, 0, NULL, NULL);
+        skip++;
+    }
+    if ((argc <= skip) || !arg[skip][0])
+        return RC_ERROR;
+    /* what comes after the name, as it is */
+    for (i = 0; i <= skip; i++)
+    {
+        while (*cmd == ' ')
+            cmd++;
+        while (*cmd && (*cmd != ' '))
+            cmd++;
+    }
+    while (*cmd == ' ')
+        cmd++;
+    n = strlcpy(tail + 1, cmd, sizeof(tail) - 2);
+    n = min(n, (WORD)sizeof(tail) - 3);
+    tail[0] = n;
+    tail[n + 1] = '\0';
+    n = ws_exec(SHW_NOEXEC, TRUE, 0, arg[skip], tail);
+    put_num(n, '\0');
+
+    return (n > 0) ? RC_OK : RC_WARN;
+}
+#endif
+
+
 static LONG command(const char *cmd)
 {
     char arg[MAX_ARG][LEN_ARG];
@@ -3111,7 +3353,7 @@ static LONG command(const char *cmd)
         for (i = gl_poolfirst; i < totpds; i++)
         {
             p = pd_index(i);
-            if ((p->p_mintpid < 0) || (p->p_flags & AP_ACC) || ((number(arg[1]) != p->p_pid) && (like(p->p_name, arg[1]) != 2)))
+            if ((p->p_mintpid < 0) || (p->p_flags & AP_ACC) || ((number(arg[1]) != p->p_pid) && !is_app(p, arg[1])))
                 continue;
             if (!(p->p_flags & AP_APTERM))
                 return RC_WARN;
@@ -3131,7 +3373,7 @@ static LONG command(const char *cmd)
         bzero(&pick, sizeof(pick));
         pick.app = gl_mnppd;
         pick.op = is(arg[1], "OTHERS") ? WSM_OTHERS : is(arg[1], "ALL") ? WSM_HIDEALL
-                    : is(arg[1], "NONE") ? WSM_SHOWALL : 0;
+                    : is(arg[1], "NONE") ? WSM_SHOWALL : is(arg[1], "DESK") ? WSM_DESK : 0;
         if (!pick.op || !pick.app)
             return pick.op ? RC_WARN : RC_ERROR;
         ws_chosen(&pick);
@@ -3160,6 +3402,10 @@ static LONG command(const char *cmd)
         return do_window(argc, arg);
     if (is(arg[0], "WORKSPACES") || is(arg[0], "WORKSPACE"))
         return do_workspace(argc, arg);
+#if CONF_WITH_LAYERS
+    if (is(arg[0], "START") && (argc > 1))
+        return do_start(cmd, argc, arg);
+#endif
     if (is(arg[0], "APPS"))
         return do_apps();
     if (is(arg[0], "APP") && (argc > 1))
@@ -3229,7 +3475,7 @@ BOOL ws_script(AESPD *p, WORD *msg)
         *resend = '\0';
         *res = '\0';
         /* in the workspace that is shown, also after the command had to wait */
-        mine = ws_of(caller);
+        mine = script_home = ws_of(caller);
         caller->p_ws = ws_front;
         ws_use(ws_front);
         m->rc = command(m->cmd);

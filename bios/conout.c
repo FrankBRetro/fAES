@@ -28,6 +28,16 @@
 
 #define PLANE_OFFSET    2       /* interleaved planes */
 
+/*
+ * the length in bytes of a line of characters: from 1024 pixels with 32 bits on
+ * it is too long for the line-A variable v_cel_wr
+ */
+#if CONF_WITH_MACVID
+#define CEL_WR          ((ULONG)v_lin_wr * v_cel_ht)
+#else
+#define CEL_WR          ((ULONG)v_cel_wr)
+#endif
+
 #if CONF_WITH_VIDEL
 static const UWORD falcon_default_palette[16] = {
     0xffdf, 0xf800, 0x07c0, 0xffc0, 0x001f, 0xf81f, 0x07df, 0xbdd7,
@@ -118,7 +128,7 @@ static UBYTE *cell_addr(UWORD x, UWORD y)
     }
 
     /* Y displacement = Y // cell conversion factor */
-    disy = (ULONG)v_cel_wr * y;
+    disy = CEL_WR * y;
 
     /*
      * cell address = screen base address + Y displacement
@@ -566,12 +576,12 @@ void ascii_out(int ch)
         UWORD y = v_cur_cy;
 
         /* perform cell carriage return. */
-        cell = v_bas_ad + (ULONG)v_cel_wr * y;
+        cell = v_bas_ad + CEL_WR * y;
         v_cur_cx = 0;                   /* set X to first cell in line */
 
         /* perform cell line feed. */
         if (y < v_cel_my) {
-            cell += v_cel_wr;           /* move down one cell */
+            cell += CEL_WR;           /* move down one cell */
             v_cur_cy = y + 1;           /* update cursor's y coordinate */
         }
         else {
@@ -778,13 +788,13 @@ void scroll_up(UWORD top_line)
     UBYTE * src, * dst;
 
     /* screen base addr + cell y nbr * cell wrap */
-    dst = v_bas_ad + (ULONG)top_line * v_cel_wr;
+    dst = v_bas_ad + (ULONG)top_line * CEL_WR;
 
     /* form source address from cell wrap + base address */
-    src = dst + v_cel_wr;
+    src = dst + CEL_WR;
 
     /* form # of bytes to move */
-    count = (ULONG)v_cel_wr * (v_cel_my - top_line);
+    count = CEL_WR * (v_cel_my - top_line);
 
     /* move BYTEs of memory*/
     memmove(dst, src, count);
@@ -805,13 +815,13 @@ void scroll_down(UWORD start_line)
     UBYTE * src, * dst;
 
     /* screen base addr + offset of start line */
-    src = v_bas_ad + (ULONG)start_line * v_cel_wr;
+    src = v_bas_ad + (ULONG)start_line * CEL_WR;
 
     /* form destination from source + cell wrap */
-    dst = src + v_cel_wr;
+    dst = src + CEL_WR;
 
     /* form # of bytes to move */
-    count = (ULONG)v_cel_wr * (v_cel_my - start_line);
+    count = CEL_WR * (v_cel_my - start_line);
 
     /* move BYTEs of memory*/
     memmove(dst, src, count);

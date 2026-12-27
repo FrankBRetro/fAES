@@ -47,6 +47,9 @@
 #include "geminput.h"
 #include "gemmint.h"
 #include "gemlayer.h"
+#include "gemwmlib.h"
+#include "gemmnlib.h"
+#include "gemgsxif.h"
 #include "string.h"
 
 #define COOKIE_MINT     0x4d694e54L     /* 'MiNT' */
@@ -73,6 +76,8 @@ WORD  gl_poolfirst;             /* index of the first pool AESPD (= totpds witho
 UDA   *gl_execuda;              /* UDA of the process calling dos_exec() */
 
 static volatile WORD *resched;  /* SpriNT: not 0: others are waiting for the processor */
+static volatile WORD *whoruns;  /* ... and behind that the number of the thread that runs */
+#define WORDS_MAGIC     0x5354  /* what is between them if there is one */
 static WORD lock_depth;         /* nested aes_lock() calls by the owner */
 
 /*
@@ -507,6 +512,7 @@ void mint_init(void)
         gl_sprint = TRUE;
         gl_threads = spr_thread_self() > 0;
         resched = (where > 0) ? (volatile WORD *)where : NULL;
+        whoruns = (resched && (resched[1] == WORDS_MAGIC)) ? resched + 2 : NULL;
         many_pds();
     }
 }
@@ -634,6 +640,8 @@ WORD mint_getpid(void)
 {
     if (!gl_mint)
         return -1;
+    if (whoruns)                /* each call of the AES asks: no trap for that */
+        return *whoruns;
 
     return gl_threads ? (WORD)spr_thread_self() : Pgetpid();
 }
@@ -882,6 +890,9 @@ static AESPD *pool_alloc(WORD pid)
     bzero(p->p_tail, sizeof(p->p_tail));
     p->p_searchnext = 0;
     p->p_asked = p->p_direct = FALSE;
+#if CONF_WITH_LAYERS
+    p->p_window = FALSE;
+#endif
     p->p_term = 0;
     p->p_wake = 1;
     p->p_mntree = NULL;
@@ -938,27 +949,27 @@ WORD mint_trap_enter(WORD opcode, AESPB *pb)
 {
     WORD pid, i;
     AESPD *p = NULL;
-    BOOL thread;
+    BOOL thread = FALSE;
 
     aes_lock();
 
     pid = mint_getpid();
-    thread = gl_threads && (pid != Pgetpid());
     if (pid == carrier)
         p = carrier_cur;
     else if (pid == sm_pid)
         p = sm_cur;
     else
     {
-        for (p = NULL, i = gl_poolfirst; i < totpds; i++)
+        for (i = gl_poolfirst; i < totpds; i++)
         {
-            if (pd_index(i)->p_mintpid == pid)
-            {
-                p = pd_index(i);
+            p = pd_index(i);
+            if (p->p_mintpid == pid)
                 break;
-            }
+            p = NULL;
         }
 
+        if (!p)
+            thread = gl_threads && (pid != Pgetpid());
         if (!p && !thread && (carrier_parent >= 0) && (Pgetppid() == carrier_parent))
         {
             /* the program the AES is running: it becomes the carrier */
@@ -1141,6 +1152,17 @@ BOOL mint_reap(void)
         rlr = p;
         ap_cleanup(p);
         rlr = head;
+#if CONF_WITH_LAYERS
+        /*
+         * a program without a window may have drawn on the desktop.  Where windows are
+         * layers nothing else would cover that, and drawing it again costs nothing
+         */
+        if (gl_layers && !p->p_window)
+        {
+            w_drawdesk(&gl_rfull);
+            mn_again();
+        }
+#endif
         if (!unlink_pd(&rlr, p))
             if (!unlink_pd(&drl, p))
                 unlink_pd(&nrl, p);
@@ -1357,6 +1379,8 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
         return 0;
 #if CONF_WITH_WORKSPACES
     lay_fine((WORD)pid, !rlr->p_coarse);
+    if (!isacc)
+        lay_born((WORD)pid);
     rlr->p_coarse = 0;
 #endif
 

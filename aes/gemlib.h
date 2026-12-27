@@ -88,8 +88,12 @@ typedef struct window
     WORD  w_tcolor[NUM_ELEM];   /* TEDINFO colour words for topped window */
     WORD  w_bcolor[NUM_ELEM];   /* TEDINFO colour words for untopped window */
 #endif
+    BOOL w_asked;               /* the user has moved it here, the program has not done it yet */
+    WORD w_askx;
+    WORD w_asky;
     GRECT w_norm;               /* iconified: its size and elements before that */
     WORD  w_nkind;
+    BOOL    w_bare;         /* hidden to show the desktop: see wm_bare() */
     WORD    w_hidden;       /* VF_HIDDEN: the order in which they were hidden */
     WORD  w_glass[4];           /* WF_GLASS */
     WORD  w_tab[3];             /* WF_TAB */

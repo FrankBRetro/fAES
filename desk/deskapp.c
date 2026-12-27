@@ -50,6 +50,7 @@
 #include "desksupp.h"
 #include "icons.h"
 #include "xbiosbind.h"
+#include "nls.h"
 #include "biosext.h"
 
 
@@ -220,6 +221,9 @@ ANODE *app_alloc(void)
         G.g_aavail = pa->a_next;
         pa->a_next = G.g_ahead;
         G.g_ahead = pa;
+#if CONF_DESK_STANDALONE
+        pa->a_group = NULL;
+#endif
     }
     else
         fun_alert(1, STAPGONE);
@@ -497,6 +501,8 @@ static char *app_parse(char *pcurr, ANODE *pa)
         pa->a_mode |= high << 8;
         pcurr = scan_2(pcurr, &pa->a_how);
         pcurr = scan_str(pcurr, &pa->a_space);
+        if (*pcurr == ' ')
+            pcurr = scan_str(pcurr, &pa->a_group);
         if (pa->a_space[0])
             pa->a_flags |= AF_SPACE;
         if (pa->a_how & SP_COARSE)
@@ -793,9 +799,61 @@ static void with_pens(const UBYTE *c, UBYTE *to)
 }
 
 
+/* the launcher's icons have a black drawing on one colour: here with some light from above */
+static WORD icn_count;                  /* how many we have, from g_iblist[NUM_CICN] on */
+static WORD cicn_count;                 /* all icons in colour */
+
+static void launcher_icon(const ICONBLK *ib, CICNDATA *to)
+{
+    static const UBYTE base[16][3] =    /* pens */
+    {
+        { 236, 239, 246 }, { 60, 60, 60 }, { 233, 84, 72 }, { 92, 192, 96 }, { 92, 134, 230 },
+        { 88, 200, 214 }, { 250, 206, 84 }, { 214, 112, 210 }, { 196, 198, 206 }
+    };
+    static const UBYTE full[16][3] =
+    {
+        { 255, 255, 255 }, { 0, 0, 0 }, { 255, 0, 0 }, { 0, 255, 0 }, { 0, 0, 255 },
+        { 0, 255, 255 }, { 255, 255, 0 }, { 255, 0, 255 }, { 187, 187, 187 }
+    };
+    const UWORD *mask = (const UWORD *)ib->ib_pmask, *data = (const UWORD *)ib->ib_pdata;
+    WORD x, y, k, i, v, dot, pen = (ib->ib_char >> 8) & 0x0f;
+    UWORD bit;
+    UBYTE *d = to->dots;
+
+    if (pen > 8)
+        pen = 8;
+    bzero(to, sizeof(CICNDATA));        /* the first one is black */
+    for (i = 1; i < 9; i++)
+        for (k = 0; k < 3; k++)
+        {
+            v = full[pen][k];
+            if (gl_nplanes > 8)
+            {
+                v = base[pen][k];
+                v += (WORD)(muls(255 - v, 8 - i) / 9);
+            }
+            to->colour[i][k] = v;
+        }
+    for (y = 0; y < CICN_SIZE; y++, mask += 2, data += 2)
+        for (x = 0; x < CICN_SIZE; x++)
+        {
+            bit = 0x8000 >> (x & 15);
+            if (!(mask[x / 16] & bit))
+                dot = 0;
+            else
+                dot = (data[x / 16] & bit) ? 1 : 2 + y / 4;
+            if (x & 1)
+                *d++ |= dot;
+            else
+                *d = dot << 4;
+        }
+}
+
+
 static void setup_colour_icons(void)
 {
     const CICNDATA *src;
+    CICNDATA *made = NULL;
     CICON *ci;
     UBYTE *mem;
     LONG size;
@@ -809,13 +867,31 @@ static void setup_colour_icons(void)
     if ((gl_nplanes < 4) || (G.g_iblist[0].ib_wicon != CICN_SIZE) || (G.g_iblist[0].ib_hicon != CICN_SIZE))
         return;
     size = (LONG)CICN_SIZE * words * sizeof(WORD);                  /* one plane */
-    mem = old ? (UBYTE *)old : dos_alloc_anyram(NUM_CICN * (sizeof(CICON) + size * (2 * gl_nplanes + 1)));
+    if (!old)
+        cicn_count = NUM_CICN + icn_count;
+    if (cicn_count > NUM_CICN)
+        made = dos_alloc_anyram(sizeof(CICNDATA));
+    if (!made && !old)
+        cicn_count = NUM_CICN;
+    mem = old ? (UBYTE *)old : dos_alloc_anyram(cicn_count * (sizeof(CICON) + size * (2 * gl_nplanes + 1)));
     if (!mem)
-        return;                     /* then without */
-    G.g_cicons = (CICON *)mem;
-    mem += NUM_CICN * sizeof(CICON);
-    for (i = 0, src = cicn_data; i < NUM_CICN; i++, src++)
     {
+        if (made)
+            dos_free(made);
+        return;                     /* then without */
+    }
+    G.g_cicons = (CICON *)mem;
+    mem += cicn_count * sizeof(CICON);
+    for (i = 0; i < cicn_count; i++)
+    {
+        src = &cicn_data[i];
+        if (i >= NUM_CICN)
+        {
+            if (!made)
+                break;
+            launcher_icon(&G.g_iblist[i], made);
+            src = made;
+        }
         ci = &G.g_cicons[i];
         ci->num_planes = gl_nplanes;
         ci->col_data = (WORD *)mem;
@@ -903,6 +979,8 @@ static void setup_colour_icons(void)
                 }
             }
     }
+    if (made)
+        dos_free(made);
 }
 
 
@@ -920,7 +998,7 @@ BOOL app_newcolours(void)
 
 WORD app_icontype(WORD index, CICON **pcolour)
 {
-    *pcolour = (G.g_cicons && (index >= 0) && (index < NUM_CICN)) ? &G.g_cicons[index] : NULL;
+    *pcolour = (G.g_cicons && (index >= 0) && (index < cicn_count)) ? &G.g_cicons[index] : NULL;
 
     return *pcolour ? G_CICON : G_ICON;
 }
@@ -1044,6 +1122,338 @@ static WORD initialise_anodes(void)
 /************************************************************************/
 /* a p p _ r d i c o n                                                  */
 /************************************************************************/
+#if CONF_DESK_STANDALONE
+/*
+ * The launcher (LAUNCH.ACC: "Apps"), if it is there: an icon for itself and one for each
+ * group of installed programs, which opens the window of that group.  It draws its icons
+ * from a file; we take those of the groups from it, and with many colours all of them:
+ * then a program that is put on the desktop has its own one, too.
+ */
+#define LAUNCHER     "C:\\LAUNCH.ACC"
+#define LAUNCH_ICONS "C:\\LAUNCH.ICN"
+#define APPS         "Apps"
+#define RECENT       "Recent"
+#define ICN_FIRST    6                          /* 'ICN1', how many */
+#define ICN_SIZE     (14 + 2 + 2 * 128)         /* name, colour, mask, picture */
+#define MAX_GROUPS   20
+
+static char (*icn_name)[14];                    /* of those from BUILTIN_IBLKS + 1 on */
+static char groups_known[MAX_GROUPS * 13];      /* Apps/Office/...: these have had an icon */
+
+
+/* the file, with room for all the ICONBLKs that we are going to have before it, or NULL */
+static char *group_icons(ICONBLK **pall, WORD *pcount)
+{
+    ICONBLK *ib;
+    char *mem, *p;
+    LONG size, room;
+    WORD i, n, all;
+
+    if (icn_name)
+        dos_free(icn_name);
+    icn_name = NULL;
+    icn_count = 0;
+    dos_sdta(&G.g_wdta);
+    if (dos_sfirst(LAUNCH_ICONS, 0) != 0)
+        return NULL;
+    size = G.g_wdta.d_length;
+    n = (size - ICN_FIRST) / ICN_SIZE;
+    if ((n <= 0) || (n > 200))
+        return NULL;
+    room = (BUILTIN_IBLKS + 1 + n) * (LONG)sizeof(ICONBLK);
+    mem = dos_alloc_anyram(room + size + 1);
+    if (!mem)
+        return NULL;
+    p = mem + room;
+    if ((dos_load_file(LAUNCH_ICONS, size, p) != size) || memcmp(p, "ICN1", 4))
+    {
+        dos_free(mem);
+        return NULL;
+    }
+    all = (gl_nplanes > 8);
+    icn_name = dos_alloc_anyram(n * 14L);
+    ib = (ICONBLK *)mem + BUILTIN_IBLKS + 1;
+    for (i = 0, p += ICN_FIRST; icn_name && (i < n); i++, p += ICN_SIZE)
+    {
+        if (!all && (p[0] != '='))
+            continue;
+        if ((G.g_desk.g_w < 480) && strcmp(p, "=APPS"))
+            continue;                   /* ST low: there is only room for this one */
+        *ib = help_icon;
+        ib->ib_pmask = (WORD *)(p + 16);
+        ib->ib_pdata = (WORD *)(p + 16 + 128);
+        ib->ib_char = 0x1000 | ((gl_nplanes >= 4) ? ((p[15] & 0x0f) << 8) : 0);
+        ib++;
+        memcpy(icn_name[icn_count++], p, 14);
+    }
+    *pall = (ICONBLK *)mem;
+    *pcount = icn_count;
+
+    return mem;
+}
+
+
+static WORD icn_find(const char *name)
+{
+    WORD i;
+
+    for (i = 0; i < icn_count; i++)
+        if (strcmp(icn_name[i], name) == 0)
+            return BUILTIN_IBLKS + 1 + i;
+
+    return -1;
+}
+
+
+/* is it the icon of a group?  Then the text below it is its name */
+BOOL app_isgroup(const ANODE *pa)
+{
+    return (pa->a_flags & AF_ISDESK) && (strcmp(pa->a_pappl, LAUNCHER) == 0);
+}
+
+
+/* the icon of something on the desktop, unless the user has chosen one */
+static WORD own_icon(const ANODE *pa, WORD icon)
+{
+    char name[LEN_DPATH], *p;
+    const char *q;
+    WORD i;
+
+    if (!icn_count || (pa->a_type != AT_ISFILE) || (pa->a_aicon != IG_APPL))
+        return icon;
+    p = name;
+    if (app_isgroup(pa))
+    {
+        *p++ = '=';
+        q = pa->a_pdata;
+    }
+    else
+        q = filename_start(pa->a_pappl);
+    for (i = 0; (i < 12) && *q && (*q != '.'); i++)
+        *p++ = toupper(*q++);
+    *p = '\0';
+    i = icn_find(name);
+    if ((i < 0) && (name[0] == '='))
+        i = icn_find("=*");
+
+    return (i < 0) ? icon : i;
+}
+
+
+/* opens the window of a group, or all of them; the launcher starts if it is not there */
+void app_opengroup(const ANODE *pa)
+{
+    const char *name = strcmp(pa->a_pdata, APPS) ? pa->a_pdata : "";
+    WORD i;
+
+    if (has_workspaces(&i))
+    {
+        if (shel_write(SHW_WORKSPACE, WSO_LAUNCHER, 3, (char *)name, NULL) > 0)
+            return;
+        desk_busy_on();
+        if (shel_write(SHW_EXECACC, 1, 0, LAUNCHER, "") > 0)
+        {
+            for (i = 0; i < 60; i++)
+            {
+                evnt_timer(50, 0);
+                if (shel_write(SHW_WORKSPACE, WSO_LAUNCHER, 3, (char *)name, NULL) > 0)
+                    break;
+            }
+            desk_busy_off();
+            if (i < 60)
+                return;
+        }
+        else
+            desk_busy_off();
+    }
+    form_alert(1, (char *)_("[1][The launcher cannot be started.|It is C:\\LAUNCH.ACC, and it needs|the AES of SpriNT.][  OK  ]"));
+}
+
+
+/* the column and line of an icon on the desktop: pixels when app_start() has finished */
+static BOOL spots_are_pixels;
+
+/* a free place, from the lowest line on, or FALSE */
+static BOOL free_spot(WORD *px, WORD *py)
+{
+    ANODE *pa;
+    WORD x, y, ox, oy, cols, lines;
+
+    cols = G.g_desk.g_w / G.g_icw;
+    lines = G.g_desk.g_h / G.g_ich;
+    for (y = lines - 1; y >= 0; y--)
+        for (x = 0; x < cols; x++)
+        {
+            for (pa = G.g_ahead; pa; pa = pa->a_next)
+            {
+                if (!(pa->a_flags & AF_ISDESK))
+                    continue;
+                ox = pa->a_xspot;
+                oy = pa->a_yspot;
+                if (spots_are_pixels)
+                {
+                    ox = (ox + G.g_icw / 2) / G.g_icw;
+                    oy = (oy - G.g_desk.g_y + G.g_ich / 2) / G.g_ich;
+                }
+                /* other screens have more of them */
+                if ((min(ox, cols - 1) == x) && (min(oy, lines - 1) == y))
+                    break;
+            }
+            if (!pa)
+            {
+                *px = x;
+                *py = y;
+                return TRUE;
+            }
+        }
+
+    return FALSE;
+}
+
+
+/* "a/b/c": is this one of them?  'n' letters */
+static BOOL group_known(const char *name, WORD n)
+{
+    const char *p;
+
+    for (p = groups_known; *p; p++)
+    {
+        if (!strncasecmp(p, name, n) && ((p[n] == '/') || !p[n]))
+            return TRUE;
+        while (*p && (*p != '/'))
+            p++;
+        if (!*p)
+            break;
+    }
+
+    return FALSE;
+}
+
+
+static BOOL group_icon(const char *name, WORD n)
+{
+    ANODE *pa;
+    char text[14], *p;
+    WORD x, y;
+
+    if ((n <= 0) || (n > 12) || group_known(name, n))
+        return FALSE;
+    if (strlen(groups_known) + n + 2 > sizeof(groups_known))
+        return FALSE;
+    if (!free_spot(&x, &y))
+        return FALSE;
+    pa = app_alloc();
+    if (!pa)
+        return FALSE;
+    p = groups_known + strlen(groups_known);
+    if (p != groups_known)
+        *p++ = '/';
+    strlcpy(p, name, n + 1);
+    strlcpy(text, name, n + 1);
+    strcat(text, "@");
+    pa->a_type = AT_ISFILE;
+    pa->a_flags = AF_ISDESK;
+    pa->a_funkey = 0;
+    pa->a_letter = '\0';
+    pa->a_obid = 0;
+    pa->a_aicon = IG_APPL;
+    pa->a_dicon = NIL;
+    pa->a_pargs = "";
+    if (spots_are_pixels)
+        snap_icon(x * G.g_icw, y * G.g_ich + G.g_desk.g_y, &x, &y, 0, 0);
+    pa->a_xspot = x;
+    pa->a_yspot = y;
+    scan_str(LAUNCHER "@", &pa->a_pappl);
+    scan_str(text, &pa->a_pdata);
+
+    return TRUE;
+}
+
+
+/*
+ * An icon for each group that has had none yet.  Once: who removes one, and saves the
+ * desktop, does not get it again.  TRUE if there are new ones.
+ */
+static BOOL groups_add(void)
+{
+    static const char other[] = "Programs";
+    ANODE *pa;
+    const char *p, *first;
+    WORD n, len = 0;
+    BOOL ret;
+
+    if (dos_sfirst(LAUNCHER, 0) != 0)
+        return FALSE;
+    ret = group_icon(APPS, sizeof(APPS) - 1);
+    if (G.g_desk.g_w / G.g_icw < 6)
+        return ret;                     /* ST low: there is only room for that one */
+    do                                  /* in the order of the alphabet */
+    {
+        first = NULL;
+        for (pa = G.g_ahead; pa; pa = pa->a_next)
+        {
+            if ((pa->a_type != AT_ISFILE) || (pa->a_flags & (AF_ISDESK|AF_WINDOW)) || !is_installed(pa))
+                continue;
+            p = (pa->a_group && pa->a_group[0]) ? pa->a_group : other;
+            for (n = 0; p[n] && (p[n] != '/'); n++)
+                ;
+            if ((n > 0) && (n <= 12) && !group_known(p, n) && (!first || (strncasecmp(p, first, 12) < 0)))
+            {
+                first = p;
+                len = n;
+            }
+        }
+        if (!first || !group_icon(first, len))
+            break;
+        ret = TRUE;
+    } while (first);
+
+    return group_icon(RECENT, sizeof(RECENT) - 1) || ret;
+}
+
+
+/* the launcher puts something here: what it is, see PLACE in launch.c */
+typedef struct
+{
+    WORD kind;                          /* 'G', 'P', 'D' */
+    WORD x, y;
+    char name[13];
+    char app[13];
+    char path[128];
+} SHORTCUT;
+
+void app_shortcut(const void *what, WORD x, WORD y)
+{
+    const SHORTCUT *s = what;
+    ANODE *pa;
+
+    pa = app_alloc();
+    if (!pa)
+        return;
+    pa->a_type = AT_ISFILE;
+    pa->a_flags = AF_ISDESK;
+    pa->a_funkey = 0;
+    pa->a_letter = '\0';
+    pa->a_obid = 0;
+    pa->a_pargs = "";
+    pa->a_aicon = NIL;
+    pa->a_dicon = IG_DOCU;
+    if (s->kind != 'D')
+    {
+        pa->a_aicon = IG_APPL;
+        pa->a_dicon = NIL;
+        if (s->kind == 'P')
+            pa->a_flags |= AF_ISEXEC;
+    }
+    scan_str((char *)((s->kind == 'G') ? LAUNCHER : s->path), &pa->a_pappl);
+    scan_str((char *)s->name, &pa->a_pdata);
+    snap_icon(x, y, &pa->a_xspot, &pa->a_yspot, 0, 0);
+    app_blddesk();
+}
+
+
+#endif
+
 /* Note: this file originally loaded the icon data from a file (deskhi.icn
    or desklo.icn). But due to endianness problems and for ROM-ing the desktop,
    I changed this behaviour so that the icons are included in the program
@@ -1068,11 +1478,22 @@ static WORD app_rdicon(void)
 
 #if CONF_DESK_STANDALONE
     {
-        static ICONBLK all[BUILTIN_IBLKS + 1];
+        ICONBLK few[BUILTIN_IBLKS + 1], *all;
+        char *file;
+        WORD n;
 
+        file = group_icons(&all, &n);
+        if (!file)
+        {
+            all = few;
+            n = 0;
+        }
         memcpy(all, icon_rs_iconblk, BUILTIN_IBLKS * sizeof(ICONBLK));
         all[BUILTIN_IBLKS] = help_icon;
-        if (setup_iconblks(all, BUILTIN_IBLKS + 1) < 0)
+        n = setup_iconblks(all, BUILTIN_IBLKS + 1 + n);
+        if (file)
+            dos_free(file);
+        if (n < 0)
             return -1;
     }
     if (gl_nplanes > 8)
@@ -1255,7 +1676,7 @@ found:
     pa->a_flags = AF_ISDESK;
     pa->a_xspot = x;
     pa->a_yspot = y;
-    pa->a_aicon = (G.g_numiblks == BUILTIN_IBLKS + 1) ? IG_HELP : IG_APPL;
+    pa->a_aicon = (G.g_numiblks > BUILTIN_IBLKS) ? IG_HELP : IG_APPL;
     pa->a_dicon = NIL;
     pa->a_letter = '\0';
     scan_str(HELP_FOLDER HELP_FILE "@", &pa->a_pappl);
@@ -1353,6 +1774,14 @@ void app_start(void)
 #if CONF_DESK_STANDALONE
         case 'H':                       /* the icon for help was there before: ours */
             help_known = TRUE;
+            break;
+        case 'L':                       /* the groups that have had an icon: ours */
+            for (pcurr++; *pcurr == ' '; pcurr++)
+                ;
+            for (i = 0; *pcurr && (*pcurr != '@') && (*pcurr != '\r') && (*pcurr != '\n'); pcurr++)
+                if (i < (WORD)sizeof(groups_known) - 1)
+                    groups_known[i++] = *pcurr;
+            groups_known[i] = '\0';
             break;
 #endif
         case 'Z':                       /* autorun: Z nn pathname@ */
@@ -1512,6 +1941,7 @@ void app_start(void)
 
 #if CONF_DESK_STANDALONE
     help_add();
+    groups_add();
 #endif
     for (pa = G.g_ahead; pa; pa = pa->a_next)
     {
@@ -1522,6 +1952,9 @@ void app_start(void)
             snap_icon(x, y, &pa->a_xspot, &pa->a_yspot, 0, 0);
         }
     }
+#if CONF_DESK_STANDALONE
+    spots_are_pixels = TRUE;
+#endif
 
     /* set up outlines for dragging files displayed as icons */
     bzero(G.g_xyicon, sizeof(G.g_xyicon));
@@ -1721,6 +2154,8 @@ void app_save(WORD todisk)
     pcurr = wall_write(pcurr);
     if (help_known)
         pcurr += sprintf(pcurr,"#H 01\r\n");
+    if (groups_known[0])
+        pcurr += sprintf(pcurr,"#L %s@\r\n",groups_known);
 #endif
 
 #if CONF_WITH_DESKTOP_CONFIG
@@ -1831,8 +2266,10 @@ void app_save(WORD todisk)
             if (pa->a_flags & AF_SPACE)
                 pcurr += sprintf(pcurr," %02X %02X %02X %s@",(pa->a_mode>>8)&0x00ff,
                                 pa->a_mode&0x00ff,(pa->a_how|more)&0x00ff,pa->a_space);
-            else if (more)
+            else if (more || (pa->a_group && pa->a_group[0]))
                 pcurr += sprintf(pcurr," 00 00 %02X @",more);
+            if (pa->a_group && pa->a_group[0])
+                pcurr += sprintf(pcurr," %s@",pa->a_group);
 #endif
         }
         *pcurr++ = '\r';
@@ -1944,6 +2381,9 @@ void app_blddesk(void)
                 icon = pa->a_aicon;
             else
                 icon = pa->a_dicon;
+#if CONF_DESK_STANDALONE
+            icon = own_icon(pa, icon);
+#endif
 
             /* build object */
             pob = &G.g_screen[obid];
@@ -1956,6 +2396,10 @@ void app_blddesk(void)
             pic = &si->u.icon.block;
             pob->ob_spec = (LONG)pic;
             memcpy(pic, &G.g_iblist[icon], sizeof(ICONBLK));
+#if CONF_DESK_STANDALONE
+            if (si->u.icon.colour)
+                pic->ib_char = 0x1000;  /* the text below it is always black on white */
+#endif
             pic->ib_xicon = ((G.g_wicon - pic->ib_wicon) / 2);
             /* the label position varies */
             if ((pa->a_type == AT_ISFILE) || (pa->a_type == AT_ISFOLD))
@@ -2133,6 +2577,8 @@ void app_describe(INSTALLED *i, const ANODE *pa, const char *olddata)
     strlcpy(i->i_args, pa->a_pargs, sizeof(i->i_args));
     if (pa->a_flags & AF_SPACE)
         strlcpy(i->i_space, pa->a_space, sizeof(i->i_space));
+    if (pa->a_group)
+        strlcpy(i->i_group, pa->a_group, sizeof(i->i_group));
 }
 
 
@@ -2240,7 +2686,7 @@ BOOL app_shared(const INSTBLOCK *b)
             pa = app_alloc();
             if (!pa)
                 break;
-            pa->a_pappl = pa->a_pdata = pa->a_pargs = pa->a_space = NULL;
+            pa->a_pappl = pa->a_pdata = pa->a_pargs = pa->a_space = pa->a_group = NULL;
         }
         for (q = G.g_ahead; q; q = q->a_next)
         {
@@ -2263,10 +2709,13 @@ BOOL app_shared(const INSTBLOCK *b)
         inst_text(i->i_args, &pa->a_pargs);
         if (i->i_flags & AF_SPACE)
             inst_text(i->i_space, &pa->a_space);
+        inst_text(i->i_group, &pa->a_group);
         pa->a_aicon = IG_APPL;
         pa->a_dicon = IG_DOCU;
         pa->a_xspot = pa->a_yspot = 0;
     }
+    if (groups_add())
+        app_blddesk();
 
     return TRUE;
 }

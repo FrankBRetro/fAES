@@ -1029,6 +1029,28 @@ BOOL mn_wshit(WORD x, WORD y)
 }
 
 
+/*
+ * The mouse is in the bar, where there is nothing: sets when that is over (it comes to
+ * the titles, it leaves the bar, it comes to our title) and returns the events, or 0.
+ * mn_do() would wait for the same, but has the screen meanwhile: a mouse that somebody
+ * leaves there would stop all programs that draw.
+ */
+WORD mn_idle(MOBLK *titles, MOBLK *leave, MOBLK *other)
+{
+    WORD x = xrat, y = yrat;
+
+    if (!gl_mint || !gl_mntree || !inside(x, y, &gl_rmenu) || mn_wshit(x, y) || mn_onplace(x, y))
+        return 0;
+    rect_change(gl_mntree, titles, THEACTIVE, FALSE);
+    if (inside(x, y, &titles->m_gr))
+        return 0;
+    leave->m_out = TRUE;
+    rc_copy(&gl_rmenu, &leave->m_gr);
+
+    return MU_M1 | MU_M2 | wsm_wait(other);
+}
+
+
 static WORD wsm_line(const char *text, WORD op, WORD num, AESPD *app)
 {
     OBJECT *obj;
@@ -1115,6 +1137,7 @@ static void wsm_build(void)
     char    text[40];
     LONG    addr, buflen, linelen;
     WORD    i, num, lines, need, count, mine, front, unused;
+    BOOL    launcher = ws_launcher() != NULL;
 
     bzero(root, sizeof(OBJECT));
     root->ob_next = root->ob_head = root->ob_tail = NIL;
@@ -1134,6 +1157,8 @@ static void wsm_build(void)
 
     ws_info(&count, &mine, &front, &unused);
     need = count + (lay_can() || ws->ws_small ? 16 : 11);  /* the rest of the menu, and all workspaces */
+    if (launcher)
+        need++;
     for (num = 1; num < 10; num++)
     {
         w = ws_nth(num);
@@ -1173,6 +1198,8 @@ static void wsm_build(void)
 
     i = wsm_line(dashes, WSM_NONE, 0, NULL);
     wsm_tree[i].ob_state |= DISABLED;
+    if (launcher)
+        wsm_line(_("  Apps"), WSM_LAUNCH, 0, NULL);
     i = wsm_line(_("  New workspace..."), WSM_NEW, 0, NULL);
     if (!unused)
         wsm_tree[i].ob_state |= DISABLED;
@@ -1197,6 +1224,7 @@ static void wsm_build(void)
     /* as in MagiC, and as in the submenu of a program in the Desk menu */
     i = wsm_line(dashes, WSM_NONE, 0, NULL);
     wsm_tree[i].ob_state |= DISABLED;
+    wsm_line(wm_isbare() ? _("  Show windows") : _("  Show desktop"), WSM_DESK, 0, NULL);
     i = wsm_line(_("  Hide this program"), WSM_HIDE, 0, gl_mnppd);
     if (gl_mnppd == ws_desktop(ws))
         wsm_tree[i].ob_state |= DISABLED;

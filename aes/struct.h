@@ -120,6 +120,7 @@ struct evb                  /* event block */
 #define AP_LONGN    0x0020      /* MiNT mode: takes long file names (shel_write(9)) */
 #define AP_LOST     0x0080      /* MiNT mode: a redraw had no room in the queue (wm_lost()) */
 #define AP_FOLLOW   0x0100      /* workspaces: an accessory that moves with its window */
+#define AP_LAUNCH   0x0200      /* workspaces: WSO_LAUNCHER */
 #define AP_HADMENU  0x0010      /* MiNT mode: has shown a menu bar (mn_background()) */
 
 #define DESK_TITLELEN 24        /* longest name in the Desk menu, with the null */
@@ -166,12 +167,17 @@ struct aespd                /* process descriptor */
         WORD    p_wake;         /* SpriNT: 0 while its process sleeps, see mint_sleep() */
         UBYTE   p_asked;        /* has it asked what can be seen since wind_update()? */
         UBYTE   p_direct;       /* it draws without asking, see fm_begin() */
+#if CONF_WITH_LAYERS
+        WORD    p_window;       /* it has had one: then it did not need the desktop */
+#endif
         WORD    p_update;       /* its BEG_UPDATEs that nobody waits for, see fm_begin() */
         WORD    p_term;         /* MiNT mode: AP_TERM still to be sent, see aq_term() */
         WORD    p_searchnext;   /* appl_search() position for this process */
         OBJECT  *p_mntree;      /* menu bar set by this process (menu_bar()), or NULL */
 #if CONF_WITH_WORKSPACES
         struct wspace *p_ws;    /* its workspace (gemws.h); NULL: the first one */
+        OBJECT  *p_newdesk;     /* the background that it has set with WF_NEWDESK, or NULL */
+        WORD    p_newroot;
         WORD    p_coarse;       /* WSO_FINE: not for the next one that it starts */
         WORD    p_small;        /* WSO_SMALL: for the next workspace that it opens */
         WORD    p_next;         /* WSO_NEXT: number, or 0 */

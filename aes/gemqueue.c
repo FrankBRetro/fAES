@@ -151,6 +151,27 @@ void aqueue(WORD isqwrite, EVB *e, LONG lm)
 }
 
 
+/* what p has still to draw of a window, or FALSE */
+BOOL aq_redraws(AESPD *p, WORD wh, GRECT *pt)
+{
+    WORD index, *om;
+
+    r_set(pt, 0, 0, 0, 0);
+    for (index = 0; index < p->p_qindex; index += om[2] + 16)
+    {
+        om = (WORD *)&p->p_qaddr[index];
+        if ((om[0] != WM_REDRAW) || (om[3] != wh))
+            continue;
+        if (pt->g_w)
+            rc_union((GRECT *)&om[4], pt);
+        else
+            rc_copy((GRECT *)&om[4], pt);
+    }
+
+    return pt->g_w != 0;
+}
+
+
 /*
  * post a 16-byte message to process p without waiting (MiNT mode:
  * messages sent by the AES itself, also from the dispatcher, where

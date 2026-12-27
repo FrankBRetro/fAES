@@ -59,6 +59,7 @@ extern VDISHARE vdishare;
 
 /* Line A extensions */
 extern struct _mcs *mcs_ptr;    /* ptr to mouse cursor save area in use */
+void mcs_reset(void);           /* after a change of the resolution */
 
 /* functions used by VDI & lineA */
 void update_rez_dependent(void);

@@ -825,16 +825,25 @@ $(EMUTOS_PRG): obj/minicrt.o obj/boot.o obj/bootram.o obj/ramtos.o
 # remaining reference to another component's internals is a link error.
 #
 
+# LAYERS=1: for SpriNTtoMac, with pictures and see-through windows, as
+# obj/deskmac/EMUDESK.PRG (see also loadaes.mk)
+LAYERS ?= 0
+ifeq (1,$(LAYERS))
+DESKPRG_DIR = obj/deskmac
+EMUDESK_PRG = obj/deskmac/EMUDESK.PRG
+else
+DESKPRG_DIR = obj/deskprg
 EMUDESK_PRG = EMUDESK.PRG
-TOCLEAN += EMUDESK.PRG obj/deskprg/*.o obj/deskprg/langs_desk.c emudesk.map
+endif
+TOCLEAN += EMUDESK.PRG $(DESKPRG_DIR)/*.o $(DESKPRG_DIR)/langs_desk.c emudesk.map
 
 DESKPRG_DESK_SRC = deskstart.S $(filter-out deskstart.S,$(desk_src)) deskext.c deskwall.c deskcicn.c
 DESKPRG_UTIL_SRC = doprintf.c gemdos.c intmath.c langs.c memmove.S memset.S \
                    miscasm.S miscutil.c nls.c optimize.c optimopt.S \
                    rectfunc.c string.c stringasm.S
-DESKPRG_OBJ = $(addprefix obj/deskprg/,$(patsubst %.c,%.o,$(patsubst %.S,%.o,$(DESKPRG_DESK_SRC) $(DESKPRG_UTIL_SRC)))) \
-              obj/deskprg/version.o
-DESKPRG_CFLAGS = $(MULTILIBFLAGS) $(CFLAGS_COMPILE) $(INC) -Idesk $(DEFINES) -DCONF_DESK_STANDALONE=1
+DESKPRG_OBJ = $(addprefix $(DESKPRG_DIR)/,$(patsubst %.c,%.o,$(patsubst %.S,%.o,$(DESKPRG_DESK_SRC) $(DESKPRG_UTIL_SRC)))) \
+              $(DESKPRG_DIR)/version.o
+DESKPRG_CFLAGS = $(MULTILIBFLAGS) $(CFLAGS_COMPILE) $(INC) -Idesk $(DEFINES) -DCONF_DESK_STANDALONE=1 -DCONF_WITH_WALLPAPER=$(LAYERS)
 
 # EMUDESK.PRG is built for a single language, like the 192k-512k ROMs:
 # its strings are translated at compile time and it has no message
@@ -858,26 +867,26 @@ $(EMUDESK_PRG): $(DESKPRG_OBJ)
 ifeq (1,$(ELF))
 	@echo "### EMUDESK.PRG needs the MiNT toolchain (it links a TOS PRG)"; false
 else
-	$(LD) $(DESKPRG_OBJ) -lgcc -Wl,-Map=emudesk.map -o $@ -s
+	$(LD) $(DESKPRG_OBJ) -lgcc -Wl,-Map=$(dir $@)emudesk.map -o $@ -s
 endif
 
-obj/deskprg:
+$(DESKPRG_DIR):
 	mkdir -p $@
 
-DESKPRG_DEPS = $(wildcard include/*.h desk/*.h) include/i18nconf.h obj/header.h | obj/deskprg
+DESKPRG_DEPS = $(wildcard include/*.h desk/*.h) include/i18nconf.h obj/header.h | $(DESKPRG_DIR)
 
 # translated sources first, exactly like the ROM build
-obj/deskprg/%.o: desk/%.tr.c $(DESKPRG_DEPS)
+$(DESKPRG_DIR)/%.o: desk/%.tr.c $(DESKPRG_DEPS)
 	$(CC) $(DESKPRG_CFLAGS) -c $< -o $@
-obj/deskprg/%.o: desk/%.c $(DESKPRG_DEPS)
+$(DESKPRG_DIR)/%.o: desk/%.c $(DESKPRG_DEPS)
 	$(CC) $(DESKPRG_CFLAGS) -c $< -o $@
-obj/deskprg/%.o: desk/%.S $(DESKPRG_DEPS)
+$(DESKPRG_DIR)/%.o: desk/%.S $(DESKPRG_DEPS)
 	$(CC) $(DESKPRG_CFLAGS) -c $< -o $@
-obj/deskprg/%.o: util/%.c $(DESKPRG_DEPS)
+$(DESKPRG_DIR)/%.o: util/%.c $(DESKPRG_DEPS)
 	$(CC) $(DESKPRG_CFLAGS) -c $< -o $@
-obj/deskprg/%.o: util/%.S $(DESKPRG_DEPS)
+$(DESKPRG_DIR)/%.o: util/%.S $(DESKPRG_DEPS)
 	$(CC) $(DESKPRG_CFLAGS) -c $< -o $@
-obj/deskprg/version.o: obj/version.c | obj/deskprg
+$(DESKPRG_DIR)/version.o: obj/version.c | $(DESKPRG_DIR)
 	$(CC) $(DESKPRG_CFLAGS) -c $< -o $@
 
 # The desktop only needs its own messages: util/langs.c has every message
@@ -886,9 +895,9 @@ obj/deskprg/version.o: obj/version.c | obj/deskprg
 # uses (about 50 KB less RAM for EMUDESK.PRG).  The other desktop objects
 # come first so that the translated (*.tr.c) desktop sources exist.
 PYTHON3 ?= python3
-obj/deskprg/langs_desk.c: util/langs.c tools/nls_subset.py $(filter-out obj/deskprg/langs.o,$(DESKPRG_OBJ))
+$(DESKPRG_DIR)/langs_desk.c: util/langs.c tools/nls_subset.py $(filter-out $(DESKPRG_DIR)/langs.o,$(DESKPRG_OBJ))
 	$(PYTHON3) tools/nls_subset.py util/langs.c $@ $(wildcard $(filter desk/%,$(TRANS_SRC)))
-obj/deskprg/langs.o: obj/deskprg/langs_desk.c $(DESKPRG_DEPS)
+$(DESKPRG_DIR)/langs.o: $(DESKPRG_DIR)/langs_desk.c $(DESKPRG_DEPS)
 	$(CC) $(DESKPRG_CFLAGS) -Iutil -c $< -o $@
 
 # check that the desktop only uses public interfaces (see tests/emudesk)

@@ -19,10 +19,11 @@ void gr_rubwind(WORD xorigin, WORD yorigin, WORD wmin, WORD hmin,
                 GRECT *poff, WORD *pwend, WORD *phend);
 void gr_rubbox(WORD xorigin, WORD yorigin, WORD wmin, WORD hmin,
                WORD *pwend, WORD *phend);
-void gr_grab(void);
+void gr_grab(WORD wh);
 void gr_dragbox(WORD w, WORD h, WORD sx, WORD sy, GRECT *pc, WORD *pdx, WORD *pdy);
 void gr_2box(WORD flag1, WORD cnt, GRECT *pt, WORD xstep, WORD ystep, WORD flag2);
 void gr_movebox(WORD w, WORD h, WORD srcx, WORD srcy, WORD dstx, WORD dsty);
+BOOL gr_animates(void);
 void gr_growbox(GRECT *po, GRECT *pt);
 void gr_shrinkbox(GRECT *po, GRECT *pt);
 WORD gr_watchbox(OBJECT *tree, WORD obj, WORD instate, WORD outstate);

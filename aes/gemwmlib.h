@@ -24,6 +24,7 @@
 
 void w_getsize(WORD which, WORD w_handle, GRECT *pt);
 void w_drawdesk(GRECT *pc);
+void wm_nodesk(AESPD *p);
 void w_setactive(void);
 void w_bldactive(WORD w_handle);
 
@@ -49,6 +50,11 @@ WORD wm_tab(WORD wh);
 WORD wm_gadgets(WORD wh, WORD *where);
 WORD wm_titleheight(void);
 void wm_update(WORD beg_update);
+void wm_hold(WORD wh, BOOL isvert, WORD value);
+void wm_letgo(WORD wh, BOOL isvert);
+void wm_snap(WORD wh, GRECT *pt);
+void wm_border(WORD wh);
+void wm_asked(WORD wh, WORD x, WORD y);
 WORD wm_highest(AESPD *p);
 WORD wm_sleep(void);
 void wm_wake(void);
@@ -69,8 +75,10 @@ GRECT *wm_toolrect(WORD wh, GRECT *pt);
 BOOL wm_iconify(WORD wh, GRECT *pt, BOOL ours);
 BOOL wm_uniconify(WORD wh, GRECT *pt);
 BOOL wm_ishidden(AESPD *p);
-void wm_hideapp(AESPD *p);
-void wm_showapp(AESPD *p);
+BOOL wm_isbare(void);
+void wm_bare(void);
+void wm_hideapp(AESPD *p, BOOL edge);
+void wm_showapp(AESPD *p, BOOL edge);
 void wm_tidy(void);
 void wm_iconmove(WORD wh, GRECT *pt);
 void wm_depth(WORD wh);

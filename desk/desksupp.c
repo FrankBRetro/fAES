@@ -906,6 +906,44 @@ static WORD run_in_atari(char *program, WORD curr)
 #endif
 
 
+#if CONF_DESK_STANDALONE
+/* the AES keeps a list of the last documents, for all programs */
+static void document(const char *path, const char *program)
+{
+    WORD mine;
+
+    if (has_workspaces(&mine))
+        shel_write(SHW_WORKSPACE, WSO_DOCUMENT, 0, (char *)path, filename_start((char *)program));
+}
+
+
+/* "group/name/priority": how nice an installed program is to others, from the launcher */
+static WORD priority(const ANODE *pa)
+{
+    const char *p = pa->a_group;
+    WORD i, n = 0;
+    BOOL minus;
+
+    if ((pa->a_type != AT_ISFILE) || (pa->a_flags & AF_ISDESK) || !p)
+        return 0;
+    for (i = 0; i < 2; i++)
+    {
+        while (*p && (*p != '/'))
+            p++;
+        if (*p++ != '/')
+            return 0;
+    }
+    minus = (*p == '-');
+    for (p += minus; (*p >= '0') && (*p <= '9'); p++)
+        n = n * 10 + *p - '0';
+    if (n > 19)
+        n = 19;
+
+    return minus ? -n : n;
+}
+#endif
+
+
 /*
  *  Open an application
  *
@@ -936,6 +974,15 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
     {
         ANODE *tmp;
 
+#if CONF_DESK_STANDALONE
+        if (app_isgroup(pa))
+        {
+            if (!tail)
+                app_opengroup(pa);
+            desk_clear(G.g_cwin);
+            return FALSE;
+        }
+#endif
         if (!file_exists(pathname, pname))
         {
             remove_locate_shortcut(curr);
@@ -1034,6 +1081,12 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
         tail_name = (pa->a_flags & AF_ISFULL) ? p - (filename_start(pathname) - pathname) : p;
 #endif
 #if CONF_DESK_STANDALONE
+        strcpy(app_path, pathname);
+        strcpy(filename_start(app_path), pname);
+        document(app_path, pa->a_pappl);
+        pro_nice = priority(pa);
+#endif
+#if CONF_DESK_STANDALONE
         pro_tosmode = pa->a_flags & (AF_TOSLOW|AF_TOSMED);
         pro_space = (pa->a_flags & AF_SPACE) ? pa : NULL;
         pro_coarse = (pa->a_flags & AF_COARSE) != 0;
@@ -1087,6 +1140,9 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
         pro_coarse = ret && (pa->a_flags & AF_COARSE);
         pro_small = ret && (pa->a_flags & AF_SMALL);
 #endif
+#if CONF_DESK_STANDALONE
+        pro_nice = ret ? priority(pa) : 0;
+#endif
         return ret ? pro_run(isgraf, app_path, G.g_work, G.g_cwin, curr) : FALSE;
     }
 
@@ -1102,6 +1158,9 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
         strcpy(ptail, app_path);
 #if CONF_DESK_LONGNAMES
         tail_name = ptail;
+#endif
+#if CONF_DESK_STANDALONE
+        document(app_path, pa->a_pappl);
 #endif
         KDEBUG(("Running default viewer %s: isgraf=%d, tail=%s\n",
                 pa->a_pappl,pa->a_flags&AF_ISCRYS,ptail));
@@ -1128,6 +1187,7 @@ WORD do_aopen(ANODE *pa, BOOL isapp, WORD curr, char *pathname, char *pname, cha
 #if CONF_DESK_LONGNAMES
             tail_name = ptail;
 #endif
+            document(app_path, viewer);
             strcpy(app_path, viewer);
             return pro_run(TRUE, app_path, G.g_work, G.g_cwin, curr);
         }

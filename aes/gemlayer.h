@@ -14,7 +14,7 @@
 #define LAY_STRAY   -2          /* outlines: above everything, and gone with END_UPDATE */
 #define LAY_DESK    0           /* the screen itself */
 
-#if CONF_WITH_WORKSPACES
+#if CONF_WITH_LAYERS
 
 /* is it so on this workspace? */
 #define gl_layers   (ws->ws_layers)
@@ -31,7 +31,8 @@ void lay_over(GRECT *pt, BOOL open);    /* a menu or an alert */
 void lay_fine(WORD pid, BOOL on);       /* may that program have text finer than the pixels? */
 void lay_hold(BOOL on);         /* the program has the screen */
 void lay_move(WORD wh, WORD x, WORD y, BOOL last);       /* a window is dragged */
-void lay_fly(WORD wh, BOOL back);       /* it is hidden with its program, or shown again */
+void lay_fly(WORD wh, BOOL back, BOOL edge);
+void lay_born(WORD pid);       /* it is hidden with its program, or shown again */
 BOOL lay_drag(WSPACE *w);       /* the screen goes with the mouse; w is behind it */
 void lay_nodrag(void);
 LONG lay_robot(WORD what, LONG a, LONG b, LONG ms);     /* the mouse for scripts */
@@ -50,8 +51,23 @@ static __inline__ WORD lay_aim(WORD id) { return id; }
 #define lay_over(pt, open)
 #define lay_hold(on)
 #define lay_fine(pid, on)
-#define lay_fly(wh, back)
+#define lay_fly(wh, back, edge)
+#define lay_born(pid)
 #define lay_glasses(wh, list, count)    FALSE
+#define lay_room()          FALSE
+#define lay_can()           FALSE
+#define lay_end(base)
+#define lay_move(wh, x, y, last)
+#define lay_drag(w)         FALSE
+#define lay_nodrag()
+#define lay_robot(what, a, b, ms)   (-1L)
+#define lay_caption(text)   (-1L)
+#define lay_behind()        0L
+static __inline__ BOOL lay_spread(BOOL spaces, AESPD *only, WSPACE **pw, AESPD **owner, WORD *window)
+{
+    return FALSE;
+}
+static __inline__ BOOL lay_small(WSPACE *w, WORD front) { return FALSE; }
 
 #endif
 
