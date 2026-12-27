@@ -246,6 +246,9 @@ static void drag_window(WORD wh, WORD w, WORD h, GRECT *limits, WORD *px, WORD *
     GRECT t;
 
     r_set(&t, *px, *py, w, h);
+    /* the programs see no button that is down: the mouse can be over the contents for a
+     * moment, before the window has followed it, and they would take that for a click */
+    gl_dragging = TRUE;
     do
     {
         down = button & 0x0001;         /* it may be up already: then where it came up */
@@ -257,6 +260,7 @@ static void drag_window(WORD wh, WORD w, WORD h, GRECT *limits, WORD *px, WORD *
         if (down)
             ct_wait();
     } while (down);
+    gl_dragging = FALSE;
     lay_move(wh, t.g_x, t.g_y, TRUE);
     *px = t.g_x;
     *py = t.g_y;
@@ -712,7 +716,7 @@ static void app_front(AESPD *owner)
 
 
 #if CONF_WITH_WORKSPACES
-/* Show, Hide... for a program: see mn_appaction().  One with a dialog stays. */
+/* Hide... for a program: from the menu for workspaces.  One with a dialog stays. */
 static void app_action(WORD what, AESPD *p)
 {
     AESPD *q;
@@ -868,6 +872,9 @@ void ws_chosen(WSPICK *pick)
     case WSM_SHOWALL:
         app_action(APM_ALL, pick->app);
         break;
+    case WSM_TIDY:
+        app_action(APM_TIDY, pick->app);
+        break;
     case WSM_LAYERS:
         ws_write(WSO_LAYERS, (ws->ws_num << 8) | !ws->ws_layers, NULL, NULL);
         break;
@@ -955,15 +962,6 @@ again:
         if ( mn_do(&title, &item) )
 #endif
         {
-#if CONF_WITH_WORKSPACES
-            /* the submenu of a program in the Desk menu */
-            if (mn_appaction(tree, &owner))
-            {
-                do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
-                app_action(item, owner);
-                return;
-            }
-#endif
             /* check system menu:   */
             if ((title == THEDESK) && (item >= gl_dafirst))
             {
@@ -976,6 +974,14 @@ again:
                     /* MiNT mode, a running application: switch to it */
                     do_chg(gl_mntree, title, SELECTED, FALSE, TRUE, TRUE);
 #if CONF_WITH_WORKSPACES
+                    if (!owner && mn_deskspace(item))
+                    {
+                        while (button & 0x0001)
+                            ct_wait();
+                        if (ws_nth(mn_deskspace(item)))
+                            ws_show(ws_nth(mn_deskspace(item)));
+                        return;
+                    }
                     if (owner && (ws_of(owner) != ws))
                     {
                         go_there(owner, NIL);

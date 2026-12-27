@@ -50,7 +50,7 @@ void mn_switchto(AESPD *p);
 #define APM_ALL     5
 #define APM_TIDY    6
 #define APM_COUNT   6
-BOOL mn_appaction(OBJECT *tree, AESPD **app);
+WORD mn_deskspace(WORD item);
 #endif
 WORD mn_register(WORD pid, char *pstr);
 #if CONF_WITH_WORKSPACES
@@ -75,6 +75,7 @@ typedef struct
 #define WSM_HIDEALL 11          /* all but the desktop */
 #define WSM_SHOWALL 12
 #define WSM_LAUNCH  13          /* the launcher */
+#define WSM_TIDY    15
 #define WSM_DESK    14          /* all windows away, or those back */
 void ws_chosen(WSPICK *pick);           /* does it: in gemctrl.c */
 BOOL mn_wshit(WORD x, WORD y);

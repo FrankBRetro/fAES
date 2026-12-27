@@ -95,19 +95,28 @@ GLOBAL WORD     gl_dafirst;     /* object # of first DA entry */
 #if CONF_WITH_MENU_EXTENSION
 # define APP_SLOTS  MAX_APPS
 #define MANY_APPS   200                     /* more lines than any screen has */
-static OBJECT   few_tree[3+MAX_APPS+NUM_ACCS];
+#define SPACES      9                       /* the other workspaces: a line and a name for each */
+static OBJECT   few_tree[3+MAX_APPS+NUM_ACCS+2*SPACES];
 static OBJECT   *desk_tree = few_tree;
 #else
 # define APP_SLOTS  (NUM_ACCS-D.g_accreg)
 #endif
 
 #define HIDDEN_MARK 0xf9                    /* a dot in front of a hidden program */
-static AESPD    *few_app[MAX_APPS];
-static char     few_text[MAX_APPS][DESK_TITLELEN];
+#if !CONF_WITH_MENU_EXTENSION
+# define SPACES     0
+#endif
+static AESPD    *few_app[MAX_APPS+SPACES];
+static char     few_text[MAX_APPS+SPACES][DESK_TITLELEN];
 static AESPD    **desk_app = few_app;
 static char     (*desk_text)[DESK_TITLELEN] = few_text;
 static WORD     desk_room = MAX_APPS;
-static WORD     desk_napps;
+static WORD     desk_napps;                 /* those of this workspace; after them the others */
+static WORD     desk_nall;
+static WORD     desk_nshown;                /* of the first ones: so many have room */
+#if CONF_WITH_WORKSPACES
+static WORD     desk_other[MANY_APPS+2*SPACES];     /* what the lines below the accessories are, in desk_app[] */
+#endif
 
 
 #if CONF_WITH_MENU_EXTENSION
@@ -129,14 +138,14 @@ void mn_tables(BOOL on)
     desk_room = MAX_APPS;
     if (!on || (gl_maxpds <= MINT_MAX_PDS))
         return;
-    p = room = dos_alloc_anyram(MANY_APPS * (LONG)(sizeof(OBJECT) + sizeof(AESPD *) + DESK_TITLELEN)
+    p = room = dos_alloc_anyram((MANY_APPS+2*SPACES) * (LONG)(sizeof(OBJECT) + sizeof(AESPD *) + DESK_TITLELEN)
                                 + (3+NUM_ACCS) * sizeof(OBJECT));
     if (!p)
         return;
     desk_app = (AESPD **)p;
-    p += MANY_APPS * sizeof(AESPD *);
+    p += (MANY_APPS+2*SPACES) * sizeof(AESPD *);
     desk_tree = (OBJECT *)p;
-    p += (MANY_APPS+3+NUM_ACCS) * sizeof(OBJECT);
+    p += (MANY_APPS+2*SPACES+3+NUM_ACCS) * sizeof(OBJECT);
     desk_text = (char (*)[DESK_TITLELEN])p;
     desk_room = MANY_APPS;
 }
@@ -238,6 +247,45 @@ static void list_apps(WORD width, WORD room)
 }
 
 
+#if CONF_WITH_WORKSPACES
+static void space_name(WSPACE *w, WORD num, char *text)
+{
+    strcpy(text, "  Workspace 1");
+    text[12] = '0' + num;
+    if (w->ws_name[0])
+        strlcpy(text + 2, w->ws_name, DESK_TITLELEN - 2);
+}
+
+
+/* the same for the other workspaces, each with its name first: desk_app[] has its number there */
+static void list_others(WORD width, WORD room)
+{
+    WSPACE *w;
+    AESPD *p;
+    WORD num, i, n = desk_napps;
+
+    for (num = 1; (num < 10) && (n < room); num++)
+    {
+        w = ws_nth(num);
+        if (!w || (w == ws))
+            continue;
+        space_name(w, num, desk_text[n]);
+        desk_app[n++] = (AESPD *)(LONG)num;
+        for (i = 0; (i < totpds) && (n < room); i++)
+        {
+            p = pd_index(i);
+            if (!is_app(p) || (ws_of(p) != w) || (p == ws_desktop(w)))  /* the desktop is the workspace itself */
+                continue;
+            desk_text[n][0] = desk_text[n][1] = ' ';
+            app_name(p, desk_text[n] + 2, width - 2);
+            desk_app[n++] = p;
+        }
+    }
+    desk_nall = n;
+}
+#endif
+
+
 /*
  * MiNT mode: the application shown in slot 'item' of the Desk menu, or
  * NULL if that slot is an accessory's (*item is then its number among
@@ -250,16 +298,37 @@ AESPD *mn_deskapp(WORD *item, BOOL *isapp)
     *isapp = FALSE;
     if (!gl_mint)
         return NULL;
-    if (*item >= desk_napps)
+    if (*item >= desk_nshown)
     {
-        *item -= desk_napps;
+        *item -= desk_nshown;
+#if CONF_WITH_WORKSPACES
+        if (*item < D.g_accreg)
+            return NULL;
+        *item = desk_other[*item - D.g_accreg];     /* a program somewhere else */
+#else
         return NULL;
+#endif
     }
     *isapp = TRUE;
     p = desk_app[*item];
+#if CONF_WITH_WORKSPACES
+    if (*item >= desk_napps && (ULONG)p < 10)       /* the name of a workspace */
+        return NULL;
+#endif
 
     return is_app(p) ? p : NULL;
 }
+
+
+#if CONF_WITH_WORKSPACES
+/* after mn_deskapp() has returned NULL for an application: the workspace whose name it was, or 0 */
+WORD mn_deskspace(WORD item)
+{
+    ULONG n = (ULONG)desk_app[item];
+
+    return ((item >= desk_napps) && (n < 10)) ? n : 0;
+}
+#endif
 
 
 /* the menu bar that is there now, once more */
@@ -500,96 +569,46 @@ static void desk_entry(WORD n, OBJECT *from, char *text, UWORD state)
 }
 
 
-#if CONF_WITH_WORKSPACES                    /* the AES that is loaded */
-/*
- * MiNT mode: each program in the Desk menu has a submenu, as in MagiC: it can
- * be hidden with all its windows, and more.  There is one tree for all.
- */
-static OBJECT   app_tree[1+APM_COUNT];
-static AESPD    *app_chosen;            /* the program whose submenu it was */
-
-static void app_menu(void)
-{
-    const char *text[APM_COUNT];
-    OBJECT  *root = app_tree, *obj;
-    WORD    i;
-
-    text[APM_SHOW-1] = _("  Show");
-    text[APM_HIDE-1] = _("  Hide");
-    text[APM_OTHERS-1] = _("  Hide others");
-    text[APM_OTHERS] = "-----------------";
-    text[APM_ALL-1] = _("  Show all");
-    text[APM_TIDY-1] = _("  Tidy up");
-
-    bzero(app_tree, sizeof(app_tree));
-    root->ob_next = root->ob_head = root->ob_tail = NIL;
-    root->ob_type = G_BOX;
-    root->ob_spec = 0x00ff1100L;        /* as the box of any menu */
-    root->ob_width = 17 * gl_wchar;
-    root->ob_height = APM_COUNT * gl_hchar;
-    for (i = 1; i <= APM_COUNT; i++)
-    {
-        obj = app_tree + i;
-        obj->ob_next = obj->ob_head = obj->ob_tail = NIL;
-        obj->ob_type = G_STRING;
-        obj->ob_state = (text[i-1][0] == '-') ? DISABLED : NORMAL;
-        obj->ob_spec = (LONG)text[i-1];
-        obj->ob_y = (i - 1) * gl_hchar;
-        obj->ob_width = root->ob_width;
-        obj->ob_height = gl_hchar;
-        ob_add(app_tree, ROOT, i);
-    }
-    app_tree[APM_COUNT].ob_flags |= LASTOB;
-}
-
-
-/* for hctl_rect(): was it that submenu?  Then for which program */
-BOOL mn_appaction(OBJECT *tree, AESPD **app)
-{
-    if (tree != app_tree)
-        return FALSE;
-    *app = app_chosen;
-
-    return app_chosen && is_app(app_chosen);
-}
-#endif
-
-
 /*
  * MiNT mode: build the Desk menu in desk_tree, for the menu bar 'tree'
  *
  * It is as wide as the program's, or wider if a name needs it, and as high
  * as necessary, up to what the screen and the buffer for the background
- * allow.
+ * allow.  Below the programs and the accessories come the other workspaces,
+ * each with its programs.
  */
 static void desk_menu(OBJECT *tree)
 {
     OBJECT  *root = desk_tree;
     GRECT   t;
     LONG    addr, buflen, linelen;
-    WORD    themenus, dabox, i, n, len, width, lines;
+    WORD    themenus, dabox, i, k, n, len, width, lines;
+#if CONF_WITH_WORKSPACES
+    static char dashes[64];
+#endif
 
     themenus = tree[THESCREEN].ob_tail;
     dabox = tree[themenus].ob_head;
     ob_actxywh(tree, dabox, &t);
 
     list_apps(DESK_TITLELEN-3, desk_room);
+    desk_nall = desk_napps;
 #if CONF_WITH_WORKSPACES
-    app_menu();
+    list_others(DESK_TITLELEN-3, desk_room + SPACES);
 #endif
 
     width = t.g_w / gl_wchar;
-    for (i = 0; i < desk_napps; i++)
+    for (i = 0; i < desk_nall; i++)
     {
-        len = strlen(desk_text[i]) + 3;     /* and the arrow of the submenu */
+        len = strlen(desk_text[i]) + 1;
         width = max(width, len);
     }
-    for (i = 0; i < desk_napps; i++)
+    for (i = 0; i < desk_nall; i++)
     {
         for (len = strlen(desk_text[i]); (len < width) && (len < DESK_TITLELEN-1); )
             desk_text[i][len++] = ' ';
         desk_text[i][len] = '\0';
-        if (wm_ishidden(desk_app[i]))
+        if ((i < desk_napps) && wm_ishidden(desk_app[i]))
             desk_text[i][0] = HIDDEN_MARK;
     }
 
@@ -611,18 +630,31 @@ static void desk_menu(OBJECT *tree)
     if (desk_napps + D.g_accreg)
         desk_entry(n++, &tree[dabox+2], NULL, NORMAL);
 
-    desk_napps = min(desk_napps, lines - 2 - D.g_accreg);
-    for (i = 0; i < desk_napps; i++)
-    {
-        desk_entry(n, NULL, desk_text[i], (desk_app[i] == gl_mnppd) ? CHECKED : NORMAL);
-#if CONF_WITH_WORKSPACES
-        mn_ownsubmenu(desk_tree, n, app_tree);
-#endif
-        n++;
-    }
+    k = min(desk_napps, lines - 2 - D.g_accreg);
+    for (i = 0; i < k; i++)
+        desk_entry(n++, NULL, desk_text[i], (desk_app[i] == gl_mnppd) ? CHECKED : NORMAL);
+    /* those that do not fit: the numbers of the others are not touched by that */
+    desk_nshown = k;
     for (i = 0; i < NUM_ACCS; i++)
         if (D.g_acctitle[i])
             desk_entry(n++, NULL, D.g_acctitle[i], NORMAL);
+#if CONF_WITH_WORKSPACES
+    len = min(width, (WORD)sizeof(dashes) - 1);
+    memset(dashes, '-', len);
+    dashes[len] = '\0';
+    for (i = desk_napps, k = 0; (i < desk_nall) && (n <= lines); i++)
+    {
+        if ((ULONG)desk_app[i] < 10)
+        {
+            if (n >= lines - 1)
+                break;
+            desk_other[k++] = i;        /* a line, that cannot be chosen */
+            desk_entry(n++, NULL, dashes, DISABLED);
+        }
+        desk_other[k++] = i;
+        desk_entry(n++, NULL, desk_text[i], NORMAL);
+    }
+#endif
 
     desk_tree[n-1].ob_flags |= LASTOB;
     root->ob_height = (n - 1) * gl_hchar;
@@ -1166,7 +1198,7 @@ static void wsm_build(void)
     lines = min(lines, WSM_LINES);
 
     ws_info(&count, &mine, &front, &unused);
-    need = count + (lay_can() || ws->ws_small ? 16 : 11);  /* the rest of the menu, and all workspaces */
+    need = count + (lay_can() || ws->ws_small ? 17 : 12);  /* the rest of the menu, and all workspaces */
     if (launcher)
         need++;
     for (num = 1; num < 10; num++)
@@ -1231,7 +1263,7 @@ static void wsm_build(void)
             wsm_line(_("  This program's"), WSM_ITSWIN, 0, gl_mnppd);
         wsm_line(_("  All workspaces"), WSM_ALLWS, 0, NULL);
     }
-    /* as in MagiC, and as in the submenu of a program in the Desk menu */
+    /* as in MagiC */
     i = wsm_line(dashes, WSM_NONE, 0, NULL);
     wsm_tree[i].ob_state |= DISABLED;
     wsm_line(wm_isbare() ? _("  Show windows") : _("  Show desktop"), WSM_DESK, 0, NULL);
@@ -1243,6 +1275,7 @@ static void wsm_build(void)
     if (!ws_desktop(ws))
         wsm_tree[i].ob_state |= DISABLED;
     wsm_line(_("  Show all"), WSM_SHOWALL, 0, gl_mnppd);
+    wsm_line(_("  Tidy up"), WSM_TIDY, 0, gl_mnppd);
     i = wsm_line(dashes, WSM_NONE, 0, NULL);
     wsm_tree[i].ob_state |= DISABLED;
 
@@ -1589,10 +1622,6 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
             *ptitle = cur_title;
             if (menu_state == SUBMENU_STATE)
             {
-#if CONF_WITH_WORKSPACES
-                if (smtree == app_tree)
-                    app_chosen = desk_app[cur_item-3];
-#endif
                 *pitem = cur_submenu;
                 *ptree = smtree;
             }
