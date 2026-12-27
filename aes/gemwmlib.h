@@ -68,6 +68,8 @@ BOOL wm_layers(BOOL on);
 BOOL wm_floating(WORD x, WORD y);
 void wm_again(void);
 #endif
+#define DROP_SHADOW_SIZE    2   /* size of drop shadow on windows */
+
 extern UBYTE gl_setting[AIS_COUNT];         /* see WSO_SETTING */
 void wm_borders(void);
 #if CONF_WITH_LAYERS

@@ -52,7 +52,6 @@
 /*
  *  defines
  */
-#define DROP_SHADOW_SIZE    2   /* size of drop shadow on windows */
 
 
 /*
@@ -1538,6 +1537,9 @@ static void calc_work(WORD wh, UWORD kind, const GRECT *pt, WORD *px, WORD *py, 
 
 static void draw_change(WORD w_handle, GRECT *pt);
 
+static void calc(WORD theme, WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
+                 WORD *px, WORD *py, WORD *pw, WORD *ph);
+
 GRECT *wm_toolrect(WORD wh, GRECT *pt)
 {
     WINDOW *pwin = &gl_win[wh];
@@ -2493,6 +2495,39 @@ static void tell_top(WORD type, WORD wh)
 }
 
 
+#if CONF_WITH_LAYERS
+/*
+ * A program has its size from wind_calc(), which knows nothing of windows, only of the theme that
+ * the user has chosen.  If this one has another title bar (WF_TAB) its frame is another one, too:
+ * the work area gets what the program meant
+ */
+static void own_frame(WORD wh, GRECT *pt)
+{
+    WINDOW *pwin = &gl_win[wh];
+    GRECT w;
+    WORD own = theme_of(wh), kind = pwin->w_kind, all = 0;
+
+    if ((kind & (NAME | MOVER)) && (gl_setting[AIS_THEME] < THEMES))
+        all = gl_setting[AIS_THEME];
+    if (!gl_layers || (own == all) || !pt->g_w || !pt->g_h)
+        return;
+    calc(all, WC_WORK, kind, pt->g_x, pt->g_y, pt->g_w, pt->g_h, &w.g_x, &w.g_y, &w.g_w, &w.g_h);
+    calc(own, WC_BORDER, kind, w.g_x, w.g_y, w.g_w, w.g_h, &w.g_x, &w.g_y, &w.g_w, &w.g_h);
+    w.g_w = min(w.g_w, max(gl_rfull.g_w, pt->g_w));
+    w.g_h = min(w.g_h, max(gl_rfull.g_h, pt->g_h));
+    /* not further over an edge of the screen than it was to be */
+    if (pt->g_x + pt->g_w <= gl_rfull.g_x + gl_rfull.g_w)
+        w.g_x = min(w.g_x, gl_rfull.g_x + gl_rfull.g_w - w.g_w);
+    if (pt->g_y + pt->g_h <= gl_rfull.g_y + gl_rfull.g_h)
+        w.g_y = min(w.g_y, gl_rfull.g_y + gl_rfull.g_h - w.g_h);
+    if (pt->g_x >= gl_rfull.g_x)
+        w.g_x = max(w.g_x, gl_rfull.g_x);
+    w.g_y = max(w.g_y, gl_rfull.g_y);
+    rc_copy(&w, pt);
+}
+#endif
+
+
 /*
  *  Opens a window from a created but closed state
  */
@@ -2509,6 +2544,9 @@ BOOL wm_open(WORD w_handle, GRECT *pt)
         return FALSE;
 
     rc_copy(pt, &t);
+#if CONF_WITH_LAYERS
+    own_frame(w_handle, &t);
+#endif
     wm_update(BEG_UPDATE);
 
     oldtop = gl_wtop;
@@ -2521,7 +2559,7 @@ BOOL wm_open(WORD w_handle, GRECT *pt)
     draw_change(w_handle, &t);
     if (!w_floats(w_handle))
         tell_top(WM_UNTOPPED, oldtop);
-    w_setsize(WS_PREV, w_handle, pt);
+    w_setsize(WS_PREV, w_handle, &t);
 
     wm_update(END_UPDATE);
 

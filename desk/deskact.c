@@ -37,6 +37,8 @@
 #include "desksupp.h"
 #include "deskins.h"
 #include "desksvg.h"
+#include "deskdrop.h"
+#include "deskext.h"
 
 
 /* defines */
@@ -257,6 +259,8 @@ static void gr_obalign(WORD numobs, WORD x, WORD y, Point *xyobpts)
 }
 
 
+static WORD drop_wh;            /* somebody else's window that the mouse is on, or 0 */
+
 /*
  *  This routine is used to drag a list of polylines
  */
@@ -309,6 +313,7 @@ static void gr_drgplns(WORD in_mx, WORD in_my, GRECT *pc,
         dst_wh = wind_find(l_mx, l_my);
         tree = G.g_screen;
         root = DROOT;
+        drop_wh = 0;
         if (dst_wh)
         {
             pw = win_find(dst_wh);
@@ -317,10 +322,17 @@ static void gr_drgplns(WORD in_mx, WORD in_my, GRECT *pc,
                 tree = G.g_screen;
                 root = pw->w_root;
             }
-            else dst_wh = DESKWH;
+            else
+            {
+#if CONF_DESK_STANDALONE
+                drop_wh = dst_wh;
+#endif
+                dst_wh = DESKWH;
+            }
         }
 
-        *pdobj = gr_obfind(tree, root, l_mx, l_my);
+        /* what is behind that window is not meant */
+        *pdobj = drop_wh ? DROOT : gr_obfind(tree, root, l_mx, l_my);
 
 /* The DESKTOP v1.2 test is rather less efficient here, but it is
  * the same test. */
@@ -681,6 +693,14 @@ WORD act_bdown(WORD wh, WORD root, WORD *in_mx, WORD *in_my,
                 held = svg_hold(tree, root);
                 gr_drgplns(l_mx, l_my, &gl_rfull, numpts, pxypts, numobs, obpts,
                             &dulx, &duly, &offx, &offy, &dst_wh, pdobj);
+#if CONF_DESK_STANDALONE
+                if (drop_wh)
+                {
+                    desk_drop(drop_wh, wh);
+                    dst_wh = NIL;
+                }
+                else
+#endif
                 if (dst_wh)
                 {
                     /* cancel drag if it ends up in same window over itself */

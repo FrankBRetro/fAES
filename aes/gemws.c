@@ -1046,6 +1046,8 @@ failed:
  * somebody plays events: whoever waits for the end of that is in the one
  * that would go.
  */
+static WSPACE *ws_behind(void);
+
 BOOL ws_show(WSPACE *w)
 {
     WSPACE *old = ws_front, *mine = ws;
@@ -1138,6 +1140,7 @@ BOOL ws_show(WSPACE *w)
     direct = FALSE;
 
     lay_small(old, 0);
+    lay_rear(ws_behind());
 
     /* the pointer may be over something else now */
     mchange(MAKE_ULONG(xrat, yrat));
@@ -1295,7 +1298,7 @@ BOOL ws_button(WORD new)
         if (where)
         {
             held = TRUE;            /* ('button' does not know of this one) */
-            ws_go((where & 0x100) ? ws_nth(where & 0xff) : ws_behind());
+            ws_go(ws_nth(where & 0xff));
             return TRUE;
         }
     }
@@ -1541,7 +1544,7 @@ static void free_one(WSPACE *w)
         direct = FALSE;
         ws_use(ws_front == w ? &ws_first : ws_front);
     }
-    lay_nodrag();
+    lay_nodrag(w);
     lay_small(w, -1);
     lay_end(w->ws_vs.vs_base);
     spr_vscreen(VS_FORGET, &w->ws_vs);
@@ -1865,8 +1868,10 @@ BOOL ws_service(void)
              */
             if (((char *)&next > (char *)w) && ((char *)&next < (char *)w + sizeof(EXTRA)))
             {
-                post_keybd(ws_first.ws_ctlpd->p_cda, 0x0000);
                 want_clean = TRUE;
+                if (!ws_first.ws_ctlpd->p_cda->c_iiowait)
+                    continue;       /* it is busy: the next time (and not at once, for ever) */
+                post_keybd(ws_first.ws_ctlpd->p_cda, 0x0000);
             }
             else
                 close_one(w);

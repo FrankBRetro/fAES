@@ -738,8 +738,12 @@ void amouse(EVB *e, LONG pmo)
 
     mob = *(MOBLK *)pmo;
 
-    /* if already in (or out) of rectangle, signal immediately */
-    if (in_mrect(&mob))
+    /*
+     * if already in (or out) of rectangle, signal immediately; not in a workspace that
+     * is not shown: the mouse is not there.  Its screen manager would open a menu
+     * and have the screen for ever.  ws_show() calls mchange() when it is shown.
+     */
+    if (ws_shown() && in_mrect(&mob))
         azombie(e, 0);
     else
     {

@@ -130,6 +130,8 @@ void lay_sync(void)
         memcpy(p + 8, &t, sizeof(GRECT));
         /* the title bar, for WF_TAB */
         p[12] = (gl_win[wh].w_kind & NAME) ? wm_tab(wh) : 0;
+        if (p[12] >= p[2] - DROP_SHADOW_SIZE)   /* over all of it: the shadow beside it, too */
+            p[12] = p[2];
         p[13] = (gl_win[wh].w_kind & (NAME|MOVER|CLOSER|FULLER)) ? wm_titleheight() : 0;
         gl_win[wh].w_tabtop = (wh == gl_wtop);
         p[14] = (wh == gl_wtop) ? gl_win[wh].w_tab[1] : 0;
@@ -297,7 +299,16 @@ void lay_lift(const GRECT *t, const char *text, LONG len)
 BOOL lay_drag(WSPACE *w)
 {
     return there() && lay_nf(feature + MV_DRAG, 1L, w->ws_vs.vs_base, (LONG)w->ws_width,
-                             (LONG)w->ws_height, (LONG)w->ws_nplanes, (LONG)w->ws_num);
+                             (LONG)w->ws_height, (LONG)w->ws_nplanes, (LONG)w->ws_num, (LONG)ws_front->ws_num);
+}
+
+
+/* another one is shown now: if it has been dragged down before, w is what is behind it */
+void lay_rear(WSPACE *w)
+{
+    if (w && there())
+        lay_nf(feature + MV_DRAG, 3L, w->ws_vs.vs_base, (LONG)w->ws_width,
+               (LONG)w->ws_height, (LONG)w->ws_nplanes, (LONG)w->ws_num, (LONG)ws_front->ws_num);
 }
 
 
@@ -317,14 +328,14 @@ LONG lay_caption(const char *text)
 }
 
 
-void lay_nodrag(void)
+void lay_nodrag(WSPACE *w)
 {
     if (there())
-        lay_nf(feature + MV_DRAG, 0L);
+        lay_nf(feature + MV_DRAG, 0L, w->ws_vs.vs_base);
 }
 
 
-/* 0, or 1 for the one behind it, or 0x100 | the number of a workspace: see lay_small() */
+/* 0, or 0x100 | the number of the workspace that the click is for: see lay_small() */
 LONG lay_behind(void)
 {
     return there() ? lay_nf(feature + MV_DRAG, 2L) : 0;
