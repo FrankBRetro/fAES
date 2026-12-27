@@ -143,7 +143,7 @@ void gsx_mret(LONG *pmaddr, LONG *pmlen)
 
 
 
-static void gsx_ncode(WORD code, WORD n, WORD m)
+void gsx_ncode(WORD code, WORD n, WORD m)
 {
     contrl[0] = code;
     contrl[1] = n;

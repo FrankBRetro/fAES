@@ -47,6 +47,10 @@
 #define MV_MOVE     48
 #define MV_FLY      53
 #define MV_BORN     58
+#define MV_LIFT     60
+#define MV_FRAME    63
+#define MV_SMOOTH   103
+#define MV_THEME    101             /* 64 to 100 are taken */
 
 #define ENTRY       24          /* words for each window: see host/layer.c */
 
@@ -79,6 +83,8 @@ static BOOL there(void)
                 feature = lay_nfid("SPRINTTOMAC");
         if (!feature)
             feature = -1;
+        else if (feature > 0)
+            lay_nf(feature + MV_SMOOTH, (LONG)gl_setting[AIS_LETTERS]);
     }
 
     return feature > 0;
@@ -252,6 +258,37 @@ void lay_born(WORD pid)
     if (there())
         lay_nf(feature + MV_BORN, (LONG)pid,
                (gl_layers && gl_setting[AIS_FLY]) ? MAKE_ULONG(xrat, yrat) : 0xffffffffUL);
+}
+
+
+/* the theme that the user has chosen: icons take their colours from it */
+void lay_theme(WORD n)
+{
+    if (there())
+        lay_nf(feature + MV_THEME, (LONG)n);
+}
+
+
+/* the system font: 0 as it is, 1 with finer letters, 2 and bold */
+void lay_letters(WORD n)
+{
+    if (there())
+        lay_nf(feature + MV_SMOOTH, (LONG)n);
+}
+
+
+/* where the parts of a window's frame are: 11 times x, y, w, h */
+void lay_frame(WORD wh, const WORD *where)
+{
+    lay_nf(feature + MV_FRAME, BASE, (LONG)wh, where);
+}
+
+
+/* the icon of a program that is started rises until there is a window; text NULL: no longer */
+void lay_lift(const GRECT *t, const char *text, LONG len)
+{
+    if (there() && gl_setting[AIS_FLY])
+        lay_nf(feature + MV_LIFT, (LONG)t->g_x, (LONG)t->g_y, text ? (LONG)t->g_w : 0L, (LONG)text, len);
 }
 
 

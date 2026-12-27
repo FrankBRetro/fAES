@@ -176,6 +176,8 @@ struct aespd                /* process descriptor */
         OBJECT  *p_mntree;      /* menu bar set by this process (menu_bar()), or NULL */
 #if CONF_WITH_WORKSPACES
         struct wspace *p_ws;    /* its workspace (gemws.h); NULL: the first one */
+        LONG    *p_svg;         /* WSO_SVG: pairs of ib_pdata and a text, */
+        WORD    p_svgs;         /* and how many */
         OBJECT  *p_newdesk;     /* the background that it has set with WF_NEWDESK, or NULL */
         WORD    p_newroot;
         WORD    p_coarse;       /* WSO_FINE: not for the next one that it starts */

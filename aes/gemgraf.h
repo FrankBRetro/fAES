@@ -21,6 +21,9 @@ void gsx_blt(void *saddr, WORD sx, WORD sy,
              WORD dx, WORD dy, WORD w, WORD h,
              WORD rule, WORD fgcolor, WORD bgcolor);
 
+#if CONF_WITH_LAYERS
+void gr_lift(BOOL start);
+#endif
 void gr_inside(GRECT *pt, WORD th);
 void gr_rect(UWORD icolor, UWORD ipattern, GRECT *pt);
 WORD gr_just(WORD just, WORD font, char *ptext, WORD w, WORD h, GRECT *pt);

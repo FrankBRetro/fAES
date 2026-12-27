@@ -43,6 +43,7 @@
 #include "deskinf.h"
 #include "desklong.h"
 #include "deskwall.h"
+#include "desksvg.h"
 
 
 #define SPACE 0x20
@@ -523,6 +524,10 @@ void win_bldview(WNODE *pwin, GRECT *r)
             obj->ob_type = app_icontype(i_index, &si->u.icon.colour);
             obj->ob_spec = (LONG)ib;
             memcpy(ib, &G.g_iblist[i_index], sizeof(ICONBLK));
+#if CONF_DESK_STANDALONE
+            if (!pstart->f_isap || (i_index != IG_APPL) || !svg_program(ib, pwin->w_pnode.p_spec, pstart->f_name))
+                svg_builtin(ib, i_index);
+#endif
             ib->ib_ptext = fnode_label(pstart);
             ib->ib_xicon += pwin->w_xwidth / 2;
             ib->ib_wtext += pwin->w_xwidth;

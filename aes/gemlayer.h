@@ -32,6 +32,10 @@ void lay_fine(WORD pid, BOOL on);       /* may that program have text finer than
 void lay_hold(BOOL on);         /* the program has the screen */
 void lay_move(WORD wh, WORD x, WORD y, BOOL last);       /* a window is dragged */
 void lay_fly(WORD wh, BOOL back, BOOL edge);
+void lay_theme(WORD n);
+void lay_letters(WORD n);
+void lay_frame(WORD wh, const WORD *where);
+void lay_lift(const GRECT *t, const char *text, LONG len);
 void lay_born(WORD pid);       /* it is hidden with its program, or shown again */
 BOOL lay_drag(WSPACE *w);       /* the screen goes with the mouse; w is behind it */
 void lay_nodrag(void);
@@ -53,6 +57,10 @@ static __inline__ WORD lay_aim(WORD id) { return id; }
 #define lay_fine(pid, on)
 #define lay_fly(wh, back, edge)
 #define lay_born(pid)
+#define gr_lift(start)
+#define lay_frame(wh, where)
+#define lay_theme(n) ((void)0)
+#define lay_letters(n) ((void)0)
 #define lay_glasses(wh, list, count)    FALSE
 #define lay_room()          FALSE
 #define lay_can()           FALSE

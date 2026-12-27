@@ -70,6 +70,18 @@ void wm_again(void);
 #endif
 extern UBYTE gl_setting[AIS_COUNT];         /* see WSO_SETTING */
 void wm_borders(void);
+#if CONF_WITH_LAYERS
+void wm_allagain(void);
+#else
+#define wm_allagain()
+#endif
+BOOL wm_hasedge(WORD wh);
+BOOL wm_haspairs(WORD wh);
+#if CONF_WITH_WORKSPACES
+void wm_resized(WORD which);        /* NIL: all: they have another theme */
+#else
+#define wm_resized(which) ((void)0)
+#endif
 void wm_iconplace(GRECT *pt);
 GRECT *wm_toolrect(WORD wh, GRECT *pt);
 BOOL wm_iconify(WORD wh, GRECT *pt, BOOL ours);

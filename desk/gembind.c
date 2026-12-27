@@ -24,6 +24,7 @@
 #include "obdefs.h"
 #include "aesdefs.h"
 #include "gembind.h"
+#include "deskext.h"               /* CONF_DESK_STANDALONE, 0 in a ROM */
 #include "aesbind.h"
 #include <stdarg.h>
 

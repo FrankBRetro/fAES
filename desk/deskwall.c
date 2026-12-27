@@ -93,6 +93,13 @@ BOOL wall_can(void)
 }
 
 
+/* another native of the Mac, with up to five arguments; 0 without one */
+LONG wall_native(LONG what, LONG a, LONG b, LONG c, const void *d, LONG e)
+{
+    return wall_can() ? wall_nf(feature + what, a, b, c, d, e) : 0;
+}
+
+
 /* the number of the picture with that name, or -1 */
 static LONG find(const char *name)
 {

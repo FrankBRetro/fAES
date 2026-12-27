@@ -47,6 +47,7 @@
 #include "geminput.h"
 #include "gemmint.h"
 #include "gemlayer.h"
+#include "gemgraf.h"
 #include "gemwmlib.h"
 #include "gemmnlib.h"
 #include "gemgsxif.h"
@@ -1358,6 +1359,10 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
         limit = Psetlimit(3, -1L);
         Psetlimit(3, next_limit);
     }
+#if CONF_WITH_LAYERS
+    if (!isacc)
+        gr_lift(TRUE);
+#endif
     if (isacc)
         pid = acc_exec(path, name, env);
     else
@@ -1375,6 +1380,10 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
         dos_chdir(olddir);
     }
 
+#if CONF_WITH_LAYERS
+    if (pid <= 0)
+        gr_lift(FALSE);
+#endif
     if (pid <= 0)
         return 0;
 #if CONF_WITH_WORKSPACES

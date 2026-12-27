@@ -770,6 +770,7 @@ static const struct
     { 2, "Each has its own notes: see COPYING." }
 };
 
+#if CONF_DESK_STANDALONE
 static void about_sprint(WORD system)
 {
     OBJECT tree[ARRAY_SIZE(credits) + 2], *obj;
@@ -818,6 +819,7 @@ static void about_sprint(WORD system)
     form_do(tree, 0);
     end_dialog(tree);
 }
+#endif
 
 
 static WORD do_deskmenu(WORD item)
@@ -830,11 +832,13 @@ static WORD do_deskmenu(WORD item)
     {
     case ABOUITEM:
         display_free_stack();
+#if CONF_DESK_STANDALONE
         if (which_system())
         {
             about_sprint(which_system());
             break;
         }
+#endif
         tree = desk_rs_trees[ADDINFO];
         /* draw the form        */
         start_dialog(tree);
@@ -1831,6 +1835,9 @@ static void port_message(WORD *pmsg)
         break;
     case MS_SHORTCUT:                   /* the launcher puts something on the desktop */
         app_shortcut((const void *)MAKE_ULONG(msg[3], msg[4]), msg[5], msg[6]);
+        break;
+    case MS_DOCK:
+        app_blddesk();
         break;
     case MS_INSTDONE:
         dos_free((void *)MAKE_ULONG(msg[3], msg[4]));

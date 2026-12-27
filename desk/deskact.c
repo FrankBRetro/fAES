@@ -36,6 +36,7 @@
 #include "deskmain.h"
 #include "desksupp.h"
 #include "deskins.h"
+#include "desksvg.h"
 
 
 /* defines */
@@ -157,6 +158,7 @@ static void move_drvicon(OBJECT *tree, WORD root, WORD x, WORD y, Point *pts, WO
             t.g_x = tree[obj].ob_x;
             t.g_y = tree[obj].ob_y;
             do_wredraw(DESKWH, &t);
+            svg_land(tree, obj);
             ++objcnt;
         }
     }
@@ -207,10 +209,20 @@ static void gr_plns(WORD x, WORD y, WORD numpts, Point *xylnpts, WORD numobs,
 }
 
 
+static BOOL held;               /* no outlines: the icons themselves follow the mouse */
+static WORD held_x, held_y;
+
+
 static WORD gr_bwait(GRECT *po, WORD mx, WORD my, WORD numpts, Point *xylnpts,
                      WORD numobs, Point *xyobpts)
 {
     WORD  down;
+
+    if (held)
+    {
+        svg_move(po->g_x - held_x, po->g_y - held_y);
+        return gr_isdown(TRUE, mx, my, 1, 1);
+    }
 
     /*
      * Since the desktop and the AES currently share the same VDI work-
@@ -283,6 +295,8 @@ static void gr_drgplns(WORD in_mx, WORD in_my, GRECT *pc,
     curr_wh = 0x0;
     curr_root = 0;
     curr_sel = 0;
+    held_x = o.g_x;
+    held_y = o.g_y;
 
     do
     {
@@ -664,6 +678,7 @@ WORD act_bdown(WORD wh, WORD root, WORD *in_mx, WORD *in_my,
                     numpts = NUM_TEXT_POINTS;
                     pxypts = G.g_xytext;
                 }
+                held = svg_hold(tree, root);
                 gr_drgplns(l_mx, l_my, &gl_rfull, numpts, pxypts, numobs, obpts,
                             &dulx, &duly, &offx, &offy, &dst_wh, pdobj);
                 if (dst_wh)
@@ -681,6 +696,9 @@ WORD act_bdown(WORD wh, WORD root, WORD *in_mx, WORD *in_my,
                     }
                 }
                 dos_free(obpts);
+                if (held)
+                    svg_release();      /* the icon is where it was dropped by now */
+                held = FALSE;
             }
         }
     }

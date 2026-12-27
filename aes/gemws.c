@@ -1365,6 +1365,10 @@ AESPD *ws_desktop(WSPACE *w)
 }
 
 
+#if CONF_WITH_LAYERS
+static AESPD *dock_app;                 /* the launcher, while it has a dock */
+#endif
+
 /* the program that shows the installed applications, or NULL: WSO_LAUNCHER */
 AESPD *ws_launcher(void)
 {
@@ -2164,7 +2168,20 @@ static WORD ws_best(char *path)
     strcat(other, "SPIDE\\");
     strcat(other, file);
     if (dos_chmod(other, F_GETMOD, 0) < 0)
-        return 0;
+    {
+        /* TASKMAN.APP can be TASKMAN.PRG there, or the other way round */
+        p = other + strlen(other) - 4;
+        if ((strlen(file) < 5) || (*p != '.'))
+            return 0;
+        if ((strcmp(p, ".APP") == 0) || (strcmp(p, ".app") == 0))
+            strcpy(p, ".PRG");
+        else if ((strcmp(p, ".PRG") == 0) || (strcmp(p, ".prg") == 0))
+            strcpy(p, ".APP");
+        else
+            return 0;
+        if (dos_chmod(other, F_GETMOD, 0) < 0)
+            return 0;
+    }
     strcpy(path, other);
 
     return 1;
@@ -2335,6 +2352,14 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             msg[7] = launch_group[0] != '\0';
             return aq_post(p, msg);
         }
+#if CONF_WITH_LAYERS
+        if ((n >= 5) && (n <= 7))       /* its dock has the groups: 5: from now on, 6: no longer, 7: has it? */
+        {
+            if (n < 7)
+                dock_app = (n == 5) ? rlr : NULL;
+            return ws->ws_layers && dock_app && (ws_launcher() == dock_app);
+        }
+#endif
         rlr->p_flags &= ~AP_LAUNCH;
         if (n)
             rlr->p_flags |= AP_LAUNCH;
@@ -2351,7 +2376,7 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             if (((n & 0xff) >= 10) && ((n & 0xff) <= 100))
                 gl_setting[ret] = n & 0xff;
         }
-        else if ((n & 0xff) <= ((ret == AIS_THEME) ? 9 : 1))
+        else if ((n & 0xff) <= ((ret == AIS_THEME) ? 9 : (ret == AIS_LETTERS) ? 2 : 1))
         {
             gl_setting[ret] = n & 0xff;
             if (ret == AIS_LAYERS)
@@ -2364,14 +2389,24 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
                         w->ws_nolayers = !gl_setting[AIS_LAYERS];
                     ws_use(mine);
                 }
-            if ((ret == AIS_GADGETS) || (ret == AIS_THEME))
+            if (ret == AIS_THEME)
+                lay_theme(n & 0xff);
+            if (ret == AIS_LETTERS)
+                lay_letters(n & 0xff);
+            if ((ret == AIS_GADGETS) || (ret == AIS_THEME) || (ret == AIS_LETTERS))
                 for (w = &ws_first; w; w = w->ws_next)
                 {
                     if (w->ws_vs.vs_tos)
                         continue;
                     ws_use(w);
                     lay_sync();
+                    wm_resized(NIL);
                     wm_borders();
+                    if ((ret != AIS_GADGETS) && (gl_setting[ret] != before))
+                    {
+                        wm_allagain();  /* the icons have other colours, or all text is another */
+                        mn_again();
+                    }
                     ws_use(mine);
                 }
         }
@@ -2399,6 +2434,16 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
     case WSO_SMALL:
         rlr->p_small = n && lay_can();
         return rlr->p_small;
+    case WSO_SVG:
+#if CONF_WITH_LAYERS
+        if (lay_can())
+        {
+            rlr->p_svg = (LONG *)pcmd;
+            rlr->p_svgs = pcmd ? n : 0;
+            return 1;
+        }
+#endif
+        return 0;
     case WSO_BEST:
         return ws_best((char *)pcmd);
     case WSO_DOCUMENT:
@@ -3281,7 +3326,7 @@ static LONG do_setting(WORD argc, char arg[MAX_ARG][LEN_ARG])
     static const char *const name[AIS_COUNT] =
         { "GADGETS", "BLOCKING", "HOTKEYS", "LAYERS", "MENUS", "DIALOGS", "DRAGGING", "THEME", "WINDOWS", "HIDING",
           "SNAP", "GROWING", "SOLID", "SIZING", "SCROLLING",
-          "SPIDE", "DESKTOP" };
+          "SPIDE", "DESKTOP", "LETTERS" };
     WORD i, was, now;
 
     for (i = 0; (i < AIS_COUNT) && (argc > 1); i++)

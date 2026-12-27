@@ -425,6 +425,17 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
         /*
          * went down on inactive window so tell owner to bring it to top
          */
+#if CONF_WITH_WORKSPACES
+        /*
+         * One that floats is never the active one: its program moves it while the button is
+         * down, and we must not wait for that with the screen locked
+         */
+        if (gl_layers && (pwin->w_tab[0] & 8))
+        {
+            ap_sendmsg(appl_msg, WM_TOPPED, pwin->w_owner, w_handle, 0, 0, 0, 0);
+            return;
+        }
+#endif
         ct_msgup(WM_TOPPED, pwin->w_owner, w_handle, 0, 0, 0, 0);
         return;
     }
@@ -494,6 +505,13 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
             wm_iconify(w_handle, &t, TRUE);
         }
         return;
+#if CONF_WITH_WORKSPACES
+    case W_BOX:                         /* some themes: by its frame, too */
+        if (!wm_hasedge(w_handle))
+            break;
+        gadget = cpt = W_NAME;
+        FALLTHROUGH;
+#endif
     case W_NAME:
         if (kind & MOVER)
         {
@@ -599,6 +617,21 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
     case W_DNARROW:
     case W_LFARROW:
     case W_RTARROW:
+#if CONF_WITH_WORKSPACES
+        /* BeOS has both of them at each end: the half that is nearer to the slider is the other one */
+        if ((cpt == gadget) && wm_haspairs(w_handle))
+        {
+            ob_actxywh(gl_awind, gadget, &t);
+            if ((cpt == W_UPARROW) && (t.g_h > t.g_w * 3 / 2) && (my >= t.g_y + t.g_h / 2))
+                cpt = W_DNARROW;
+            else if ((cpt == W_DNARROW) && (t.g_h > t.g_w * 3 / 2) && (my < t.g_y + t.g_h / 2))
+                cpt = W_UPARROW;
+            else if ((cpt == W_LFARROW) && (t.g_w > t.g_h * 3 / 2) && (mx >= t.g_x + t.g_w / 2))
+                cpt = W_RTARROW;
+            else if ((cpt == W_RTARROW) && (t.g_w > t.g_h * 3 / 2) && (mx < t.g_x + t.g_w / 2))
+                cpt = W_LFARROW;
+        }
+#endif
 #if CONF_WITH_3D_OBJECTS
         if ((gadget != W_HSLIDE) && (gadget != W_VSLIDE))
             ob_change(gl_awind, gadget, selected, TRUE);

@@ -479,6 +479,7 @@ void ap_cleanup(AESPD *p)
     mn_unregister();
 #if CONF_WITH_WORKSPACES
     mn_noplace(p);
+    p->p_svgs = 0;
     wm_nodesk(p);
 #endif
 #if CONF_WITH_MENU_EXTENSION

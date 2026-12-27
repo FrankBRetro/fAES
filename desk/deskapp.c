@@ -35,6 +35,7 @@
 #include "deskglob.h"
 #include "deskapp.h"
 #include "deskwall.h"
+#include "desksvg.h"
 #include "deskcicn.h"
 #include "deskext.h"
 #include "deskfpd.h"
@@ -434,6 +435,15 @@ static char *app_parse(char *pcurr, ANODE *pa)
     if (pa->a_dicon >= G.g_numiblks)
         pa->a_dicon = IG_DOCU;
     pcurr++;
+
+#if CONF_DESK_STANDALONE
+    /* the first launcher (LAUNCH.ACC) wrote a printer for programs, and a program for documents */
+    if ((inf_rev_level > 0) && !(pa->a_flags & AF_ISDESK) && (pa->a_aicon == IG_PRINT) && (pa->a_dicon == IG_APPL))
+    {
+        pa->a_aicon = IG_APPL;
+        pa->a_dicon = IG_DOCU;
+    }
+#endif
 
     /* convert icon numbers in EMUDESK.INF revision 0 */
     if (inf_rev_level == 0)
@@ -1240,6 +1250,29 @@ static WORD own_icon(const ANODE *pa, WORD icon)
 }
 
 
+/* the same with all pixels of the display, if there is one */
+static void own_svg(const ANODE *pa, WORD icon, ICONBLK *ib)
+{
+    char name[16];
+
+    if (icon > BUILTIN_IBLKS)
+    {
+        if (app_isgroup(pa))
+        {
+            strcpy(name, icn_name[icon - BUILTIN_IBLKS - 1]);
+            if (!svg_name(ib, name))
+                svg_name(ib, "=GROUP");
+            return;
+        }
+        svg_program(ib, NULL, pa->a_pappl);
+    }
+    else if ((icon == IG_APPL) && (pa->a_type == AT_ISFILE) && svg_program(ib, NULL, pa->a_pappl))
+        return;
+    else
+        svg_builtin(ib, icon);
+}
+
+
 /* opens the window of a group, or all of them; the launcher starts if it is not there */
 void app_opengroup(const ANODE *pa)
 {
@@ -1716,6 +1749,8 @@ void app_start(void)
         /* app_rdicon() has already issued a KDEBUG() */
         nomem_alert();          /* infinite loop */
     }
+
+    svg_start();
 
     /* allocate a temporary buffer for EMUDESK.INF */
     buf = must_alloc_buf(SIZE_SHELBUF);
@@ -2347,6 +2382,10 @@ void app_blddesk(void)
     SCREENINFO *si;
     ICONBLK *pic;
 
+#if CONF_DESK_STANDALONE
+    WORD docked = (gl_nplanes > 8) && has_workspaces(&icon) && (shel_write(SHW_WORKSPACE, WSO_LAUNCHER, 7, NULL, NULL) == 1);
+#endif
+
     /* free all this window's kids and set size  */
     obj_wfree(DROOT, 0, 0, gl_width, gl_height);
 
@@ -2364,6 +2403,11 @@ void app_blddesk(void)
     {
         if (pa->a_flags & AF_ISDESK)
         {
+#if CONF_DESK_STANDALONE
+            /* the launcher's dock has the groups: only what opens all of them stays */
+            if (docked && app_isgroup(pa) && strcmp(pa->a_pdata, APPS))
+                continue;
+#endif
             obid = obj_ialloc(DROOT, pa->a_xspot, pa->a_yspot,
                                         G.g_wicon, G.g_hicon);
             if (!obid)      /* can't allocate item object */
@@ -2396,6 +2440,9 @@ void app_blddesk(void)
             pic = &si->u.icon.block;
             pob->ob_spec = (LONG)pic;
             memcpy(pic, &G.g_iblist[icon], sizeof(ICONBLK));
+#if CONF_DESK_STANDALONE
+            own_svg(pa, icon, pic);
+#endif
 #if CONF_DESK_STANDALONE
             if (si->u.icon.colour)
                 pic->ib_char = 0x1000;  /* the text below it is always black on white */

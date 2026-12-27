@@ -1427,6 +1427,41 @@ static UWORD char_resize(UWORD init, UWORD size)
 }
 
 
+#if CONF_WITH_MACVID
+/*
+ * SpriNTtoMac may have finer letters for the system font, for cells of the
+ * same size: returns FALSE if it has not (then it is drawn as always)
+ */
+static BOOL mac_letter(const LOCALVARS *vars, WORD delx, WORD dely)
+{
+    MACOP op;
+    WORD clip[4];
+
+    if (!MAC_DRAWS || (v_planes != 32) || CHUP || (vars->STYLE & F_OUTLINE)
+     || (DELX <= 0) || ((ULONG)FBASE < 0x00e00000UL) || ((ULONG)FBASE >= 0x00f00000UL))
+        return FALSE;
+
+    clip[0] = CLIP ? XMINCL : 0;
+    clip[1] = CLIP ? YMINCL : 0;
+    clip[2] = CLIP ? XMAXCL : 32767;
+    clip[3] = CLIP ? YMAXCL : 32767;
+    mac_screen(&op);
+    op.mode = vars->WRT_MODE;
+    op.x1 = vars->DESTX;
+    op.y1 = vars->DESTY;
+    op.x2 = delx;
+    op.y2 = dely;
+    op.fg = mac_pixel(CUR_WORK->ext, TEXTFG);
+    op.bg = mac_pixel(CUR_WORK->ext, 0);
+    op.sx = SOURCEX / DELX;
+    op.mask = vars->STYLE;
+    op.aux = clip;
+
+    return macvid_op(MV_LETTER, &op) != 0;
+}
+#endif
+
+
 void text_blt(void)
 {
     LOCALVARS vars;
@@ -1493,6 +1528,11 @@ void text_blt(void)
     clipped = check_clip(&vars, delx, dely);
     if (clipped < 0)
         goto upda_dst;
+
+#if CONF_WITH_MACVID
+    if (mac_letter(&vars, (vars.STYLE & F_SKEW) ? delx - LOFF - ROFF : delx, dely))
+        goto upda_dst;
+#endif
 
     vars.dest_wrd = 0;
     vars.s_next = FWIDTH;

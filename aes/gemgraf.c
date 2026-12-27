@@ -728,6 +728,105 @@ static WORD *dither_mask(WORD *pdata, WORD w, WORD h)
 #endif
 
 
+#if CONF_WITH_LAYERS
+#include "string.h"
+#include "gemmint.h"
+#include "gempd.h"
+#include "geminit.h"
+#include "gemws.h"
+#include "gemlayer.h"
+#include "geminput.h"
+/*
+ * SpriNTtoMac: the icon may be there as SVG, see WSO_SVG.  The VDI's escape "SH" draws it with
+ * all pixels of the display.  What it consists of: 17 what an icon has drawn there before goes,
+ * 18 darker if it is selected, 15 the SVG
+ */
+static GRECT last_icon;                 /* the last one that was drawn selected, on the screen */
+static const char *last_svg;
+static LONG last_len;
+
+/* a program is started: if that was a click on this icon it rises.  0: it did not start */
+void gr_lift(BOOL start)
+{
+    GRECT t;
+
+    rc_copy(&last_icon, &t);
+    t.g_x -= 24;
+    t.g_w += 48;
+    t.g_y -= 4;
+    t.g_h += 20;                        /* its name */
+    if (!start)
+        lay_lift(&last_icon, NULL, 0L);
+    else if (last_svg && gl_layers && inside(xrat, yrat, &t))
+        lay_lift(&last_icon, last_svg, last_len);
+    last_svg = NULL;
+}
+
+
+static BOOL gr_svgicon(WORD state, const ICONBLK *ib)
+{
+    AESPD *p;
+    const LONG *q;
+    const char *text = NULL;
+    WORD i, k, n = 0;
+    LONG len;
+
+    if (!gl_layers || (gl_nplanes != 32))
+        return FALSE;
+    for (i = 0; (i < totpds) && !text; i++)
+    {
+        p = pd_index(i);
+        for (k = p->p_svgs, q = p->p_svg; k > 0; k--, q += 2)
+            if (q[0] == (LONG)ib->ib_pdata)
+            {
+                text = (const char *)q[1];
+                break;
+            }
+    }
+    if (!text)
+        return FALSE;
+    len = strlen(text);
+    if (len > 30000)
+        return FALSE;
+    gsx_moff();
+    intin[n++] = 17;
+    intin[n++] = 0;
+    intin[n++] = 0;
+    intin[n++] = ib->ib_wicon * 16;
+    intin[n++] = ib->ib_hicon * 16;
+    if (state & SELECTED)
+    {
+        intin[n++] = 18;
+        intin[n++] = 0x0010;
+        intin[n++] = 0x2050;
+        intin[n++] = 120;
+        r_set(&last_icon, ib->ib_xicon, ib->ib_yicon, ib->ib_wicon, ib->ib_hicon);
+        last_svg = text;
+        last_len = len;
+    }
+    intin[n++] = 15;
+    intin[n++] = 0;
+    intin[n++] = 0;
+    intin[n++] = ib->ib_wicon * 16;
+    intin[n++] = ib->ib_hicon * 16;
+    *(LONG *)&intin[n] = (LONG)text;
+    *(LONG *)&intin[n+2] = len;
+    n += 4;
+    ptsin[0] = ib->ib_xicon;
+    ptsin[1] = ib->ib_yicon;
+    contrl[5] = 0x5348;
+    contrl[4] = 0;
+    intout[0] = 0;
+    gsx_ncode(5, 1, n);
+    gsx_mon();
+
+    return (contrl[4] == 1) && intout[0];
+}
+#else
+# define gr_svgicon(state, ib)  FALSE
+#endif
+
+
 /*
  *  Routine to draw a mono or colour icon
  *
@@ -740,6 +839,7 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
     WORD    fgcol, bgcol, tmp;
     WORD    ch;
     GRECT   *pi, *pt;
+    BOOL    svg = gr_svgicon(state, ib);
 
     ch = ib->ib_char;
     pi = (GRECT *)&ib->ib_xicon;
@@ -783,8 +883,10 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
     if ( !((state & WHITEBAK) && (bgcol == WHITE)) )
     {
 #if CONF_WITH_COLOUR_ICONS && CONF_WITH_VDI_16BIT
+        if (svg)
+            ;
         /* a colour icon is ANDed with the screen in Truecolor: white first */
-        if (cicon && (cicon->num_planes > 8))
+        else if (cicon && (cicon->num_planes > 8))
         {
 #if CONF_AES_LOADABLE
             aes_purewhite(TRUE);
@@ -796,6 +898,7 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
         }
         else
 #endif
+        if (!svg)
             gr_gblt(pmask, pi, bgcol, fgcol);
         /* do not draw background rectangle for icon text if the string is empty */
         if (ib->ib_ptext[0])
@@ -811,13 +914,14 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
 #if CONF_WITH_COLOUR_ICONS
     if (cicon)
     {
-        gr_colourblit(pdata, pi, cicon->num_planes);
+        if (!svg)
+            gr_colourblit(pdata, pi, cicon->num_planes);
         if (state & SELECTED)
         {
             tmp = fgcol;
             fgcol = bgcol;
             bgcol = tmp;
-            if (!cicon->sel_data)       /* check if we need to darken */
+            if (!cicon->sel_data && !svg)   /* check if we need to darken */
             {
                 WORD *mask = dither_mask(pmask, pi->g_w, pi->g_h);
                 if (mask)               /* malloc ok */
@@ -830,6 +934,7 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
     }
     else
 #endif
+    if (!svg)
     {
         gr_gblt(pdata, pi, fgcol, bgcol);
     }

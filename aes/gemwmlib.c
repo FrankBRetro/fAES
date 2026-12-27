@@ -569,27 +569,47 @@ static void w_setcolor(WINDOW *pw, WORD gadget, BOOL istop)
  */
 #define LEAST(box)  (3 * (box))
 
+/* how wide the vertical one is and how high the other: with the edges, and without them */
+static WORD bar_w, bar_h, bar_iw, bar_ih;
+static BOOL bar_pairs;                  /* two arrows at each end, as BeOS has them, */
+static BOOL bar_end;                    /* or both together at the end */
+
 static void w_bldvbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w, WORD h)
 {
-    WORD size, posn, arrow = gl_hbox, step = adj_hbox;
+    WORD size, posn, arrow = bar_ih, step = bar_h;
 
     w_setcolor(pw, W_VBAR, istop);
-    w_adjust(W_DATA, W_VBAR, x, y, adj_wbox, h);
+    w_adjust(W_DATA, W_VBAR, x, y, bar_w, h);
 
     y = 0;
-    no_vslide = (kind & UPARROW) && (kind & DNARROW) && (h < LEAST(adj_hbox));
-    if (no_vslide && (h < 2 * adj_hbox + 1))
+    no_vslide = (kind & UPARROW) && (kind & DNARROW) && (h < LEAST(bar_h));
+    if (no_vslide && (h < 2 * bar_h + 1))
     {
         step = h / 2;
-        arrow = step - (adj_hbox - gl_hbox);
+        arrow = step - (bar_h - bar_ih);
         if (arrow < 4)
             return;
+    }
+    else if (bar_pairs && (kind & UPARROW) && (kind & DNARROW) && (h > 7 * bar_h))
+    {
+        step = 2 * bar_h;
+        arrow = step - (bar_h - bar_ih);
+    }
+
+    if (bar_end && (kind & UPARROW) && (kind & DNARROW) && !no_vslide)
+    {
+        h -= 2 * step;
+        w_setcolor(pw, W_UPARROW, istop);
+        w_adjust(W_VBAR, W_UPARROW, ADJ3DSTD, h+ADJ3DSTD-1, bar_iw, arrow);
+        w_setcolor(pw, W_DNARROW, istop);
+        w_adjust(W_VBAR, W_DNARROW, ADJ3DSTD, h+step+ADJ3DSTD-1, bar_iw, arrow);
+        kind &= ~(UPARROW | DNARROW);
     }
 
     if (kind & UPARROW)
     {
         w_setcolor(pw, W_UPARROW, istop);
-        w_adjust(W_VBAR, W_UPARROW, ADJ3DSTD, y+ADJ3DSTD, gl_wbox, arrow);
+        w_adjust(W_VBAR, W_UPARROW, ADJ3DSTD, y+ADJ3DSTD, bar_iw, arrow);
         y += step;          /* adjust y for VSLIDE */
         h -= step;          /* adjust h for VSLIDE */
     }
@@ -598,44 +618,59 @@ static void w_bldvbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w
     {
         h -= step;          /* adjust h for DNARROW, VSLIDE */
         w_setcolor(pw, W_DNARROW, istop);
-        w_adjust(W_VBAR, W_DNARROW, ADJ3DSTD, y+h+ADJ3DSTD-1, gl_wbox, arrow);
+        w_adjust(W_VBAR, W_DNARROW, ADJ3DSTD, y+h+ADJ3DSTD-1, bar_iw, arrow);
     }
 
     if ((kind & VSLIDE) && !no_vslide)
     {
         w_setcolor(pw, W_VSLIDE, istop);
-        w_adjust(W_VBAR, W_VSLIDE, 0, y, adj_wbox, h);
+        w_adjust(W_VBAR, W_VSLIDE, 0, y, bar_w, h);
         if (pw->w_vslsiz == -1)
-            size = gl_hbox;
-        else size = max(gl_hbox, mul_div(h, pw->w_vslsiz, 1000));
+            size = bar_ih;
+        else size = max(bar_ih, mul_div(h, pw->w_vslsiz, 1000));
         posn = mul_div(h-size, pw->w_vslide, 1000);
         w_setcolor(pw, W_VELEV, istop);
-        w_adjust(W_VSLIDE, W_VELEV, ADJ3DSTD, posn+ADJ3DSTD, gl_wbox, size-2*ADJ3DSTD-1);
+        w_adjust(W_VSLIDE, W_VELEV, ADJ3DSTD, posn+ADJ3DSTD, bar_iw, size-2*ADJ3DSTD-1);
     }
 }
 
 
 static void w_bldhbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w, WORD h)
 {
-    WORD size, posn, arrow = gl_wbox, step = adj_wbox;
+    WORD size, posn, arrow = bar_iw, step = bar_w;
 
     w_setcolor(pw, W_HBAR, istop);
-    w_adjust(W_DATA, W_HBAR, x, y, w, adj_hbox);
+    w_adjust(W_DATA, W_HBAR, x, y, w, bar_h);
 
     x = 0;
-    no_hslide = (kind & LFARROW) && (kind & RTARROW) && (w < LEAST(adj_wbox));
-    if (no_hslide && (w < 2 * adj_wbox + 1))
+    no_hslide = (kind & LFARROW) && (kind & RTARROW) && (w < LEAST(bar_w));
+    if (no_hslide && (w < 2 * bar_w + 1))
     {
         step = w / 2;
-        arrow = step - (adj_wbox - gl_wbox);
+        arrow = step - (bar_w - bar_iw);
         if (arrow < 4)
             return;
+    }
+    else if (bar_pairs && (kind & LFARROW) && (kind & RTARROW) && (w > 7 * bar_w))
+    {
+        step = 2 * bar_w;
+        arrow = step - (bar_w - bar_iw);
+    }
+
+    if (bar_end && (kind & LFARROW) && (kind & RTARROW) && !no_hslide)
+    {
+        w -= 2 * step;
+        w_setcolor(pw, W_LFARROW, istop);
+        w_adjust(W_HBAR, W_LFARROW, w+ADJ3DSTD-1, ADJ3DSTD, arrow, bar_ih);
+        w_setcolor(pw, W_RTARROW, istop);
+        w_adjust(W_HBAR, W_RTARROW, w+step+ADJ3DSTD-1, ADJ3DSTD, arrow, bar_ih);
+        kind &= ~(LFARROW | RTARROW);
     }
 
     if (kind & LFARROW)
     {
         w_setcolor(pw, W_LFARROW, istop);
-        w_adjust(W_HBAR, W_LFARROW, x+ADJ3DSTD, ADJ3DSTD, arrow, gl_hbox);
+        w_adjust(W_HBAR, W_LFARROW, x+ADJ3DSTD, ADJ3DSTD, arrow, bar_ih);
         x += step;          /* adjust x for HSLIDE */
         w -= step;          /* adjust w for HSLIDE */
     }
@@ -644,19 +679,19 @@ static void w_bldhbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w
     {
         w -= step;          /* adjust w for RTARROW, HSLIDE */
         w_setcolor(pw, W_RTARROW, istop);
-        w_adjust(W_HBAR, W_RTARROW, x+w-1+ADJ3DSTD, ADJ3DSTD, arrow, gl_hbox);
+        w_adjust(W_HBAR, W_RTARROW, x+w-1+ADJ3DSTD, ADJ3DSTD, arrow, bar_ih);
     }
 
     if ((kind & HSLIDE) && !no_hslide)
     {
         w_setcolor(pw, W_HSLIDE, istop);
-        w_adjust(W_HBAR, W_HSLIDE, x, 0, w, adj_hbox);
+        w_adjust(W_HBAR, W_HSLIDE, x, 0, w, bar_h);
         if (pw->w_hslsiz == -1)
-            size = gl_wbox;
-        else size = max(gl_wbox, mul_div(w, pw->w_hslsiz, 1000));
+            size = bar_iw;
+        else size = max(bar_iw, mul_div(w, pw->w_hslsiz, 1000));
         posn = mul_div(w-size, pw->w_hslide, 1000);
         w_setcolor(pw, W_HELEV, istop);
-        w_adjust(W_HSLIDE, W_HELEV, posn+ADJ3DSTD, ADJ3DSTD, size-2*ADJ3DSTD-1, gl_hbox);
+        w_adjust(W_HSLIDE, W_HELEV, posn+ADJ3DSTD, ADJ3DSTD, size-2*ADJ3DSTD-1, bar_ih);
     }
 }
 
@@ -667,6 +702,11 @@ static void w_bldhbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w
  * them so (host/theme.c), and we put the gadgets where that system has them.
  */
 #define TH_HAIKU    1
+#define TH_AMIGA1   3
+#define TH_AMIGA3   4
+#define TH_PLATINUM 6
+#define TH_AQUA     7
+#define TH_NEXT     8
 #define THEMES      10
 enum { TG_NONE = -1, TG_CLOSER, TG_FULLER, TG_ICON, TG_DEPTH };
 
@@ -678,8 +718,8 @@ static const struct
 } looks[THEMES] =
 {
     { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_FULLER, TG_ICON, TG_DEPTH, TG_NONE }, TE_CNTR },    /* GEM */
-    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_FULLER, TG_ICON, TG_DEPTH, TG_NONE }, TE_CNTR },    /* Haiku */
-    { { TG_NONE, TG_NONE, TG_NONE }, { TG_CLOSER, TG_FULLER, TG_ICON, TG_DEPTH }, TE_LEFT },    /* Windows 95 */
+    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_FULLER, TG_ICON, TG_NONE, TG_NONE }, TE_CNTR },     /* BeOS, Haiku */
+    { { TG_DEPTH, TG_NONE, TG_NONE }, { TG_CLOSER, TG_FULLER, TG_ICON, TG_NONE }, TE_LEFT },    /* Windows 95 */
     { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_DEPTH, TG_FULLER, TG_ICON, TG_NONE }, TE_LEFT },    /* Amiga 1.3 */
     { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_DEPTH, TG_FULLER, TG_ICON, TG_NONE }, TE_LEFT },    /* Amiga 3 */
     { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_ICON, TG_FULLER, TG_DEPTH, TG_NONE }, TE_CNTR },    /* Classic Mac */
@@ -707,6 +747,62 @@ static WORD theme_of(WORD wh)
         n = gl_setting[AIS_THEME];
 
     return (n < THEMES) ? n : 0;
+}
+
+
+/* so wide are the scroll bars of a theme, as they were in that system; 0: as our gadgets are */
+static WORD theme_bar(WORD theme)
+{
+    static const UBYTE wide[THEMES] = { 0, 15, 17, 17, 19, 17, 17, 16, 20, 0 };
+
+    return wide[theme];
+}
+
+
+/*
+ * Many have a frame around the work area and the bars: how wide it is at the left, the top, the
+ * right and the bottom.  Only BeOS has it below the title, too; on the Amiga the bars are in it
+ */
+static WORD theme_edge(WORD theme, UWORD kind, GRECT *pt)
+{
+    static const UBYTE wide[THEMES] = { 0, 5, 4, 4, 4, 0, 6, 0, 0, 0 };
+    WORD n = wide[theme];
+
+    r_set(pt, n, (theme == TH_HAIKU) ? n : 0, n, n);
+    if ((theme == TH_AMIGA1) || (theme == TH_AMIGA3))
+    {
+        if ((kind & VGADGETS) || ((kind & SIZER) && !(kind & HGADGETS)))
+            pt->g_w = 0;
+        if (kind & HGADGETS)
+            pt->g_h = 0;
+    }
+
+    return n;
+}
+
+
+/* where the arrows are: at both ends, there with the other one beside it, or both at the end */
+enum { ARROWS_APART, ARROWS_PAIRS, ARROWS_END };
+
+static WORD theme_arrows(WORD theme)
+{
+    return (theme == TH_HAIKU) ? ARROWS_PAIRS
+         : ((theme == TH_AMIGA3) || (theme == TH_PLATINUM) || (theme == TH_AQUA) || (theme == TH_NEXT)) ? ARROWS_END : ARROWS_APART;
+}
+
+
+/* does the window have such a frame?  It is moved by that, too */
+BOOL wm_hasedge(WORD wh)
+{
+    GRECT t;
+
+    return theme_edge(theme_of(wh), 0, &t) != 0;
+}
+
+
+BOOL wm_haspairs(WORD wh)
+{
+    return theme_arrows(theme_of(wh)) == ARROWS_PAIRS;
 }
 
 
@@ -742,7 +838,7 @@ static WORD has_gadgets(WORD wh, WORD width)
      */
     if (gl_mint && gl_setting[AIS_GADGETS] && (pw->w_kind & (NAME | MOVER)) && !(pw->w_flags & VF_ICON)
      && ((width >= 7 * adj_wbox) || is_tab(wh)))
-        n |= (1 << TG_ICON) | (1 << TG_DEPTH);
+        n |= (1 << TG_ICON) | ((theme_of(wh) != TH_HAIKU) ? (1 << TG_DEPTH) : 0);   /* BeOS had none */
 
     return n;
 }
@@ -817,6 +913,36 @@ static BOOL beside_tab(WORD wh, WORD x, WORD y)
 }
 
 
+#if CONF_WITH_LAYERS
+/*
+ * In a theme the Mac draws the whole frame (host/theme.c), and has to know where the line for
+ * information, the bars, their arrows and sliders and the size box are: x, y, w, h of each, from
+ * the corner of the window.  W_ACTIVE has them now
+ */
+static void tell_frame(WORD wh)
+{
+    static const UBYTE part[11] = { W_INFO, W_VBAR, W_UPARROW, W_DNARROW, W_VELEV, W_HBAR, W_LFARROW, W_RTARROW, W_HELEV, W_SIZER, W_DATA };
+    WORD where[44], *p = where, i, x, y;
+
+    for (i = 0; i < 11; i++, p += 4)
+    {
+        const OBJECT *ob = &W_ACTIVE[part[i]];
+
+        p[0] = p[1] = p[2] = p[3] = 0;
+        if ((ob->ob_next == NIL) || ((part[i] == W_VELEV) && no_vslide) || ((part[i] == W_HELEV) && no_hslide)
+         || ((part[i] == W_SIZER) && !(gl_win[wh].w_kind & SIZER)))
+            continue;
+        ob_offset(W_ACTIVE, part[i], &x, &y);
+        p[0] = x - W_ACTIVE[W_BOX].ob_x;
+        p[1] = y - W_ACTIVE[W_BOX].ob_y;
+        p[2] = ob->ob_width;
+        p[3] = ob->ob_height;
+    }
+    lay_frame(wh, where);
+}
+#endif
+
+
 WORD wm_titleheight(void)
 {
     return adj_hbox;
@@ -835,6 +961,7 @@ void w_bldactive(WORD w_handle)
     WORD    tempw;
 #if CONF_WITH_WORKSPACES
     WORD    where[5], i, look;
+    GRECT   edge;
 #endif
     WINDOW  *pw;
 
@@ -845,6 +972,17 @@ void w_bldactive(WORD w_handle)
 
     istop = (gl_wtop == w_handle);  /* set if it is on top */
     kind = pw->w_kind;              /* get the kind of window */
+    bar_w = adj_wbox;
+    bar_h = adj_hbox;
+#if CONF_WITH_WORKSPACES
+    i = theme_bar(theme_of(w_handle));
+    if (i)
+        bar_w = bar_h = i;
+    bar_pairs = theme_arrows(theme_of(w_handle)) == ARROWS_PAIRS;
+    bar_end = theme_arrows(theme_of(w_handle)) == ARROWS_END;
+#endif
+    bar_iw = bar_w - (adj_wbox - gl_wbox);
+    bar_ih = bar_h - (adj_hbox - gl_hbox);
 #if CONF_WITH_WORKSPACES
     if ((pw->w_tab[1] || theme_of(w_handle)) && (pw->w_tabtop != istop))
         lay_sync();                 /* its title bar has another colour now */
@@ -892,9 +1030,9 @@ void w_bldactive(WORD w_handle)
             if ((where[1 + i] >= 0) && (where[1 + i] == t.g_x) && (t.g_x < W_ACTIVE[W_TITLE].ob_width / 2))
                 t.g_x += adj_wbox;
         gl_aname.te_just = looks[look].just;
-        if ((gl_aname.te_just == TE_LEFT) && (t.g_x == 0))
+        if (gl_aname.te_just == TE_LEFT)
         {
-            t.g_x += gl_wchar / 2;      /* not right at the edge */
+            t.g_x += gl_wchar / 2;      /* not right at the edge, or at a gadget */
             tempw -= gl_wchar / 2;
         }
 #else
@@ -957,6 +1095,15 @@ void w_bldactive(WORD w_handle)
         t.g_w = W_ACTIVE[W_BOX].ob_width;
     }
 
+#if CONF_WITH_WORKSPACES
+    /* the frame of some themes */
+    theme_edge(theme_of(w_handle), kind, &edge);
+    t.g_x += edge.g_x;
+    t.g_y += edge.g_y;
+    t.g_w -= edge.g_x + edge.g_w;
+    t.g_h -= edge.g_y + edge.g_h;
+#endif
+
     /* do info area */
     if (kind & INFO)
     {
@@ -984,8 +1131,8 @@ void w_bldactive(WORD w_handle)
     corner_x = -1;          /* assume no corner (SIZER or dummy) */
     if ((havehbar && havevbar) || (kind & SIZER))
     {
-        corner_x = t.g_w - gl_wbox - ADJ3DSTD;
-        corner_y = t.g_h - gl_hbox - ADJ3DSTD;
+        corner_x = t.g_w - bar_iw - ADJ3DSTD;
+        corner_y = t.g_h - bar_ih - ADJ3DSTD;
     }
     /* if we have a SIZER but no bars, we draw a vertical bar */
     if ((!havevbar && !havehbar) && (kind & SIZER))
@@ -996,9 +1143,9 @@ void w_bldactive(WORD w_handle)
     t.g_w -= 2;
     t.g_h -= 2;
     if (havevbar || (kind & SIZER))
-        t.g_w -= (adj_wbox - 1);
+        t.g_w -= (bar_w - 1);
     if (havehbar || (kind & SIZER))
-        t.g_h -= (adj_hbox - 1);
+        t.g_h -= (bar_h - 1);
 
     w_adjust(W_DATA, W_WORK, t.g_x, t.g_y, t.g_w, t.g_h);
 
@@ -1020,12 +1167,16 @@ void w_bldactive(WORD w_handle)
     if (corner_x >= 0)
     {
         w_setcolor(pw, W_SIZER, istop);
-        w_adjust(W_DATA, W_SIZER, corner_x, corner_y, gl_wbox, gl_hbox);
+        w_adjust(W_DATA, W_SIZER, corner_x, corner_y, bar_iw, bar_ih);
         /* we only display the sizer indicator if we're really a SIZER */
         W_ACTIVE[W_SIZER].ob_spec &= 0x00ffffffL;   /* remove gadget char */
         if (kind & SIZER)
             W_ACTIVE[W_SIZER].ob_spec |= 0x06000000L;
     }
+#if CONF_WITH_LAYERS
+    if (gl_layers && (pw->w_flags & VF_ISOPEN) && theme_of(w_handle))
+        tell_frame(w_handle);
+#endif
 }
 #else
 /*
@@ -1383,16 +1534,21 @@ static void draw_icon(WORD wh, GRECT *pt)
  * work area.  The AES keeps it in its place, draws it, and sends WM_TOOLBAR for
  * a click.  Returns where it is, or NULL if there is none to be seen.
  */
+static void calc_work(WORD wh, UWORD kind, const GRECT *pt, WORD *px, WORD *py, WORD *pw, WORD *ph);
+
+static void draw_change(WORD w_handle, GRECT *pt);
+
 GRECT *wm_toolrect(WORD wh, GRECT *pt)
 {
     WINDOW *pwin = &gl_win[wh];
+    GRECT c;
     WORD h;
 
     if (!pwin->w_tools || (pwin->w_flags & VF_ICON))
         return NULL;
     w_getsize(WS_CURR, wh, pt);
-    wm_calc(WC_WORK, pwin->w_kind, pt->g_x, pt->g_y, pt->g_w, pt->g_h,
-            &pt->g_x, &pt->g_y, &pt->g_w, &pt->g_h);
+    rc_copy(pt, &c);
+    calc_work(wh, pwin->w_kind, &c, &pt->g_x, &pt->g_y, &pt->g_w, &pt->g_h);
     h = pwin->w_tools->ob_height;
     if (pt->g_h > h)
         pt->g_h = h;
@@ -1408,7 +1564,7 @@ static void set_work(WORD wh)
     GRECT *pw = &pwin->w_work, c, t;
 
     w_getsize(WS_CURR, wh, &c);
-    wm_calc(WC_WORK, pwin->w_kind, c.g_x, c.g_y, c.g_w, c.g_h,
+    calc_work(wh, pwin->w_kind, &c,
             &pw->g_x, &pw->g_y, &pw->g_w, &pw->g_h);
     if (wm_toolrect(wh, &t))
     {
@@ -1621,7 +1777,7 @@ WORD wm_highest(AESPD *p)
 
 
 /* what the user has chosen, for all workspaces: see WSO_SETTING */
-UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85, 1, 0, 100, 1, 1, 1, 0, CONF_WITH_LAYERS, CONF_WITH_LAYERS, CONF_WITH_LAYERS, 70 };
+UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85, 1, 0, 100, 1, 1, 1, 0, CONF_WITH_LAYERS, CONF_WITH_LAYERS, CONF_WITH_LAYERS, 70, CONF_WITH_LAYERS };
 
 /*
  * A slider that the user has got hold of goes with the mouse.  What its program says
@@ -1671,7 +1827,7 @@ void wm_snap(WORD wh, GRECT *pt)
 
     if (!gl_mint || (wh < 0) || !gl_setting[AIS_SNAP] || (gl_nplanes > 8))
         return;
-    wm_calc(WC_WORK, gl_win[wh].w_kind, pt->g_x, pt->g_y, pt->g_w, pt->g_h, &t.g_x, &t.g_y, &t.g_w, &t.g_h);
+    calc_work(wh, gl_win[wh].w_kind, pt, &t.g_x, &t.g_y, &t.g_w, &t.g_h);
     shift = ((t.g_x + 4) & ~7) - t.g_x;
     x = pt->g_x + shift;
     if ((x < 0) && (pt->g_x >= 0))
@@ -1702,6 +1858,95 @@ void wm_asked(WORD wh, WORD x, WORD y)
     gl_win[wh].w_askx = x;
     gl_win[wh].w_asky = y;
 }
+
+
+#if CONF_WITH_WORKSPACES
+/*
+ * This window, or all of them (NIL), may have another theme now, with another frame and other
+ * scroll bars.  The work area stays where it is, with its size, and the borders grow or shrink
+ * around it: programs with a window of a fixed size could not do anything else, and many only
+ * look for their work area again when the window itself has changed.  Only where the screen ends
+ * the work area has to move or to shrink: then the program hears of it
+ */
+void wm_resized(WORD which)
+{
+    GRECT was, c, t;
+    WORD wh, n, high, msg[8];
+
+    if (!gl_mint)
+        return;
+    for (wh = 1; wh < gl_nwin; wh++)
+    {
+        WINDOW *pwin = &gl_win[wh];
+
+        if (((which != NIL) && (wh != which)) || !(pwin->w_flags & VF_ISOPEN) || (pwin->w_flags & VF_ICON))
+            continue;
+        rc_copy(&pwin->w_work, &was);
+        w_getsize(WS_CURR, wh, &c);
+        calc_work(wh, pwin->w_kind, &c, &t.g_x, &t.g_y, &t.g_w, &t.g_h);
+        high = pwin->w_tools ? min(t.g_h, pwin->w_tools->ob_height) : 0;
+        t.g_y += high;
+        t.g_h -= high;
+        if (rc_equal(&was, &t))
+            continue;
+        if ((c.g_w < gl_rfull.g_w) || (c.g_h < gl_rfull.g_h))   /* as large as the screen: stays so */
+        {
+            /* what the borders are now: more than before by the differences */
+            t.g_x -= was.g_x;
+            t.g_y -= was.g_y;
+            t.g_w -= was.g_w;
+            t.g_h -= was.g_h;
+            n = c.g_x + c.g_w;
+            c.g_x -= t.g_x;
+            c.g_y -= t.g_y;
+            c.g_w -= t.g_w;
+            c.g_h -= t.g_h;
+            if (c.g_y < gl_rfull.g_y)
+                c.g_y = gl_rfull.g_y;
+            if ((c.g_x < gl_rfull.g_x) && (was.g_x >= gl_rfull.g_x))
+                c.g_x = gl_rfull.g_x;
+            if ((c.g_x + c.g_w > gl_rfull.g_x + gl_rfull.g_w) && (n <= gl_rfull.g_x + gl_rfull.g_w))
+                c.g_x = max(gl_rfull.g_x, gl_rfull.g_x + gl_rfull.g_w - c.g_w);
+            c.g_w = min(c.g_w, gl_rfull.g_w);
+            c.g_h = min(c.g_h, gl_rfull.g_h);
+        }
+        draw_change(wh, &c);
+        if (rc_equal(&was, &pwin->w_work))
+            continue;
+        bzero(msg, sizeof(msg));
+        msg[1] = rlr->p_pid;
+        msg[3] = wh;
+        rc_copy(&c, (GRECT *)&msg[4]);
+        msg[0] = WM_MOVED;
+        aq_post(pwin->w_owner, msg);
+        msg[0] = WM_SIZED;
+        aq_post(pwin->w_owner, msg);
+        w_getsize(WS_TRUE, wh, &t);
+        w_redraw(wh, &t);
+    }
+}
+#endif
+
+
+#if CONF_WITH_LAYERS
+/* everything that programs have drawn */
+void wm_allagain(void)
+{
+    GRECT t;
+    WORD wh;
+
+    if (!gl_layers)
+        return;
+    wm_update(BEG_UPDATE);
+    w_drawdesk(&gl_rfull);
+    for (wh = W_TREE[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = W_TREE[wh].ob_next)
+    {
+        w_getsize(WS_TRUE, wh, &t);
+        w_redraw(wh, &t);
+    }
+    wm_update(END_UPDATE);
+}
+#endif
 
 
 /* draw the borders of all windows */
@@ -2831,8 +3076,7 @@ BOOL wm_get(WORD w_handle, WORD w_field, WORD *poutwds, WORD *pinwds)
         if (which == WS_CURR)
             rc_copy(&pwin->w_norm, (GRECT *)poutwds);
         else if (which == WS_WORK)
-            wm_calc(WC_WORK, pwin->w_nkind, pwin->w_norm.g_x, pwin->w_norm.g_y,
-                    pwin->w_norm.g_w, pwin->w_norm.g_h,
+            calc_work(w_handle, pwin->w_nkind, &pwin->w_norm,
                     &poutwds[0], &poutwds[1], &poutwds[2], &poutwds[3]);
         if (pwin->w_tools && (which == WS_WORK))
         {
@@ -3131,6 +3375,10 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         break;
     case WF_TAB:
         memcpy(pwin->w_tab, pinwds, sizeof(pwin->w_tab));
+        if (pwin->w_flags & VF_ISOPEN)
+            wm_resized(w_handle);
+        else
+            set_work(w_handle);
         lay_sync();
         if (gl_layers && (pwin->w_flags & VF_ISOPEN))
         {
@@ -3333,15 +3581,31 @@ void wm_update(WORD beg_update)
  *  Given the width and height of a window including the Border Area and the
  *  Kind of window desired, calculate the result size of the window Work Area.
  */
-void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
-             WORD *px, WORD *py, WORD *pw, WORD *ph)
+static void calc(WORD theme, WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
+                 WORD *px, WORD *py, WORD *pw, WORD *ph)
 {
     WORD tb, bb, lb, rb;
+#if CONF_WITH_WORKSPACES
+    GRECT edge;
+#endif
 #if CONF_WITH_3D_OBJECTS
     WORD havevbar, havehbar;
+    WORD bw = adj_wbox, bh = adj_hbox;
+
+# if CONF_WITH_WORKSPACES
+    if (theme_bar(theme))
+        bw = bh = theme_bar(theme);
+    theme_edge(theme, kind, &edge);
+# endif
 #endif
 
     tb = bb = rb = lb = 1;
+#if CONF_WITH_WORKSPACES && CONF_WITH_3D_OBJECTS
+    lb += edge.g_x;                     /* the frame of its theme */
+    tb += edge.g_y;
+    rb += edge.g_w;
+    bb += edge.g_h;
+#endif
 
 #if CONF_WITH_3D_OBJECTS
     if (kind & TGADGETS)
@@ -3363,10 +3627,10 @@ void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
     }
 
     if (havevbar)
-        rb += (adj_wbox - 1);
+        rb += (bw - 1);
 
     if (havehbar)
-        bb += (adj_hbox - 1);
+        bb += (bh - 1);
 #else
     if (kind & (NAME|CLOSER|FULLER))
         tb += (gl_hbox - 1);
@@ -3394,6 +3658,30 @@ void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
     *py = y + tb;
     *pw = w - lb - rb;
     *ph = h - tb - bb;
+}
+
+
+/* for a window that is there already */
+static void calc_work(WORD wh, UWORD kind, const GRECT *pt, WORD *px, WORD *py, WORD *pw, WORD *ph)
+{
+#if CONF_WITH_WORKSPACES
+    calc(theme_of(wh), WC_WORK, kind, pt->g_x, pt->g_y, pt->g_w, pt->g_h, px, py, pw, ph);
+#else
+    calc(0, WC_WORK, kind, pt->g_x, pt->g_y, pt->g_w, pt->g_h, px, py, pw, ph);
+#endif
+}
+
+
+void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
+             WORD *px, WORD *py, WORD *pw, WORD *ph)
+{
+    WORD theme = 0;
+
+#if CONF_WITH_WORKSPACES
+    if (gl_layers && (kind & (NAME | MOVER)) && (gl_setting[AIS_THEME] < THEMES))
+        theme = gl_setting[AIS_THEME];
+#endif
+    calc(theme, wtype, kind, x, y, w, h, px, py, pw, ph);
 }
 
 

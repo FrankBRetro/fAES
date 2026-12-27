@@ -823,6 +823,7 @@ void mn_noplace(AESPD *p)
  *  The caller's place is w pixels wide, and this is its picture (each line is as
  *  long as the next multiple of 16).  Returns how high the picture has to be;
  *  without one (NULL) this is all that it does.  0: there are no places here.
+ *  w is -1: returns where the place begins, or -1.
  */
 WORD mn_place(WORD w, const ULONG *pic)
 {
@@ -833,6 +834,15 @@ WORD mn_place(WORD w, const ULONG *pic)
     {
         mn_noplace(rlr);
         return 0;
+    }
+    if (w == -1)                        /* where is it? */
+    {
+        GRECT t;
+
+        for (n = 0; n < NUM_PLACES; n++)
+            if ((place[n].app == rlr) && place_rect(n, &t))
+                return t.g_x;
+        return -1;
     }
     h = lay_can() ? gl_hbox - 1 : 0;
     if (!pic || !h)

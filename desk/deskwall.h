@@ -14,7 +14,8 @@
 
 #define WALL_COLOURS -1         /* wall_dialog(): the user wants the other dialog */
 
-BOOL wall_can(void);            /* this screen can have one */
+BOOL wall_can(void);
+LONG wall_native(LONG what, LONG a, LONG b, LONG c, const void *d, LONG e);            /* this screen can have one */
 void wall_background(void);     /* put it into the desktop's tree */
 void wall_glass(WORD handle);   /* one of our windows is new */
 char *wall_read(char *pcurr);   /* the line of EMUDESK.INF, behind #J ... */
