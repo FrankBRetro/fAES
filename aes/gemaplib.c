@@ -357,7 +357,7 @@ void ap_tplay(const EVNTREC *pbuff,WORD length,WORD scale)
         if (f.f_code)   /* if valid, add to queue */
         {
             disable_interrupts();
-            forkq(f.f_code,f.f_data);
+            forkq_safe(f.f_code,f.f_data);
             enable_interrupts();
         }
 

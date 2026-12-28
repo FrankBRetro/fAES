@@ -13,6 +13,7 @@
 #include "struct.h"
 
 WORD forkq(FCODE fcode, LONG fdata);
+WORD forkq_safe(FCODE fcode, LONG fdata);
 void forker(void);
 void chkkbd(void);
 void mint_dispatch(WORD me) NORETURN;   /* MiNT mode */

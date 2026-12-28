@@ -73,6 +73,23 @@ WORD forkq(FCODE fcode, LONG fdata)
 }
 
 
+/*
+ * the same from a process, not from an interrupt: the clock's tchange() could come between, use
+ * the same place in the ring and be lost.  Then nobody would count the time for the AES any more,
+ * and all that wait for a timer would do so for ever
+ */
+WORD forkq_safe(FCODE fcode, LONG fdata)
+{
+    WORD ret;
+
+    disable_interrupts();
+    ret = forkq(fcode, fdata);
+    enable_interrupts();
+
+    return ret;
+}
+
+
 static void disp_act(AESPD *p)
 {
     /* process is ready, so put him on RLR */

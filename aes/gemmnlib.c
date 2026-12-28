@@ -343,6 +343,13 @@ void mn_again(void)
 }
 
 
+#if CONF_WITH_WORKSPACES
+static OBJECT *bar_for(AESPD *p);
+#else
+# define bar_for(p) ((p)->p_mntree)
+#endif
+
+
 /*
  * MiNT mode: an application was chosen in the Desk menu: show its menu
  * bar (at once: it may have no window, or be busy).  Its window is topped
@@ -352,15 +359,15 @@ void mn_switchto(AESPD *p)
 {
     AESPD *save;
 
-    if (!p->p_mntree)
+    if (!bar_for(p))
         return;
     mn_active = p;
-    if ((p == gl_mnppd) && (mn_shown() == p->p_mntree))
+    if ((p == gl_mnppd) && (mn_shown() == bar_for(p)))
         return;
 
     save = rlr;
     rlr = p;
-    mn_bar(p->p_mntree, TRUE);
+    mn_bar(bar_for(p), TRUE);
     rlr = save;
 }
 
@@ -1272,6 +1279,11 @@ static void wsm_build(void)
         if (gl_layers)
             wsm_tree[i].ob_state |= CHECKED;
     }
+#if !CONF_WITH_LAYERS
+    i = wsm_line(dashes, WSM_NONE, 0, NULL);
+    wsm_tree[i].ob_state |= DISABLED;
+    wsm_line(_("  All windows"), WSM_ALLWIN, 0, NULL);
+#endif
     if (lay_can() || ws->ws_small)
     {
         i = wsm_line(dashes, WSM_NONE, 0, NULL);
@@ -1958,8 +1970,6 @@ static OBJECT *bar_for(AESPD *p)
 
     return p->p_mntree;
 }
-#else
-# define bar_for(p) ((p)->p_mntree)
 #endif
 
 
@@ -1986,7 +1996,7 @@ void mn_bar(OBJECT *tree, WORD showit)
         obj = tree + 1;
         obj->ob_width = gl_width - obj->ob_x;
         ob_actxywh(tree, THEACTIVE, &gl_ctwait.m_gr);
-        gsx_sclip(&gl_rzero);
+        gsx_sclip(&gl_rmenu);           /* Atari's VDI goes on at the left with what is too long for 320 dots */
         ob_draw(tree, THEBAR, MAX_DEPTH);
 #if CONF_WITH_WORKSPACES
         wsm_drawbar(tree);

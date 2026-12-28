@@ -308,6 +308,9 @@ WORD ws_info(WORD *count, WORD *mine, WORD *front, WORD *unused);
 BOOL ws_vdi(WORD **pb);                         /* called from gemdosif.S */
 BOOL ws_show(WSPACE *w);
 BOOL ws_key(WORD key, WORD shift);
+AESPD *ws_tasks(void);
+void ws_tiles(void);
+WORD ws_untile(WORD wh);
 void ws_hotkey(void);
 BOOL ws_wantskeys(WSPACE *w);
 BOOL ws_service(void);
@@ -331,6 +334,7 @@ AESPD *ws_launcher(void);       /* or NULL */
 BOOL ws_stage(WSPACE *w);           /* it stays to be seen below what is for all workspaces: WSO_STAGE */
 #define MS_PICTURE   0x5760     /* to a desktop and the launcher: word 5: this one has another picture: WSO_WALL */
 #define MS_TASKS     0x5761     /* to the screen manager: Alternate-Tab */
+#define MS_TILES     0x5762     /* to the screen manager: word 3: this window was chosen from all, or NIL */
 #define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
 BOOL ws_newcolours(void);
 void ws_ended(WSPACE *w);

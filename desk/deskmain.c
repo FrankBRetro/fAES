@@ -1685,17 +1685,26 @@ static WNODE *arg_window(const char *path)
 }
 
 
+static LONG port_run(char *path, char *tail);
+
 static LONG port_open_path(char *path)
 {
     char full[LEN_ZPATH];
     WNODE *pw;
     GRECT t;
     WORD len = strlen(path);
+    BOOL keep = FALSE;
 
     if ((len < 2) || (path[1] != ':') || (len > LEN_ZPATH - 5))
         return RC_ERROR;
+    if ((len > 3) && (path[len-1] != '\\') && (dos_sfirst(path, 0x07) == 0))
+        return port_run(path, "");      /* a file: with the program installed for it */
+#if CONF_DESK_LONGNAMES
+    keep = has_long_names(path);
+#endif
     for (len = 0; path[len]; len++)
-        full[len] = toupper(path[len]);
+        full[len] = keep ? path[len] : toupper(path[len]);
+    full[0] = toupper(full[0]);
     if (full[len-1] != '\\')
         full[len++] = '\\';
     full[len] = '\0';

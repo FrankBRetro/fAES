@@ -417,9 +417,11 @@ static void vdi(WORD code, WORD nptsin, WORD nintin)
  * them when he is gone.
  */
 #define NUM_VWKS    64
+#define VWK_SPARE   (-1)            /* closed for the program, but not for the VDI: see open_or_close() */
+#define VWK_OURS    (-2)            /* the AES's own one of a workspace: it stays when a program ends */
 static struct
 {
-    WORD pid;                       /* 0: free */
+    WORD pid;                       /* 0: free; VWK_SPARE, VWK_OURS */
     WORD handle;
     WORD hides;                     /* how often it has switched the pointer off */
     WSPACE *w;                      /* ... and where */
@@ -449,19 +451,56 @@ static void vwk_hides(WORD h, WSPACE *w, BOOL off, BOOL reset)
 extern ULONG savetrap2;                         /* gemdosif.S */
 void ws_romvdi(ULONG entry, VDIPB *pb);         /* gemdosif.S: trap #2 */
 
+static void call_rom(WORD **pb)
+{
+    spr_vscreen(VS_ROMMEM, (void *)1L);
+    ws_romvdi((ULONG)savetrap2, (VDIPB *)pb);
+    spr_vscreen(VS_ROMMEM, NULL);
+}
+
+/* the entry with the highest handle, or -1 */
+static WORD vwk_highest(void)
+{
+    WORD i, best = -1;
+
+    for (i = 0; i < NUM_VWKS; i++)
+        if (vwks[i].pid && ((best < 0) || (vwks[i].handle > vwks[best].handle)))
+            best = i;
+
+    return best;
+}
+
+/*
+ * The VDI of Atari's TOS (1.62 at least) puts a new workstation at the end of its
+ * list, also if it has got the handle of one that has been closed further up.  From
+ * then on it does not find that one, and gives the same handle to everybody: then
+ * programs, and the AES, change each other's colours and how text is aligned.  So
+ * there must never be a gap: one that is closed while there are higher ones stays
+ * open for the VDI, and goes together with the last of those.
+ */
 static void open_or_close(WORD **pb)
 {
     WORD op = pb[0][0], h = pb[0][6], i, keep[4];
     WSPACE *w = ws_caller();
 
     if (op == CLOSE_VWORKSTATION)
+    {
         pl_closed(h);
+        i = vwk_highest();
+        if ((i >= 0) && (vwks[i].handle > h))
+            for (i = 0; i < NUM_VWKS; i++)
+                if (vwks[i].pid && (vwks[i].handle == h))
+                {
+                    vwks[i].pid = VWK_SPARE;
+                    vwks[i].hides = 0;
+                    pb[0][2] = pb[0][4] = 0;
+                    return;
+                }
+    }
     else if (w->ws_planes)
         pl_opening(w, pb, keep);
 
-    spr_vscreen(VS_ROMMEM, (void *)1L);
-    ws_romvdi((ULONG)savetrap2, (VDIPB *)pb);
-    spr_vscreen(VS_ROMMEM, NULL);
+    call_rom(pb);
 
     if (op == OPEN_VWORKSTATION)
     {
@@ -475,11 +514,27 @@ static void open_or_close(WORD **pb)
         if (vwks[i].pid && (vwks[i].handle == h))
             vwks[i].pid = 0;
     if (op != OPEN_VWORKSTATION)
+    {
+        /* those that have waited for this one */
+        while (((i = vwk_highest()) >= 0) && (vwks[i].pid == VWK_SPARE))
+        {
+            WORD ctrl[12], none[4];
+            WORD *own[5];
+
+            bzero(ctrl, sizeof(ctrl));
+            ctrl[0] = CLOSE_VWORKSTATION;
+            ctrl[6] = vwks[i].handle;
+            own[0] = ctrl;
+            own[1] = own[2] = own[3] = own[4] = none;
+            vwks[i].pid = 0;
+            call_rom(own);
+        }
         return;
+    }
     for (i = 0; i < NUM_VWKS; i++)
         if (!vwks[i].pid)
         {
-            vwks[i].pid = mint_getprog();
+            vwks[i].pid = direct ? VWK_OURS : mint_getprog();
             vwks[i].handle = h;
             vwks[i].hides = 0;
             return;
@@ -494,7 +549,7 @@ void ws_vwks(void)
     WSPACE *w;
 
     for (i = 0; i < NUM_VWKS; i++)
-        if (vwks[i].pid && !mint_alive(vwks[i].pid))
+        if ((vwks[i].pid > 0) && !mint_alive(vwks[i].pid))
         {
             /* it ended while it was drawing: nobody else would bring the pointer back */
             for (w = &ws_first; w && (w != vwks[i].w); w = w->ws_next)
@@ -517,7 +572,6 @@ void ws_vwks(void)
             contrl[3] = 0;
             contrl[6] = vwks[i].handle;
             open_or_close((WORD **)&vdipb);
-            vwks[i].pid = 0;
         }
 }
 
@@ -900,8 +954,8 @@ static BOOL learn(WSPACE *w)
     for (q = &ws_first; q; q = q->ws_next)
     {
         nq++;
-        if (q->ws_vmode == w->ws_vmode)
-            same = q;
+        if ((q->ws_vmode == w->ws_vmode) && !q->ws_vs.vs_tos)
+            same = q;               /* not one that a program has for itself: its colours are the program's */
     }
 
     size = 2L * nwords;
@@ -935,6 +989,7 @@ static BOOL learn(WSPACE *w)
         mfp[0x13] = mfp[0x15] = 0;
 
         open_rom_vdi(ws_front->ws_vmode, (tmp + 255) & ~255L);
+        hw_copy(ws_front->ws_vs.vs_pal, HW_PALETTE);    /* what is on the screen keeps its colours */
         get_words(now);
         put_words(base);
 
@@ -948,6 +1003,7 @@ static BOOL learn(WSPACE *w)
 
         V_BAS_AD = screen;
         set_mode(ws_front->ws_vmode);
+        hw_copy(ws_front->ws_vs.vs_pal, HW_PALETTE);
         *(LONG *)0x400 = etv;
         mfp[0x13] = imra;
         mfp[0x15] = imrb;
@@ -1314,6 +1370,13 @@ static BOOL ws_onbar(void)
 }
 
 
+#if !CONF_WITH_LAYERS
+static WORD tile_num;           /* ws_tiles(): 0: they are where they belong */
+static WSPACE *tile_ws;
+static void tile_chosen(WORD wh);
+#endif
+
+
 /*
  * A mouse button, before anybody gets it: a click on the gadget in the corner
  * shows the next workspace.  While a dialog is open the menu's title does the
@@ -1369,6 +1432,18 @@ BOOL ws_button(WORD new)
         return TRUE;
     }
 
+#if !CONF_WITH_LAYERS
+    if (new && !button && tile_num && (tile_ws == w) && !w->ws_mndown && (yrat >= w->ws_rmenu.g_h))
+    {
+        WSPACE *mine = ws;
+
+        held = TRUE;
+        ws_use(w);
+        tile_chosen(wm_find(xrat, yrat));
+        ws_use(mine);
+        return TRUE;
+    }
+#endif
     if (new && !button && !w->ws_mndown && w->ws_mplaces.g_w && inside(xrat, yrat, &w->ws_mplaces))
     {
         held = mn_placehit(xrat, yrat, new);    /* a small program's place in the bar */
@@ -1456,6 +1531,242 @@ LONG ws_freemem(void)
 }
 
 
+#if !CONF_WITH_LAYERS
+/* ---- all windows, side by side ----------------------------------------------- */
+
+#define TILES   16
+
+static struct
+{
+    WORD    handle;
+    AESPD   *owner;
+    GRECT   before;
+} tile[TILES];
+
+
+/* its owner puts it there, as if the user had dragged it */
+static void tile_put(WORD wh, const GRECT *pt)
+{
+    AESPD *p = gl_win[wh].w_owner;
+    GRECT t;
+
+    w_getsize(WS_CURR, wh, &t);
+    if ((t.g_w != pt->g_w) || (t.g_h != pt->g_h))
+        ct_msgup(WM_SIZED, p, wh, pt->g_x, pt->g_y, pt->g_w, pt->g_h);
+    if ((t.g_x != pt->g_x) || (t.g_y != pt->g_y))       /* (some only take the size from the other one) */
+        ct_msgup(WM_MOVED, p, wh, pt->g_x, pt->g_y, pt->g_w, pt->g_h);
+}
+
+
+/*
+ * As on SpriNTtoMac, but with the windows themselves: all of this workspace are made small
+ * enough to see all of them.  The next click chooses one (ws_button()), Esc none; then all go
+ * back to where they were (ws_untile()).  In the screen manager's process
+ */
+void ws_tiles(void)
+{
+    WORD wh, n = 0, cols = 1, rows, i;
+    GRECT t, cell;
+
+    if (tile_num)
+    {
+        ws_untile(NIL);
+        return;
+    }
+    for (wh = ws->ws_tree[ROOT].ob_head; (wh != NIL) && (wh != ROOT) && (n < TILES); wh = ws->ws_tree[wh].ob_next)
+    {
+        if ((wh == DESKWH) || !gl_win[wh].w_owner || (gl_win[wh].w_flags & (VF_ICON | VF_HIDDEN)) || !(gl_win[wh].w_kind & MOVER))
+            continue;
+        tile[n].handle = wh;
+        tile[n].owner = gl_win[wh].w_owner;
+        w_getsize(WS_CURR, wh, &tile[n].before);
+        n++;
+    }
+    if (n < 2)
+        return;
+    while (cols * cols < n)
+        cols++;
+    rows = (n + cols - 1) / cols;
+    cell.g_w = (gl_rfull.g_w / cols) & ~15;
+    cell.g_h = gl_rfull.g_h / rows;
+    for (i = 0; i < n; i++)             /* the one on top comes first */
+    {
+        wh = tile[n-1-i].handle;
+        rc_copy(&tile[n-1-i].before, &t);
+        cell.g_x = gl_rfull.g_x + (i % cols) * cell.g_w;
+        cell.g_y = gl_rfull.g_y + (i / cols) * cell.g_h;
+        if (gl_win[wh].w_kind & SIZER)
+        {
+            t.g_w = min(t.g_w, cell.g_w - 4);
+            t.g_h = min(t.g_h, cell.g_h - 2);
+        }
+        t.g_x = min(cell.g_x, max(gl_rfull.g_x + gl_rfull.g_w - t.g_w, 0));
+        t.g_y = min(cell.g_y, max(gl_rfull.g_y + gl_rfull.g_h - t.g_h, gl_rfull.g_y));
+        tile_put(wh, &t);
+    }
+    tile_ws = ws;
+    tile_num = n;
+}
+
+
+/* back to where they were; wh was chosen: returns it if it is still there */
+WORD ws_untile(WORD wh)
+{
+    WORD i, n = tile_num, found = NIL;
+
+    tile_num = 0;
+    for (i = 0; i < n; i++)
+    {
+        WINDOW *pwin = &gl_win[tile[i].handle];
+
+        if (!(pwin->w_flags & VF_ISOPEN) || (pwin->w_owner != tile[i].owner))
+            continue;                   /* it was closed meanwhile */
+        tile_put(tile[i].handle, &tile[i].before);
+        if (tile[i].handle == wh)
+            found = wh;
+    }
+
+    return found;
+}
+
+
+/* the user has clicked at x, y, or pressed Esc: the screen manager puts them back */
+static void tile_chosen(WORD wh)
+{
+    WORD msg[8];
+
+    if (tile_ws->ws_ctlpd->p_qindex)
+        return;
+    bzero(msg, sizeof(msg));
+    msg[0] = MS_TILES;
+    msg[3] = wh;
+    aq_post(tile_ws->ws_ctlpd, msg);
+}
+
+
+/* ---- Alternate-Tab ---------------------------------------------------------- */
+
+#define TASKS   10
+
+static WORD task_num, task_step = -1;   /* how many; how far down, or -1: no list is there */
+
+
+/* one more, unless it is there already or has nothing to show */
+static WORD task_add(AESPD **task, WORD n, AESPD *p)
+{
+    WORD i;
+
+    if (!p || (n == TASKS) || (p->p_pid == 1) || (p->p_flags & (AP_FOLLOW | AP_LAUNCH)))
+        return n;
+    for (i = 0; i < n; i++)
+        if (task[i] == p)
+            return n;
+    if (!p->p_mntree && (wm_highest(p) == NIL))
+        return n;
+    task[n] = p;
+    return n + 1;
+}
+
+
+/*
+ * Alternate-Tab, in the screen manager's process: the names of this workspace's
+ * programs, the one in front first.  Tab goes on while Alternate is held, with Shift
+ * back; Esc: none.  If Alternate is up already it is the last one before this,
+ * without a list.  NULL: nothing was chosen
+ */
+AESPD *ws_tasks(void)
+{
+    static OBJECT box[TASKS + 1];
+    static char name[TASKS][22];
+    AESPD *task[TASKS], *p;
+    WORD i, n, wh, at, wide = 0;
+    OBJECT *obj;
+    GRECT r;
+
+    n = task_add(task, 0, gl_mnppd);
+    for (wh = ws->ws_tree[ROOT].ob_tail; (wh != NIL) && (wh != ROOT); wh = i)
+    {
+        n = task_add(task, n, gl_win[wh].w_owner);
+        for (i = ws->ws_tree[ROOT].ob_head; (i != NIL) && (i != ROOT) && (i != wh); i = ws->ws_tree[i].ob_next)
+            if (ws->ws_tree[i].ob_next == wh)
+                break;
+        if (i == wh)
+            break;
+    }
+    for (i = 0; i < totpds; i++)
+    {
+        p = pd_index(i);
+        if (((i < gl_poolfirst) || (p->p_mintpid >= 0)) && (ws_of(p) == ws) && !(p->p_flags & AP_ACC))
+            n = task_add(task, n, p);
+    }
+    if (n < 2)
+        return NULL;
+    if (!(kstate & K_ALT))
+        return task[1];
+
+    bzero(box, sizeof(box));
+    for (i = 0; i < n; i++)
+    {
+        obj = &box[i + 1];
+        app_name(task[i], name[i], sizeof(name[i]) - 2);
+        wide = max(wide, (WORD)strlen(name[i]));
+        obj->ob_next = (i + 1 < n) ? i + 2 : ROOT;
+        obj->ob_head = obj->ob_tail = NIL;
+        obj->ob_type = G_STRING;
+        obj->ob_spec = (LONG)name[i];
+        obj->ob_y = i * gl_hchar;
+        obj->ob_height = gl_hchar;
+    }
+    box[n].ob_flags = LASTOB;
+    box->ob_next = NIL;
+    box->ob_head = 1;
+    box->ob_tail = n;
+    box->ob_type = G_BOX;
+    box->ob_spec = 0x00FE1100L;         /* a frame of two dots outside, white */
+    box->ob_width = (wide + 1) * gl_wchar;
+    box->ob_height = n * gl_hchar;
+    box->ob_x = (gl_width - box->ob_width) / 2;
+    box->ob_y = (gl_height - box->ob_height) / 2;
+    for (i = 1; i <= n; i++)
+    {
+        while (strlen(name[i-1]) <= wide)
+            strcat(name[i-1], " ");
+        box[i].ob_width = box->ob_width;
+    }
+    r_set(&r, box->ob_x - 3, box->ob_y - 3, box->ob_width + 6, box->ob_height + 6);
+
+    task_num = n;
+    task_step = at = 1;
+    box[2].ob_state = SELECTED;
+    gsx_sclip(&gl_rscreen);
+    bb_save(&r);
+    ob_draw(box, ROOT, MAX_DEPTH);
+    while (kstate & K_ALT)
+    {
+        ev_timer(20L);
+        i = task_step % n;
+        if (i != at)
+        {
+            gsx_sclip(&gl_rscreen);
+            ob_change(box, at + 1, NORMAL, TRUE);
+            ob_change(box, i + 1, SELECTED, TRUE);
+            at = i;
+        }
+    }
+    task_step = -1;
+    gsx_sclip(&gl_rscreen);
+    bb_restore(&r);
+
+    p = task[at];
+    for (i = 0; at && (i < totpds); i++)    /* it may have ended meanwhile */
+        if ((pd_index(i) == p) && (p->p_flags & AP_OPEN) && (ws_of(p) == ws))
+            return p;
+
+    return NULL;
+}
+#endif
+
+
 /*
  * A key, with the state of the shift keys, before a program gets it:
  * Control-Alternate and a digit shows that workspace, with Tab the next one.
@@ -1476,6 +1787,34 @@ BOOL ws_key(WORD key, WORD shift)
         msg[0] = MS_TASKS;
         if (!ws_front->ws_ctlpd->p_qindex)      /* the key repeats: once is enough */
             aq_post(ws_front->ws_ctlpd, msg);
+        return TRUE;
+    }
+#endif
+#if !CONF_WITH_LAYERS
+    if (tile_num && (tile_ws == ws_front) && (scan == 0x01))
+    {
+        tile_chosen(NIL);
+        return TRUE;
+    }
+    /* Alternate-Tab, a small one for the ST: ws_tasks() */
+    if (task_step >= 0)
+    {
+        if (scan == 0x0f)
+            task_step += (shift & 0x03) ? task_num - 1 : 1;
+        else if (scan == 0x01)
+            task_step = 0;          /* where it was */
+        return TRUE;
+    }
+    if ((scan == 0x0f) && ((shift & 0x0c) == 0x08) && gl_setting[AIS_HOTKEYS] && !ws_front->ws_vs.vs_tos)
+    {
+        WORD msg[8];
+
+        /* a dialog has the screen: it gets the key */
+        if (ws_front->ws_spb.sy_tas || ws_front->ws_ctlpd->p_qindex)
+            return FALSE;
+        bzero(msg, sizeof(msg));
+        msg[0] = MS_TASKS;
+        aq_post(ws_front->ws_ctlpd, msg);
         return TRUE;
     }
 #endif
@@ -3117,10 +3456,10 @@ static LONG do_menu(WORD argc, char arg[MAX_ARG][LEN_ARG])
 static void click(WORD x, WORD y)
 {
     gsx_setmousexy(x, y);
-    forkq(mchange, MAKE_ULONG(x, y));
-    forkq(bchange, MAKE_ULONG(1, 1));
+    forkq_safe(mchange, MAKE_ULONG(x, y));
+    forkq_safe(bchange, MAKE_ULONG(1, 1));
     dsptch();
-    forkq(bchange, MAKE_ULONG(0, 1));
+    forkq_safe(bchange, MAKE_ULONG(0, 1));
     dsptch();
 }
 
@@ -3313,6 +3652,31 @@ static LONG do_window(WORD argc, char arg[MAX_ARG][LEN_ARG])
 
 static WSPACE *script_home;     /* the workspace of the program that has sent the command */
 
+/* LOW, MEDIUM, HIGH: the resolution of an ST, whatever this machine is; or a number */
+static WORD resolution(const char *s)
+{
+    WORD rez = is(s, "LOW") ? 0 : is(s, "MEDIUM") ? 1 : is(s, "HIGH") ? 2 : -1;
+    WORD now, mode;
+
+    if (rez < 0)
+        return number(s);
+    if (!HAS_VIDEL)
+    {
+        now = Getrez();
+        return ((now == 2) || (now == 6)) ? now : (rez == 2) ? -1 : rez;
+    }
+    now = VsetMode(-1);
+    if (now & MACVID_MODE)
+        now = (VgetMonitor() == MON_VGA) ? VIDEL_VGA : 0;
+    mode = VIDEL_COMPAT | (now & (VIDEL_VGA|VIDEL_PAL));
+    mode |= (rez == 0) ? VIDEL_4BPP : VIDEL_80COL | ((rez == 1) ? VIDEL_2BPP : VIDEL_1BPP);
+    if ((rez == 2) == !(now & VIDEL_VGA))
+        mode |= VIDEL_VERTICAL;
+
+    return mode;
+}
+
+
 static LONG do_workspace(WORD argc, char arg[MAX_ARG][LEN_ARG])
 {
     WSPACE *w;
@@ -3342,7 +3706,7 @@ static LONG do_workspace(WORD argc, char arg[MAX_ARG][LEN_ARG])
     }
     if (is(arg[1], "NEW"))
     {
-        n = (argc > 2) ? number(arg[2]) : 0;
+        n = (argc > 2) ? resolution(arg[2]) : 0;
         if ((argc > 2) && (n < 0))
             return RC_ERROR;
         if (argc > 3)                       /* SMALL: in a window here; FULL: as large as the picture */
@@ -3507,7 +3871,7 @@ static LONG do_keys(const char *cmd, WORD argc, char arg[MAX_ARG][LEN_ARG])
             n = toupper(*s);
             key = (key << 4) | ((n >= 'A') ? (n - 'A' + 10) & 15 : n & 15);
         }
-        forkq(kchange, MAKE_ULONG(key, (argc > 2) ? number(arg[2]) : 0));
+        forkq_safe(kchange, MAKE_ULONG(key, (argc > 2) ? number(arg[2]) : 0));
         dsptch();
         return RC_OK;
     }
@@ -3518,7 +3882,7 @@ static LONG do_keys(const char *cmd, WORD argc, char arg[MAX_ARG][LEN_ARG])
         /* the program has room for 8 */
         for (n = 0; (gl_mowner->p_cda->c_q.c_cnt >= KBD_SIZE - 1) && (n < 200); n++)
             ev_timer(20L);
-        forkq(kchange, typed((UBYTE)*s));
+        forkq_safe(kchange, typed((UBYTE)*s));
         dsptch();
     }
 
@@ -3617,6 +3981,10 @@ static LONG do_expose(WORD argc, char arg[MAX_ARG][LEN_ARG])
     AESPD *p;
     WORD i;
 
+#if !CONF_WITH_LAYERS
+    ws_tiles();                         /* the next click chooses one, or the next EXPOSE none */
+    return RC_OK;
+#endif
     if (lay_robot(0, 0L, 0L, 0L) < 0)
         return RC_WARN;
     bzero(&pick, sizeof(pick));
@@ -3815,9 +4183,12 @@ static LONG run_command(const char *cmd)
             p = pd_index(i);
             if ((p->p_mintpid < 0) || (p->p_flags & AP_ACC) || ((number(arg[1]) != p->p_pid) && !is_app(p, arg[1])))
                 continue;
-            if (!(p->p_flags & AP_APTERM))
+            if (p->p_home)                      /* it has the whole screen, and reads no messages: SIGTERM */
+                mint_term(p->p_mintpid);
+            else if (p->p_flags & AP_APTERM)
+                aq_term(p, AP_TERM);
+            else
                 return RC_WARN;
-            aq_term(p, AP_TERM);
             return RC_OK;
         }
         return RC_ERROR;

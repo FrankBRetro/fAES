@@ -833,6 +833,10 @@ void ws_chosen(WSPICK *pick)
             ws_show(w);
         break;
     case WSM_ALLWIN:
+#if !CONF_WITH_LAYERS
+        ws_tiles();
+        break;
+#endif
     case WSM_ITSWIN:
     case WSM_ALLWS:
         {
@@ -1241,6 +1245,25 @@ void ctlmgr(void)
         }
 #endif
         wm_update(BEG_UPDATE);          /* take the screen */
+#if CONF_WITH_WORKSPACES && !CONF_WITH_LAYERS
+        if ((ev_which & MU_MESAG) && (msgbuf[0] == MS_TASKS))
+        {
+            AESPD *p = ws_tasks();
+
+            wm_update(END_UPDATE);
+            if (p)
+                go_there(p, NIL);
+            continue;
+        }
+        if ((ev_which & MU_MESAG) && (msgbuf[0] == MS_TILES))
+        {
+            wh = ws_untile(msgbuf[3]);
+            wm_update(END_UPDATE);
+            if (wh != NIL)
+                go_there(gl_win[wh].w_owner, wh);
+            continue;
+        }
+#endif
         /*
          * button down over area ctrl mgr owns.  find out which
          * window the mouse clicked over and handle it
