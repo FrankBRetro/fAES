@@ -170,6 +170,7 @@ struct aespd                /* process descriptor */
 #if CONF_WITH_LAYERS
         WORD    p_window;       /* it has had one: then it did not need the desktop */
 #endif
+        WORD    p_moff;         /* so often it has hidden the mouse, and not shown it again */
         WORD    p_update;       /* its BEG_UPDATEs that nobody waits for, see fm_begin() */
         WORD    p_term;         /* MiNT mode: AP_TERM still to be sent, see aq_term() */
         WORD    p_searchnext;   /* appl_search() position for this process */

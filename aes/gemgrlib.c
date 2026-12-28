@@ -515,9 +515,12 @@ void gr_mouse(WORD mode, MFORM *maddr)
     case USER_DEF:
         break;
     case M_OFF:
+        rlr->p_moff++;
         gsx_moff();
         return;
     case M_ON:
+        if (rlr->p_moff > 0)
+            rlr->p_moff--;
         gsx_mon();
         return;
 #if CONF_WITH_GRAF_MOUSE_EXTENSION

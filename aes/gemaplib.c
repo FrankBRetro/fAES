@@ -519,6 +519,13 @@ void ap_cleanup(AESPD *p)
         azombie(e, 0);
     }
 
+    /* it has hidden the mouse: the others need it */
+    while (p->p_moff > 0)
+    {
+        p->p_moff--;
+        gsx_mon();
+    }
+
     p->p_qindex = 0;
     p->p_flags &= ~(AP_OPEN | AP_LOST);
 }
