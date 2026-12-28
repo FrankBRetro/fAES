@@ -78,7 +78,6 @@ static AESPD    *desk_ppd[NUM_ACCS];
 static char     acc_title[NUM_ACCS][DESK_TITLELEN]; /* MiNT mode */
 static WORD     acc_display[NUM_ACCS];
 
-GLOBAL WORD     gl_dafirst;     /* object # of first DA entry */
 
 /*
  * MiNT mode: as in MultiTOS, the Desk menu also lists the running
@@ -366,6 +365,19 @@ void mn_switchto(AESPD *p)
 }
 
 
+/*
+ * The object number of the first accessory in the Desk menu of the menu bar that is
+ * shown.  It depends on that bar: each workspace has another one, so this is not
+ * something to remember for all of them.
+ */
+WORD mn_dafirst(void)
+{
+    OBJECT *tree = gl_mntree;
+
+    return tree ? tree[tree[THESCREEN].ob_tail].ob_head + 3 : 0;
+}
+
+
 static void menu_fixup(void)
 {
     WORD    themenus, dabox, ob;
@@ -381,7 +393,6 @@ static void menu_fixup(void)
     themenus = tree[THESCREEN].ob_tail;
     dabox = tree[themenus].ob_head;
     tree[dabox].ob_head = tree[dabox].ob_tail = NIL;
-    gl_dafirst = dabox + 3;
 
     napps = 0;
 #if !CONF_WITH_MENU_EXTENSION
@@ -1381,6 +1392,12 @@ void mn_wsdo(WSPICK *pick)
                 buparm ^= 0x00000001;   /* held down as far as the item, or a click */
                 continue;
             }
+            if (gl_mint && down)        /* what the click was on: the mouse may have been elsewhere */
+            {
+                item = inside(rets[0], rets[1], &box) ? min(1 + (rets[1] - box.g_y) / gl_hchar, wsm_n) : NIL;
+                if ((item != NIL) && ((wsm_pick[item-1].op == WSM_NONE) || (wsm_tree[item].ob_state & DISABLED)))
+                    item = NIL;
+            }
             if (item != NIL)
                 *pick = wsm_pick[item-1];
             done = TRUE;
@@ -1396,6 +1413,12 @@ void mn_wsdo(WSPICK *pick)
 }
 #endif
 
+
+/*
+ * The mouse is in the bar and no menu is down.  When it leaves the bar and there is a
+ * click at once, we may not have had our turn yet: see button_at().
+ */
+BOOL mn_onlybar;
 
 WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
 {
@@ -1493,7 +1516,9 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
          */
 
         /* wait for something */
+        mn_onlybar = gl_mint && (menu_state == START_STATE);
         ev_which = ev_multi(mnu_flags, &p1mor, &p2mor, &p3mor, 0x0L, buparm, NULL, rets);
+        mn_onlybar = FALSE;
 
         /*
          * if it's a button. first check if we are still in the initial state.
@@ -1514,6 +1539,27 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
 #endif
             if (menu_state == START_STATE)
                 continue;
+            /*
+             * MiNT mode: the click may come before we have heard that the mouse has moved.
+             * What counts is what it is on, not what it was on.
+             */
+            if (gl_mint && (cur_menu != NIL))
+            {
+                WORD title = ob_find(tree, THEACTIVE, 1, rets[0], rets[1]);
+                WORD there = ob_find(mtree, cur_menu, 1, rets[0], rets[1]);
+
+                if ((there != NIL) && (there != cur_menu) && ((title == NIL) || (title == THEACTIVE)))
+                {
+                    if (there != cur_item)
+                    {
+                        menu_select(mtree, cur_item, there, FALSE);
+                        menu_select(mtree, there, cur_item, TRUE);
+                        cur_item = there;
+                    }
+                    menu_state = INITEM_STATE;
+                    break;
+                }
+            }
             if (menu_state != INTITLE_STATE)
                 break;
             buparm ^= 0x00000001;
@@ -1629,7 +1675,7 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
             {
                 *pitem = cur_item;
                 if (mtree != tree)      /* desk_tree: its objects 1, 2, 3... are */
-                    *pitem += gl_dafirst - 3;   /* the program's box + 1, 2, 3... */
+                    *pitem += mn_dafirst() - 3;   /* the program's box + 1, 2, 3... */
                 *ptree = gl_mntree;
             }
             done = TRUE;

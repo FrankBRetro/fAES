@@ -60,6 +60,25 @@ static AESPD    *dn_owner;              /* who has not been told yet, or NULL */
 GLOBAL WORD     gl_bclick;      /* # of times into the desired button state */
 GLOBAL WORD     gl_bdesired;    /* the current desired button state  */
 GLOBAL WORD     gl_btrue;       /* the current true button state     */
+/*
+ * MiNT mode: a program that is busy when the button goes down does not wait for a double
+ * click then, so nobody counted.  Under load that is most of the time.  So the second press
+ * soon after the first one always is a double click, and is told as that; the first one has been
+ * told as a single click already.
+ */
+static ULONG    b_ticks;                /* b_delay() counts them */
+static ULONG    b_last;                 /* the last press, and which one of a double click it was */
+static WORD     b_which, b_state;
+static WORD     was_x, was_y;           /* and where */
+/*
+ * MiNT mode: the last click on a program that was not waiting for one.  mtrans remembers
+ * the button for one call only, of whatever program calls first, so under load a click got lost.
+ */
+static AESPD    *late_pd;               /* whose click, or NULL */
+static WORD     late_x, late_y, late_wh, late_clicks, late_state;
+static ULONG    late_tick;
+static BOOL     dn_waited;              /* the last press: somebody waited for it */
+#define LATE_MS     8000L               /* after that it is forgotten */
 GLOBAL WORD     gl_bdely;       /* the current amount of time before the */
                                 /*  button event is considered finished  */
 
@@ -125,6 +144,8 @@ static WORD chk_ctrl(WORD mx, WORD my)
  */
 void bplace(LONG fdata)
 {
+    was_x = dn_xrat;
+    was_y = dn_yrat;
     dn_xrat = xrat;
     dn_yrat = yrat;
     dn_known = TRUE;
@@ -148,6 +169,7 @@ void b_click(WORD state)
             {
                 gl_bclick++;
                 gl_bdely += 3;
+                b_which = 2;
             }
         }
         else
@@ -159,7 +181,15 @@ void b_click(WORD state)
              * if someone cares about multiple clicks and this is not
              * a null mouse then set up delay else just fork it
              */
-            if (gl_bpend && state)
+            if (gl_mint && state)
+            {
+                b_which = ((b_which == 1) && (b_state == state) && (b_ticks - b_last <= gl_dclick)) ? 2 : 1;
+                b_last = b_ticks;
+                b_state = state;
+            }
+            if (gl_mint && state && (b_which == 2))
+                forkq(bchange, MAKE_ULONG(state, 0x102));   /* that is known now: no need to wait */
+            else if (gl_bpend && state)
             {
                 /* start click cnt at 1, establish desired state and set wait flag */
                 gl_bclick = 1;
@@ -183,6 +213,7 @@ void b_delay(WORD amnt)
 {
     WORD forkq_calls;
 
+    b_ticks += amnt;
     /* see if we have a delay for mouse click in progress */
     if (gl_bdely)
     {
@@ -371,11 +402,28 @@ AESPD *chkown(void)
 }
 
 
+/*
+ * Does this program wait for the button in this state?
+ */
+static BOOL waits_button(AESPD *pd, WORD state)
+{
+    EVB *e;
+
+    for (e = pd->p_cda->c_bsleep; e; e = e->e_link)
+        if (downorup(state, e->e_parm))
+            return TRUE;
+
+    return FALSE;
+}
+
+
 static void button_at(LONG fdata)
 {
     WORD new = HIWORD(fdata);
     WORD clicks = LOWORD(fdata);
     WORD i;
+    BOOL owned;
+    static BOOL early;      /* until the button comes up */
     AESPD *p;
 
 #if CONF_WITH_WORKSPACES
@@ -388,8 +436,20 @@ static void button_at(LONG fdata)
         return;
 #endif
 
+    /*
+     * MiNT mode: the menu manager still has the mouse, but only because nobody has told
+     * it yet that that is not in the bar any more
+     */
+    owned = gl_ctmown;
+    if (owned && gl_mint && mn_onlybar && new && !button && !inside(xrat, yrat, &gl_rmenu))
+        early = TRUE;
+    if (early)
+        owned = FALSE;
+    if (!new)
+        early = FALSE;
+
     /* see if this button event causes an ownership change to or from ctrlmgr */
-    if (!gl_ctmown && (new == MB_DOWN) && (button == 0))
+    if (!owned && (new == MB_DOWN) && (button == 0))
     {
         if (gl_ndlg && !fm_modal())
             gl_mowner = fm_click(xrat, yrat);
@@ -404,15 +464,16 @@ static void button_at(LONG fdata)
     pr_yrat = yrat;
     button = new;
     mclick = clicks;
+    dn_waited = owned || waits_button(gl_mowner, button);
     post_button(gl_mowner, button, clicks);
 
     /* the owner of a WF_BEVENT window has had its click: back to the active one */
-    if (gl_mint && !gl_ctmown && !button && pr_button && (gl_mowner != ctl_pd)
+    if (gl_mint && !owned && !button && pr_button && (gl_mowner != ctl_pd)
      && (gl_mowner != gl_win[0].w_owner))
         gl_mowner = gl_cowner;
 
     /* MiNT mode: a click on the desktop changes the menu bar (hctl_desktop()) */
-    if (gl_mint && !gl_ctmown && (new == MB_DOWN) && !pr_button
+    if (gl_mint && !owned && (new == MB_DOWN) && !pr_button
      && (gl_mowner == gl_win[0].w_owner) && (gl_mowner != gl_mnppd)
      && !fm_waits(gl_mowner)
      && (chk_ctrl(xrat, yrat) == 0))
@@ -452,6 +513,9 @@ void bchange(LONG fdata)
         button_at(fdata);
         return;
     }
+    if (LOWORD(fdata) == 0x102)     /* the second press soon after another: at the same place? */
+        fdata = MAKE_ULONG(HIWORD(fdata), (dn_known && ((dn_xrat - was_x > 4) || (was_x - dn_xrat > 4)
+                                                     || (dn_yrat - was_y > 4) || (was_y - dn_yrat > 4))) ? 1 : 2);
     if (!dn_known)              /* played by appl_tplay() */
     {
         dn_xrat = x;
@@ -460,10 +524,59 @@ void bchange(LONG fdata)
     dn_known = FALSE;
     xrat = dn_xrat;
     yrat = dn_yrat;
+    late_pd = NULL;
+    dn_waited = TRUE;
     button_at(fdata);
     dn_owner = gl_mowner;
+    if (!dn_waited && gl_mowner && (gl_mowner != ctl_pd))
+    {
+        late_pd = gl_mowner;
+        late_x = xrat;
+        late_y = yrat;
+        late_wh = wm_find(xrat, yrat);
+        late_clicks = LOWORD(fdata);
+        late_state = HIWORD(fdata);
+        late_tick = b_ticks;
+    }
     xrat = x;
     yrat = y;
+}
+
+
+/*
+ * A program asks for a click: is there one from the time when it was busy?  Only when
+ * the same window is still there, so that no click gets to something that was not seen yet.
+ */
+WORD late_click(LONG buparm, WORD rets[])
+{
+    WORD val = (buparm >> 8) & buparm & 0x00ff;
+
+    if (!late_pd || (late_pd != rlr) || !ws_shown() || gl_dragging)
+        return 0;
+    if (((ULONG)(b_ticks - late_tick) * gl_ticktime > LATE_MS) || (wm_find(late_x, late_y) != late_wh))
+    {
+        late_pd = NULL;
+        return 0;
+    }
+    if (((val != 0) == ((buparm & 0xff000000L) != 0)) || !downorup(late_state, buparm))
+        return 0;
+    late_pd = NULL;
+    if (dn_owner == rlr)
+        dn_owner = NULL;
+    rets[0] = late_x;
+    rets[1] = late_y;
+
+    return late_clicks;
+}
+
+
+/*
+ * This program's own dialog: an older click is not for that, and not for later
+ */
+void late_forget(void)
+{
+    if (late_pd == rlr)
+        late_pd = NULL;
 }
 
 

@@ -42,6 +42,7 @@ void gsx_mfset(const MFORM *pmfnew);
 
 void gsx_mxmy(WORD *pmx, WORD *pmy);
 WORD gsx_kstate(void);
+void gsx_keys(BOOL on);
 void gsx_mon(void);
 void gsx_moff(void);
 WORD gsx_char(void);

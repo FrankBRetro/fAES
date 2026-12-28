@@ -116,10 +116,15 @@ void ct_msgup(WORD message, AESPD *owner, WORD wh, WORD m1, WORD m2, WORD m3, WO
 #endif
 
     /*
-     * otherwise, wait for the button to come up
+     * otherwise, wait for the button to come up.  MiNT mode: the press that has chosen
+     * something in a menu is not a click for the program, too
      */
+    if (gl_mint && ((message == MN_SELECTED) || (message == AC_OPEN)))
+        gl_dragging = TRUE;
     while(button & 0x0001)
         ct_wait();
+    if ((message == MN_SELECTED) || (message == AC_OPEN))
+        gl_dragging = FALSE;
 }
 
 
@@ -963,11 +968,11 @@ again:
 #endif
         {
             /* check system menu:   */
-            if ((title == THEDESK) && (item >= gl_dafirst))
+            if ((title == THEDESK) && (item >= mn_dafirst()))
             {
                 BOOL isapp;
 
-                item -= gl_dafirst;
+                item -= mn_dafirst();
                 owner = mn_deskapp(&item, &isapp);
                 if (isapp)
                 {

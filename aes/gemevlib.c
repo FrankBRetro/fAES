@@ -29,6 +29,7 @@
 #include "gemwmlib.h"
 #include "gemqueue.h"
 #include "gemevlib.h"
+#include "gemmint.h"
 #include "gemfmlib.h"
 
 
@@ -37,6 +38,7 @@ static const WORD gl_dcrates[5] = {450, 330, 275, 220, 165};
 static WORD gl_dcindex;
 WORD    gl_dclick;  /* # of ticks to wait to see if a second click will occur */
 WORD    gl_ticktime;
+BOOL    gl_late;    /* a program itself asks, not the AES for it: late_click() */
 
 
 /*
@@ -89,8 +91,24 @@ UWORD ev_button(WORD bflgclks, UWORD bmask, UWORD bstate, WORD rets[])
 {
     WORD    ret;
     LONG    parm;
+    BOOL    late = gl_late;
 
+    gl_late = FALSE;
     parm = combine_cms(bflgclks,bmask,bstate);
+    if (late)
+    {
+        forker();
+        ret = late_click(parm, rets);
+        if (ret)
+        {
+            WORD x = rets[0], y = rets[1], most = LOBYTE(HIWORD(parm));
+
+            ev_rets(rets);
+            rets[0] = x;
+            rets[1] = y;
+            return (ret > most) ? most : ret;
+        }
+    }
     ret = ev_block(MU_BUTTON, parm);
     ev_rets(rets);
     click_place(parm, rets);
@@ -178,7 +196,11 @@ WORD ev_multi(WORD flags, MOBLK *pmo1, MOBLK *pmo2, LONG tmcount,
     EVSPEC  which;
     WORD    what;
     CQUEUE  *pc;
+    BOOL    late = gl_late;
+    WORD    place[2];
+    WORD    old = 0;        /* clicks from the time when this program was busy */
 
+    gl_late = FALSE;
     /* say nothing has happened yet */
     what = 0;
     which = 0;
@@ -232,6 +254,13 @@ WORD ev_multi(WORD flags, MOBLK *pmo1, MOBLK *pmo2, LONG tmcount,
         if ((flags & MU_M3) && in_mrect(pmo3))
             what |= MU_M3;
 #endif
+    }
+
+    if (late && (flags & MU_BUTTON))
+    {
+        old = late_click(buparm, place);
+        if (old)
+            what |= MU_BUTTON;
     }
 
     /* quick check timer */
@@ -311,7 +340,21 @@ WORD ev_multi(WORD flags, MOBLK *pmo1, MOBLK *pmo2, LONG tmcount,
             apret(MU_TIMER);
     }
     if (what & MU_BUTTON)
-        click_place(buparm, prets);
+    {
+        WORD most = LOBYTE(HIWORD(buparm));     /* no more clicks than it has asked for */
+
+        if (old)
+            prets[5] = old;
+        if (gl_mint && (prets[5] > most) && most)
+            prets[5] = most;
+        if (old)
+        {
+            prets[0] = place[0];
+            prets[1] = place[1];
+        }
+        else
+            click_place(buparm, prets);
+    }
 
     /* return what happened */
     return what;

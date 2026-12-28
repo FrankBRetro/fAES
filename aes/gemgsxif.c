@@ -463,13 +463,44 @@ void gsx_mxmy(WORD *pmx, WORD *pmy)
 
 
 /*
+ * MiNT mode: the AES looks at the keyboard each time it is called, and two system calls for
+ * that take a good part of a millisecond on an ST.  The TOS tells where to look.
+ */
+static volatile UBYTE *kb_shift;
+static volatile struct {
+    UBYTE   *buf;
+    WORD    size;
+    WORD    head;
+    WORD    tail;
+} *kb_iorec;
+
+static void look_keys(void)
+{
+    UBYTE *sysbase = *(UBYTE **)0x4f2L;
+
+    kb_shift = (*(UWORD *)(sysbase + 2) >= 0x0102) ? *(UBYTE **)(sysbase + 0x24) : (UBYTE *)0xe1bL;
+}
+
+void gsx_keys(BOOL on)
+{
+    kb_shift = NULL;
+    kb_iorec = NULL;
+    if (on)
+    {
+        Supexec((LONG)look_keys);
+        kb_iorec = (void *)Iorec(1);
+    }
+}
+
+
+/*
  * Called by chkkbd() on every AES dispatch.  vq_key_s() is defined as
  * Kbshift(-1) & 0x000f, so ask the BIOS directly (via trap #13, its
  * public interface) and save a complete VDI call per dispatch.
  */
 WORD gsx_kstate(void)
 {
-    return (WORD)(Kbshift(-1) & 0x000f);
+    return kb_shift ? (*kb_shift & 0x0f) : (WORD)(Kbshift(-1) & 0x000f);
 }
 
 
@@ -501,7 +532,7 @@ WORD gsx_char(void)
      * waiting, so check that first (BIOS trap #13) and skip the two VDI
      * calls in the usual no-key case.
      */
-    if (!Bconstat(2))
+    if (kb_iorec ? (kb_iorec->head == kb_iorec->tail) : !Bconstat(2))
         return 0;
 
     intin[0] = 4;

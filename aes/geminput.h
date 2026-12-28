@@ -40,6 +40,8 @@ void post_keybd(CDA *c, UWORD ch);
 void bchange(LONG fdata);
 void bplace(LONG fdata);
 void click_place(LONG buparm, WORD rets[]);
+WORD late_click(LONG buparm, WORD rets[]);
+void late_forget(void);
 WORD downorup(WORD new, LONG buparm);
 void mchange(LONG fdata);
 

@@ -12,6 +12,7 @@
 
 extern WORD     gl_dclick;
 extern WORD     gl_ticktime;
+extern BOOL     gl_late;
 
 
 WORD ev_block(WORD code, LONG lvalue);

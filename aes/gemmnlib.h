@@ -15,13 +15,14 @@
 
 #include "gemws.h"
 
-extern WORD     gl_dafirst;
+WORD mn_dafirst(void);
 
 
 BOOL do_chg(OBJECT *tree, WORD iitem, UWORD chgvalue,
              WORD dochg, WORD dodraw, WORD chkdisabled);
 
 #if CONF_WITH_MENU_EXTENSION
+extern BOOL mn_onlybar;
 WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree);
 #else
 WORD mn_do(WORD *ptitle, WORD *pitem);

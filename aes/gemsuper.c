@@ -33,6 +33,7 @@
 #include "gemmint.h"
 #include "geminit.h"
 #include "gemevlib.h"
+#include "geminput.h"
 #include "rectfunc.h"
 #include "gemmnext.h"
 #include "gemmnlib.h"
@@ -147,6 +148,7 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         ret = ev_block(MU_KEYBD, 0x0L);
         break;
     case EVNT_BUTTON:
+        gl_late = gl_mint;
         ret = ev_button(B_CLICKS, B_MASK, B_STATE, &EV_MX);
         break;
     case EVNT_MOUSE:
@@ -169,6 +171,7 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         if (MU_FLAGS & MU_TIMER)
             count = MAKE_ULONG(MT_HICOUNT, MT_LOCOUNT);
         buparm = combine_cms(MB_CLICKS,MB_MASK,MB_STATE);
+        gl_late = gl_mint;
 #if CONF_WITH_MENU_EXTENSION
         ret = ev_multi((MU_FLAGS & MU_TOSVALID),
                         (MOBLK *)&MMO1_FLAGS, (MOBLK *)&MMO2_FLAGS, NULL,
@@ -278,6 +281,7 @@ static UWORD crysbind(WORD opcode, AESGLOBAL *pglobal, WORD control[], WORD int_
         ret = fm_do((OBJECT *)FM_FORM, FM_START);
         break;
     case FORM_DIAL:
+        late_forget();
         ret = fm_dial(FM_TYPE, (GRECT *)&FM_IX, (GRECT *)&FM_X);
         break;
     case FORM_ALERT:

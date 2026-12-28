@@ -722,6 +722,7 @@ WORD fm_do(OBJECT *tree, WORD start_fld)
     WORD    idx;
     WORD    rets[6];
 
+    late_forget();
     for (idx = gl_ndlg - 1; idx >= 0; idx--)
         if ((gl_dlg[idx].d_owner == rlr) && !gl_dlg[idx].d_tree
          && inside(tree->ob_x + tree->ob_width / 2, tree->ob_y + tree->ob_height / 2,

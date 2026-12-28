@@ -77,6 +77,17 @@ WORD  gl_poolfirst;             /* index of the first pool AESPD (= totpds witho
 UDA   *gl_execuda;              /* UDA of the process calling dos_exec() */
 
 static volatile WORD *resched;  /* SpriNT: not 0: others are waiting for the processor */
+/*
+ * SpriNT for one processor: the state of the lock.  Each call of the AES takes the lock and
+ * gives it back, and a system call takes a millisecond on an ST.  So the kernel is only asked
+ * when there is somebody to wait for, or somebody who waits.
+ */
+typedef struct {
+    WORD    owner;              /* the number of the thread, or -1 */
+    UBYTE   held, spare;        /* the top bit: it is taken */
+    WORD    waiting;
+} SEMWORDS;
+static volatile SEMWORDS *semwords;
 static volatile WORD *whoruns;  /* ... and behind that the number of the thread that runs */
 #define WORDS_MAGIC     0x5354  /* what is between them if there is one */
 static WORD lock_depth;         /* nested aes_lock() calls by the owner */
@@ -384,6 +395,23 @@ static __inline__ void spr_wake(WORD *own)
 }
 
 
+/* SpriNT, 0x1ff: where the state of a semaphore is; an older one does not have it */
+static __inline__ LONG spr_semwords(LONG id)
+{
+    register LONG retval __asm__("d0");
+
+    __asm__ volatile (
+        "move.l  %1,-(sp)\n\t"
+        "move.w  #0x1ff,-(sp)\n\t"
+        "trap    #1\n\t"
+        "addq.l  #6,sp"
+         : "=r"(retval)
+         : "g"(id)
+         : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
+        );
+    return retval;
+}
+
 /* SpriNT, 0x1f3: where it says that it wants to switch to another process */
 static __inline__ LONG spr_resched(void)
 {
@@ -469,6 +497,7 @@ void mint_init(void)
     ULONG version;
 
     gl_mint = 0;
+    semwords = NULL;
     gl_sprint = FALSE;
     resched = NULL;
     lock_depth = 0;
@@ -503,6 +532,7 @@ void mint_init(void)
 
     carrier = Pgetpid();
     gl_mint = (UWORD)version;
+    gsx_keys(TRUE);
 
     /* an older SpriNT does not know the call: EINVFN */
     sm_wake = carrier_wake = 1;
@@ -514,6 +544,8 @@ void mint_init(void)
         gl_threads = spr_thread_self() > 0;
         resched = (where > 0) ? (volatile WORD *)where : NULL;
         whoruns = (resched && (resched[1] == WORDS_MAGIC)) ? resched + 2 : NULL;
+        where = whoruns ? spr_semwords(AES_SEMAPHORE) : 0;
+        semwords = (where > 0) ? (volatile SEMWORDS *)where : NULL;
         many_pds();
     }
 }
@@ -526,6 +558,7 @@ void mint_exit(void)
 {
     if (!gl_mint)
         return;
+    gsx_keys(FALSE);
     lock_depth = 0;
     Psemaphore(SEM_UNLOCK, AES_SEMAPHORE, 0L);
     if (pool_ext != few_ext)
@@ -573,6 +606,37 @@ BOOL mint_accs_ready(UWORD bitmask)
 }
 
 
+/* the lock, if it is free: one instruction, which nothing can interrupt */
+static BOOL sem_take(void)
+{
+    UBYTE was;
+
+    __asm__ volatile (
+        "bset    #7,%1\n\t"
+        "sne     %0"
+         : "=d"(was), "+m"(semwords->held)
+         :
+         : "cc"
+        );
+
+    return !was;
+}
+
+
+static void sem_give(void)
+{
+    if (semwords && !semwords->waiting && (semwords->owner == *whoruns))
+    {
+        semwords->owner = -1;
+        semwords->held = 0;
+        if (!semwords->waiting)
+            return;
+        /* somebody came just now: the kernel sees to it */
+    }
+    Psemaphore(SEM_UNLOCK, AES_SEMAPHORE, 0L);
+}
+
+
 /*
  * take the AES lock, waiting as long as necessary
  *
@@ -585,6 +649,21 @@ void aes_lock(void)
 
     if (!gl_mint)
         return;
+
+    if (semwords)
+    {
+        if (semwords->owner == *whoruns)        /* only we could have made it that */
+        {
+            lock_depth++;
+            return;
+        }
+        if (sem_take())
+        {
+            semwords->owner = *whoruns;
+            lock_depth = 0;
+            return;
+        }
+    }
 
     rc = Psemaphore(SEM_LOCK, AES_SEMAPHORE, -1L);
     if (rc == -1L)
@@ -602,7 +681,7 @@ void aes_unlock(void)
     if (lock_depth > 0)
         lock_depth--;
     else
-        Psemaphore(SEM_UNLOCK, AES_SEMAPHORE, 0L);
+        sem_give();
 }
 
 
@@ -612,7 +691,7 @@ static WORD unlock_all(void)
     WORD depth = lock_depth;
 
     lock_depth = 0;
-    Psemaphore(SEM_UNLOCK, AES_SEMAPHORE, 0L);
+    sem_give();
 
     return depth;
 }

@@ -2807,13 +2807,13 @@ static LONG do_menu(WORD argc, char arg[MAX_ARG][LEN_ARG])
     if ((tree[bitem].ob_state & DISABLED) || (tree[btitle].ob_state & DISABLED))
         return RC_WARN;
 
-    if ((btitle == THEDESK) && (bitem >= gl_dafirst))
+    if ((btitle == THEDESK) && (bitem >= mn_dafirst()))
     {
         /* a program or an accessory */
         AESPD *owner;
         BOOL isapp;
 
-        n = bitem - gl_dafirst;
+        n = bitem - mn_dafirst();
         owner = mn_deskapp(&n, &isapp);
         if (isapp)
             return owner ? to_front(owner) : RC_WARN;
