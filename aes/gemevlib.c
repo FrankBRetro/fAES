@@ -46,7 +46,7 @@ BOOL    gl_late;    /* a program itself asks, not the AES for it: late_click() *
  */
 static void ev_rets(WORD rets[])
 {
-    if ((mtrans > 1) && ws_shown())
+    if (quick_click() && ws_shown())
     {
         rets[0] = pr_xrat;
         rets[1] = pr_yrat;
@@ -112,6 +112,7 @@ UWORD ev_button(WORD bflgclks, UWORD bmask, UWORD bstate, WORD rets[])
     ret = ev_block(MU_BUTTON, parm);
     ev_rets(rets);
     click_place(parm, rets);
+    late_taken(parm);
 
     return ret;
 }
@@ -231,7 +232,7 @@ WORD ev_multi(WORD flags, MOBLK *pmo1, MOBLK *pmo2, LONG tmcount,
         /* quick check button */
         if (flags & MU_BUTTON)
         {
-            if ((mtrans > 1) && downorup(pr_button, buparm))
+            if (quick_click() && downorup(pr_button, buparm))
             {
                 what |= MU_BUTTON;
                 prets[5] = pr_mclick;
@@ -244,6 +245,8 @@ WORD ev_multi(WORD flags, MOBLK *pmo1, MOBLK *pmo2, LONG tmcount,
                     prets[5] = mclick;
                 }
             }
+            if (what & MU_BUTTON)
+                late_taken(buparm);
         }
         /* quick check mouse rectangles */
         if ((flags & MU_M1) && in_mrect(pmo1))

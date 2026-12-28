@@ -743,7 +743,7 @@ static WORD theme_of(WORD wh)
     else if (pw->w_tab[0] & 2)
         n = TH_HAIKU;
     else
-        n = gl_setting[AIS_THEME];
+        n = ws_look();
 
     return (n < THEMES) ? n : 0;
 }
@@ -2436,7 +2436,7 @@ WORD wm_create(WORD kind, GRECT *pt)
 {
     WORD i;
 
-    for (i = 0; (i < gl_nwin) && (gl_win[i].w_flags & VF_INUSE); i++)
+    for (i = 0; (i < gl_nwin) && ((gl_win[i].w_flags & VF_INUSE) || ws_wintaken(i)); i++)
         ;
     if (i < gl_nwin)
     {
@@ -2452,6 +2452,41 @@ WORD wm_create(WORD kind, GRECT *pt)
 
     return -1;
 }
+
+
+#if CONF_WITH_LAYERS
+/*
+ * The current program goes to another workspace (ws_travel()), and this window with it.
+ * It keeps its number, which the program knows.  'was' is a copy of what it was there.
+ */
+void wm_arrive(WORD wh, const WINDOW *was, const GRECT *pt)
+{
+    WINDOW *pwin = &gl_win[wh];
+    GRECT t;
+
+    w_setup(rlr, wh, was->w_kind);
+    lay_glasses(wh, NULL, 0);
+    pwin->w_pname = was->w_pname;
+    pwin->w_pinfo = was->w_pinfo;
+    pwin->w_hslide = was->w_hslide;
+    pwin->w_vslide = was->w_vslide;
+    pwin->w_hslsiz = was->w_hslsiz;
+    pwin->w_vslsiz = was->w_vslsiz;
+    pwin->w_tools = was->w_tools;
+    pwin->w_flags |= was->w_flags & VF_BEVENT;
+    memcpy(pwin->w_glass, was->w_glass, sizeof(pwin->w_glass));
+    memcpy(pwin->w_tab, was->w_tab, sizeof(pwin->w_tab));
+    w_setsize(WS_CURR, wh, &gl_rzero);
+    w_setsize(WS_PREV, wh, &gl_rzero);
+    w_setsize(WS_FULL, wh, &was->w_full);
+    if (!pt)                            /* it was not open */
+        return;
+    rc_copy(pt, &t);
+    t.g_x = min(t.g_x, gl_width - 3 * gl_wbox);     /* one can get at it */
+    t.g_y = max(min(t.g_y, gl_height - 2 * gl_hbox), gl_hbox);
+    wm_open(wh, &t);
+}
+#endif
 
 
 /*
@@ -2507,8 +2542,8 @@ static void own_frame(WORD wh, GRECT *pt)
     GRECT w;
     WORD own = theme_of(wh), kind = pwin->w_kind, all = 0;
 
-    if ((kind & (NAME | MOVER)) && (gl_setting[AIS_THEME] < THEMES))
-        all = gl_setting[AIS_THEME];
+    if ((kind & (NAME | MOVER)) && (ws_look() < THEMES))
+        all = ws_look();
     if (!gl_layers || (own == all) || !pt->g_w || !pt->g_h)
         return;
     calc(all, WC_WORK, kind, pt->g_x, pt->g_y, pt->g_w, pt->g_h, &w.g_x, &w.g_y, &w.g_w, &w.g_h);
@@ -3716,8 +3751,8 @@ void wm_calc(WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WORD h,
     WORD theme = 0;
 
 #if CONF_WITH_WORKSPACES
-    if (gl_layers && (kind & (NAME | MOVER)) && (gl_setting[AIS_THEME] < THEMES))
-        theme = gl_setting[AIS_THEME];
+    if (gl_layers && (kind & (NAME | MOVER)) && (ws_look() < THEMES))
+        theme = ws_look();
 #endif
     calc(theme, wtype, kind, x, y, w, h, px, py, pw, ph);
 }

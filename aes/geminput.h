@@ -41,6 +41,8 @@ void bchange(LONG fdata);
 void bplace(LONG fdata);
 void click_place(LONG buparm, WORD rets[]);
 WORD late_click(LONG buparm, WORD rets[]);
+BOOL quick_click(void);
+void late_taken(LONG buparm);
 void late_forget(void);
 WORD downorup(WORD new, LONG buparm);
 void mchange(LONG fdata);

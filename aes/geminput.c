@@ -78,6 +78,7 @@ static AESPD    *late_pd;               /* whose click, or NULL */
 static WORD     late_x, late_y, late_wh, late_clicks, late_state;
 static ULONG    late_tick;
 static BOOL     dn_waited;              /* the last press: somebody waited for it */
+static AESPD    *pr_owner, *b_owner;    /* whose pr_button and button were */
 #define LATE_MS     8000L               /* after that it is forgotten */
 GLOBAL WORD     gl_bdely;       /* the current amount of time before the */
                                 /*  button event is considered finished  */
@@ -462,6 +463,8 @@ static void button_at(LONG fdata)
     pr_mclick = mclick;
     pr_xrat = xrat;
     pr_yrat = yrat;
+    pr_owner = b_owner;
+    b_owner = gl_mowner;
     button = new;
     mclick = clicks;
     dn_waited = owned || waits_button(gl_mowner, button);
@@ -567,6 +570,29 @@ WORD late_click(LONG buparm, WORD rets[])
     rets[1] = late_y;
 
     return late_clicks;
+}
+
+
+/*
+ * mtrans: the button went down and up again before anybody asked.  In MiNT mode, may
+ * this program have that?  The next one who asks may be the control manager, which
+ * would take a click in a popup for one on the window that was below it.
+ */
+BOOL quick_click(void)
+{
+    return (mtrans > 1) && (!gl_mint || (pr_owner == rlr));
+}
+
+
+/*
+ * This program has got a click: there must not be the same one later
+ */
+void late_taken(LONG buparm)
+{
+    WORD val = (buparm >> 8) & buparm & 0x00ff;
+
+    if ((late_pd == rlr) && ((val != 0) != ((buparm & 0xff000000L) != 0)))
+        late_pd = NULL;
 }
 
 
@@ -794,6 +820,22 @@ void adelay(EVB *e, LONG c)
     enable_interrupts();
 }
 
+/*
+ * The button is down: for another program, or in a menu?  Who asks just then would get that
+ * click as well: a terminal came to the front when somebody chose from a popup above it.
+ * When a window is brought to the front (the control manager has the button) its program may
+ * still ask, as it always could; so may the one who has locked the mouse.
+ */
+static BOOL others_press(void)
+{
+    if (ml_ocnt && (wind_spb.sy_owner == rlr))
+        return FALSE;
+
+    return gl_ctmown || (gl_mowner != ctl_pd);
+}
+
+
+
 
 void abutton(EVB *e, LONG p)
 {
@@ -801,9 +843,10 @@ void abutton(EVB *e, LONG p)
 
     /*
      * a dialog that does not hold the screen: the button is down somewhere else.
-     * Or its window is just being dragged
+     * Or its window is just being dragged, or the click is another program's
      */
-    if (gl_mint && my_button && (rlr != ctl_pd) && (gl_dragging || ((rlr != gl_mowner) && fm_waits(rlr))))
+    if (gl_mint && my_button && (rlr != ctl_pd)
+     && (gl_dragging || ((rlr != gl_mowner) && (fm_waits(rlr) || others_press()))))
     {
         e->e_parm = p;
         if (LOBYTE(HIWORD(p)) > 1)

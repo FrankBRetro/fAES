@@ -183,6 +183,7 @@ struct aespd                /* process descriptor */
         WORD    p_coarse;       /* WSO_FINE: not for the next one that it starts */
         WORD    p_small;        /* WSO_SMALL: for the next workspace that it opens */
         WORD    p_next;         /* WSO_NEXT: number, or 0 */
+        struct wspace *p_goto;  /* where the user has sent it, with its windows: ws_travel() */
         struct wspace *p_home;  /* WSO_FULL: the one it came from, else NULL */
 #endif
         char    p_file[34];         /* MiNT mode, for shel_read(): the name of the */

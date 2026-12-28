@@ -195,6 +195,7 @@ struct wspace
     GRECT   ws_mtitle;          /* its menu's title in the menu bar, */
     GRECT   ws_mcycle;          /* and the gadget: g_w is 0 if there is no room */
     GRECT   ws_mplaces;         /* and left of the title what mn_place() has given away */
+    WORD    ws_theme;           /* 0: as AIS_THEME says; n: n - 1 here (WSO_THEME) */
     WORD    ws_vwk;             /* ws_handle is one of ours to close */
     VSCREEN ws_vs;              /* for SpriNT */
 #endif
@@ -218,6 +219,11 @@ extern WSPACE ws_only;          /* no pointer to follow: as fast as before */
 # define ws_shown()     (TRUE)
 #endif
 
+#if CONF_WITH_WORKSPACES
+# define ws_look()    (ws->ws_theme ? ws->ws_theme - 1 : gl_setting[AIS_THEME])
+#else
+# define ws_look()    (gl_setting[AIS_THEME])
+#endif
 #define gl_ndlg     (ws->ws_ndlg)
 #define gl_dlg      (ws->ws_dlg)
 #define fs_spb      (ws->ws_fsspb)
@@ -327,6 +333,12 @@ BOOL ws_newcolours(void);
 void ws_ended(WSPACE *w);
 void ws_again(void);
 WORD ws_exec(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *ptail);
+#if CONF_WITH_LAYERS
+void ws_travel(void);
+BOOL ws_wintaken(WORD wh);
+#else
+# define ws_wintaken(wh)    FALSE
+#endif
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail);
 #endif
 

@@ -80,6 +80,7 @@ void wm_allagain(void);
 BOOL wm_hasedge(WORD wh);
 BOOL wm_haspairs(WORD wh);
 #if CONF_WITH_WORKSPACES
+void wm_arrive(WORD wh, const WINDOW *was, const GRECT *pt);
 void wm_resized(WORD which);        /* NIL: all: they have another theme */
 #else
 #define wm_resized(which) ((void)0)

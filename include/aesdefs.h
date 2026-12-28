@@ -781,6 +781,11 @@ typedef struct mform
                                             /* "program" are its pixels, 0x00rrggbb, each line as long */
                                             /* as the next multiple of 16; again whenever they change. */
                                             /* Returns the height, also if it is NULL; 0: not possible */
+#define WSO_THEME       19  /* the look of the caller's workspace: 0: as AIS_THEME says, n: n - 1 only here. */
+                            /* 0xff: 0x100 | what it is, 0xfe: 0x100 | AIS_THEME, not that of this one */
+#define WSO_COMMAND 20      /* what the port AES.1 can do, without STREX: "program" is the command, */
+                            /* the other string a buffer, whose size is in its first long. */
+                            /* Returns 0x100 | the return code: 0, 5, 10, 20 */
 #define WSO_OTHER   0x8000                  /* ... for WSO_OPEN: not as AIS_LAYERS says */
 #define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */

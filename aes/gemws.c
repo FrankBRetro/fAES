@@ -417,7 +417,30 @@ static struct
 {
     WORD pid;                       /* 0: free */
     WORD handle;
+    WORD hides;                     /* how often it has switched the pointer off */
+    WSPACE *w;                      /* ... and where */
 } vwks[NUM_VWKS];
+
+/* the pointer is switched off and on by a program's own workstation */
+static void vwk_hides(WORD h, WSPACE *w, BOOL off, BOOL reset)
+{
+    WORD i;
+
+    if (h == gl_handle)
+        return;
+    for (i = 0; i < NUM_VWKS; i++)
+        if (vwks[i].pid && (vwks[i].handle == h))
+        {
+            vwks[i].w = w;
+            if (off)
+                vwks[i].hides++;
+            else if (reset)
+                vwks[i].hides = 0;
+            else if (vwks[i].hides > 0)
+                vwks[i].hides--;
+            return;
+        }
+}
 
 extern ULONG savetrap2;                         /* gemdosif.S */
 void ws_romvdi(ULONG entry, VDIPB *pb);         /* gemdosif.S: trap #2 */
@@ -454,6 +477,7 @@ static void open_or_close(WORD **pb)
         {
             vwks[i].pid = mint_getprog();
             vwks[i].handle = h;
+            vwks[i].hides = 0;
             return;
         }
 }
@@ -463,10 +487,27 @@ static void open_or_close(WORD **pb)
 void ws_vwks(void)
 {
     WORD i;
+    WSPACE *w;
 
     for (i = 0; i < NUM_VWKS; i++)
         if (vwks[i].pid && !mint_alive(vwks[i].pid))
         {
+            /* it ended while it was drawing: nobody else would bring the pointer back */
+            for (w = &ws_first; w && (w != vwks[i].w); w = w->ws_next)
+                ;
+            for ( ; w && (vwks[i].hides > 0) && (w->ws_nhide > 0); vwks[i].hides--)
+            {
+                w->ws_nhide--;
+                if (w == ws_front)
+                {
+                    BOOL was = direct;
+
+                    direct = TRUE;
+                    intin[0] = 1;
+                    vdi(SHOW_CUR, 0, 1);
+                    direct = was;
+                }
+            }
             contrl[0] = CLOSE_VWORKSTATION;
             contrl[1] = 0;
             contrl[3] = 0;
@@ -509,12 +550,14 @@ BOOL ws_vdi(WORD **pb)
     switch (ctrl[0])
     {
     case SHOW_CUR:
+        vwk_hides(ctrl[6], w, FALSE, in[0] == 0);
         if (in[0] == 0)
             w->ws_nhide = 0;
         else if (w->ws_nhide > 0)
             w->ws_nhide--;
         return hidden;
     case HIDE_CUR:
+        vwk_hides(ctrl[6], w, TRUE, FALSE);
         w->ws_nhide++;
         return hidden;
     }
@@ -1090,6 +1133,8 @@ BOOL ws_show(WSPACE *w)
 
     lay_small(w, 1);                /* before the screen changes */
     ws_front = w;
+    if (w->ws_theme != old->ws_theme)
+        lay_theme(w->ws_theme ? w->ws_theme - 1 : gl_setting[AIS_THEME]);
     spr_vscreen(VS_FRONT, &w->ws_vs);
     ws_use(w);
     if ((w->ws_vmode != old->ws_vmode) || old->ws_vs.vs_tos)
@@ -2267,6 +2312,8 @@ static WORD ws_document(WORD n, char *path, char *app)
 }
 
 
+static WORD ws_command(const char *cmd, char *buf);
+
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
 {
     WSPACE *w, *mine = ws;
@@ -2395,7 +2442,7 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
                     ws_use(mine);
                 }
             if (ret == AIS_THEME)
-                lay_theme(n & 0xff);
+                lay_theme(ws_front->ws_theme ? ws_front->ws_theme - 1 : n & 0xff);
             if (ret == AIS_LETTERS)
                 lay_letters(n & 0xff);
             if ((ret == AIS_GADGETS) || (ret == AIS_THEME) || (ret == AIS_LETTERS))
@@ -2421,9 +2468,34 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             msg[0] = MS_THEME;
             sh_tellall(msg, NULL);
         }
-        return 0x100 | gl_setting[ret];
+        /* a program asks how it shall look: as its workspace */
+        return 0x100 | (((ret == AIS_THEME) && ((n & 0xff) == 0xff)) ? ws_look() : gl_setting[ret]);
     case WSO_PICTURE:
         return 1;
+    case WSO_COMMAND:
+        return ws_command(pcmd, (char *)ptail);
+    case WSO_THEME:
+        if (n == 0xfe)
+            return 0x100 | gl_setting[AIS_THEME];
+        if ((n >= 0) && (n <= 10) && (n != ws->ws_theme))
+        {
+            before = ws_look();
+            ws->ws_theme = n;
+            if (ws_look() != before)
+            {
+                if (ws_shown())
+                    lay_theme(ws_look());
+                lay_sync();
+                wm_resized(NIL);
+                wm_borders();
+                wm_allagain();
+                mn_again();
+                bzero(msg, sizeof(msg));
+                msg[0] = MS_THEME;
+                sh_tellall(msg, NULL);
+            }
+        }
+        return 0x100 | ws->ws_theme;
     case WSO_NAME:
         w = n ? ws_nth(n) : ws;
         if (!w || !pcmd)
@@ -2512,6 +2584,110 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
 }
 
 
+#if CONF_WITH_LAYERS
+/*
+ * A window's number is unique in all workspaces with layers, so that a program can go to
+ * another one with its windows
+ */
+BOOL ws_wintaken(WORD wh)
+{
+    WSPACE *w;
+
+    if (!ws->ws_layers)
+        return FALSE;
+    for (w = &ws_first; w; w = w->ws_next)
+        if ((w != ws) && w->ws_layers && (wh < w->ws_nwin) && (w->ws_win[wh].w_flags & VF_INUSE))
+            return TRUE;
+
+    return FALSE;
+}
+
+
+/* can p go to w?  Its VDI workstation must fit, and its numbers be free there */
+static BOOL can_travel(AESPD *p, WSPACE *w)
+{
+    WSPACE *old = ws_of(p);
+    WORD i;
+
+    if (!w || (w == old) || !w->ws_layers || !old->ws_layers || w->ws_vs.vs_tos || old->ws_vs.vs_tos || p->p_home
+     || (w->ws_nplanes != old->ws_nplanes) || (w->ws_hchar != old->ws_hchar) || (w->ws_nwin != old->ws_nwin)
+     || (p->p_mintpid < 0) || (p->p_flags & (AP_FOLLOW | AP_LAUNCH)))
+        return FALSE;
+    for (i = 1; i < old->ws_nwin; i++)
+        if ((old->ws_win[i].w_flags & VF_INUSE) && (old->ws_win[i].w_owner == p) && (w->ws_win[i].w_flags & VF_INUSE))
+            return FALSE;
+
+    return TRUE;
+}
+
+
+/*
+ * The current program goes where the user has sent it (p_goto), with its windows and its
+ * menu bar.  It does that itself, at the beginning of its next call; it does not notice it,
+ * but for the redraws and maybe another look.
+ */
+void ws_travel(void)
+{
+    WSPACE *w = rlr->p_goto, *old = ws;
+    OBJECT *tree = rlr->p_mntree;
+    struct { WINDOW win; GRECT at; WORD wh; BOOL open; } *list;
+    WORD n = 0, i, k, msg[8];
+
+    if (gl_ndlg || (wind_spb.sy_owner == rlr) || ml_ocnt)      /* not now */
+        return;
+    rlr->p_goto = NULL;
+    if (!can_travel(rlr, w))
+        return;
+    for (i = 1; i < gl_nwin; i++)
+        if ((gl_win[i].w_flags & VF_INUSE) && (gl_win[i].w_owner == rlr))
+            n++;
+    list = dos_alloc_anyram((n + 1L) * sizeof(*list));
+    if (!list)
+        return;
+
+    /* the lowest first, then those that are not open */
+    n = 0;
+    for (i = gl_wtree[ROOT].ob_head; (i != NIL) && (i != ROOT); i = gl_wtree[i].ob_next)
+        if (gl_win[i].w_owner == rlr)
+            list[n++].wh = i;
+    for (i = 1; i < gl_nwin; i++)
+        if ((gl_win[i].w_flags & VF_INUSE) && (gl_win[i].w_owner == rlr))
+        {
+            for (k = 0; (k < n) && (list[k].wh != i); k++)
+                ;
+            if (k == n)
+                list[n++].wh = i;
+        }
+    for (k = 0; k < n; k++)
+    {
+        i = list[k].wh;
+        list[k].open = (gl_win[i].w_flags & (VF_ISOPEN | VF_HIDDEN)) != 0;
+        if (gl_win[i].w_flags & VF_ICON)
+            wm_uniconify(i, NULL);
+        list[k].win = gl_win[i];
+        w_getsize(WS_CURR, i, &list[k].at);
+    }
+    for (k = n - 1; k >= 0; k--)
+        wm_delete(list[k].wh);
+    if (tree)
+        mn_bar(NULL, FALSE);
+
+    rlr->p_ws = w;
+    ws_use(w);
+    w->ws_used = TRUE;
+    if (tree)
+        mn_bar(tree, TRUE);
+    for (k = 0; k < n; k++)
+        wm_arrive(list[k].wh, &list[k].win, list[k].open ? &list[k].at : NULL);
+    dos_free(list);
+    bzero(msg, sizeof(msg));
+    msg[0] = MS_THEME;                  /* that may be another one here */
+    aq_post(rlr, msg);
+    ws_ended(old);
+}
+#endif
+
+
 /* ---- commands for scripts -------------------------------------------------
  *
  * The AES has a port for STREX, AES.1, so that scripts can use and test programs
@@ -2557,7 +2733,7 @@ typedef struct
 
 
 static SPB script_spb;                  /* one command at a time */
-static char *res, *resend;              /* where the result is written */
+static char *res, *resend, *resbuf;              /* where the result is written */
 
 static void put(const char *s)
 {
@@ -2801,7 +2977,7 @@ static LONG do_menu(WORD argc, char arg[MAX_ARG][LEN_ARG])
         }
     }
     if (argc < 3)
-        return (res == resend - RES_SIZE + 1) ? RC_ERROR : RC_OK;
+        return (res == resbuf) ? RC_ERROR : RC_OK;
     if (!best)
         return RC_ERROR;
     if ((tree[bitem].ob_state & DISABLED) || (tree[btitle].ob_state & DISABLED))
@@ -3076,7 +3252,9 @@ static LONG do_workspace(WORD argc, char arg[MAX_ARG][LEN_ARG])
             put((w == ws_front) ? "A " : w->ws_vs.vs_tos ? "T " : "- ");
             put_num(w->ws_width, ' ');
             put_num(w->ws_height, ' ');
-            put_num(w->ws_vdi.ws_ncolors, '\n');
+            put_num(w->ws_vdi.ws_ncolors, ' ');
+            put_text(w->ws_name);
+            put_line();
         }
         return RC_OK;
     }
@@ -3144,8 +3322,45 @@ static LONG do_apps(void)
 }
 
 
+/*
+ * PROGRAMS: those of this workspace: our number, MiNT's, A: active, - or N: without a menu
+ * bar, how many windows, whether it can go to another workspace, its name
+ */
+static LONG do_programs(void)
+{
+    AESPD *p;
+    WORD i, k, n;
+    char name[AP_NAMELEN+1];
+
+    for (i = gl_poolfirst; i < totpds; i++)
+    {
+        p = pd_index(i);
+        if ((p->p_mintpid < 0) || (p->p_pid == 1) || (ws_of(p) != ws))
+            continue;
+        for (k = 1, n = 0; k < gl_nwin; k++)
+            if ((gl_win[k].w_flags & VF_INUSE) && (gl_win[k].w_owner == p))
+                n++;
+        memcpy(name, p->p_name, AP_NAMELEN);
+        name[AP_NAMELEN] = '\0';
+        put_num(p->p_pid, ' ');
+        put_num(p->p_mintpid, ' ');
+        put((p == gl_mnppd) ? "A " : p->p_mntree ? "- " : "N ");
+        put_num(n, ' ');
+#if CONF_WITH_LAYERS
+        put((ws->ws_layers && !(p->p_flags & (AP_FOLLOW | AP_LAUNCH)) && !p->p_home) ? "1 " : "0 ");
+#else
+        put("0 ");
+#endif
+        put_text(name);
+        put_line();
+    }
+
+    return RC_OK;
+}
+
+
 /* APP id or name: make it the active one, as in the Desk menu */
-static LONG do_app(const char *what)
+static LONG do_app(const char *what, const char *to)
 {
     AESPD *p = NULL;
     WORD i;
@@ -3160,6 +3375,20 @@ static LONG do_app(const char *what)
     }
     if (i == totpds)
         return RC_ERROR;
+
+#if CONF_WITH_LAYERS
+    if (to)                             /* it goes to that workspace */
+    {
+        WORD msg[8];
+
+        if (!can_travel(p, ws_nth(number(to))))
+            return RC_WARN;
+        p->p_goto = ws_nth(number(to));
+        bzero(msg, sizeof(msg));        /* it may be waiting: it does it itself */
+        msg[0] = MS_THEME;
+        return aq_post(p, msg) ? RC_OK : RC_WARN;
+    }
+#endif
 
     return to_front(p);
 }
@@ -3417,7 +3646,35 @@ static LONG do_start(const char *cmd, WORD argc, char arg[MAX_ARG][LEN_ARG])
 #endif
 
 
-static LONG command(const char *cmd)
+/* the call WSO_COMMAND: the same without a port, for one program after the other */
+static LONG command(const char *cmd);
+
+static WORD ws_command(const char *cmd, char *buf)
+{
+    LONG size, rc;
+
+    if (!cmd || !buf)
+        return 0;
+    size = *(LONG *)buf;
+    if (size < 16)
+        return 0;
+    if (!tak_flag(&script_spb))
+        ev_block(MU_MUTEX, (LONG)&script_spb);
+    res = resbuf = buf;
+    resend = buf + size - 1;
+    *resend = '\0';
+    *res = '\0';
+    script_home = ws;
+    rc = command(cmd);
+    if ((res > buf) && (res[-1] == '\n'))
+        *--res = '\0';
+    unsync(&script_spb);
+
+    return 0x100 | (WORD)rc;
+}
+
+
+static LONG run_command(const char *cmd)
 {
     char arg[MAX_ARG][LEN_ARG];
     WORD argc = split(cmd, arg);
@@ -3466,6 +3723,18 @@ static LONG command(const char *cmd)
     }
     if (is(arg[0], "SETTING"))
         return do_setting(argc, arg);
+    if (is(arg[0], "LOOK"))                 /* the theme of this workspace; "-": the one of all */
+    {
+        WORD was = ws_write(WSO_THEME, 0xff, NULL, NULL) & 0xff;
+
+        if (was)
+            put_num(was - 1, '\0');
+        else
+            put("-");
+        if (argc > 1)
+            ws_write(WSO_THEME, (arg[1][0] == '-') ? 0 : number(arg[1]) + 1, NULL, NULL);
+        return RC_OK;
+    }
     if (is(arg[0], "BAR"))
         return do_bar();
     if (is(arg[0], "CAPTION"))              /* corner title|line|line...; nothing: it goes */
@@ -3493,8 +3762,10 @@ static LONG command(const char *cmd)
 #endif
     if (is(arg[0], "APPS"))
         return do_apps();
-    if (is(arg[0], "APP") && (argc > 1))
-        return do_app(arg[1]);
+    if (is(arg[0], "APP") && (argc > 1))        /* APP id GOTO n: it goes there with its windows */
+        return do_app(arg[1], ((argc > 3) && is(arg[2], "GOTO")) ? arg[3] : NULL);
+    if (is(arg[0], "PROGRAMS"))
+        return do_programs();
     if (is(arg[0], "TYPE") || is(arg[0], "KEY"))
         return do_keys(cmd, argc, arg);
     if (is(arg[0], "CLICK") && (argc > 2))
@@ -3504,6 +3775,34 @@ static LONG command(const char *cmd)
     }
 
     return RC_FATAL;
+}
+
+
+/* IN n command: for workspace n.  Not from within run_command(): our stacks are small */
+static LONG command(const char *cmd)
+{
+    WSPACE *w, *mine = rlr->p_ws, *now = ws;
+    LONG ret;
+    WORD n;
+
+    while (*cmd == ' ')
+        cmd++;
+    if (((cmd[0] | 0x20) != 'i') || ((cmd[1] | 0x20) != 'n') || (cmd[2] != ' '))
+        return run_command(cmd);
+    for (cmd += 2; *cmd == ' '; cmd++)
+        ;
+    for (n = 0; (*cmd >= '0') && (*cmd <= '9'); cmd++)
+        n = n * 10 + (*cmd - '0');
+    w = ws_nth(n);
+    if (!w)
+        return RC_ERROR;
+    rlr->p_ws = w;
+    ws_use(w);
+    ret = run_command(cmd);
+    rlr->p_ws = mine;
+    ws_use(now);
+
+    return ret;
 }
 
 
@@ -3555,7 +3854,7 @@ BOOL ws_script(AESPD *p, WORD *msg)
         m->rc = RC_FATAL;
     else
     {
-        res = buf;
+        res = resbuf = buf;
         resend = buf + RES_SIZE - 1;
         *resend = '\0';
         *res = '\0';

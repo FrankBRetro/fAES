@@ -542,6 +542,10 @@ static void xif(AESPB *pcrys_blk)
     if (AIN_LEN)
         copy_longs(addr_in, (const LONG *)pcrys_blk->addrin, min(AIN_LEN,AI_SIZE));
 
+#if CONF_WITH_LAYERS
+    if (rlr->p_goto)
+        ws_travel();
+#endif
     RET_CODE = crysbind(OP_CODE, (AESGLOBAL *)pcrys_blk->global, control, int_in, int_out,
                                 addr_in);
 
