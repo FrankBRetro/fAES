@@ -53,6 +53,7 @@
 #include "desksupp.h"
 #include "deskins.h"
 #include "deskinf.h"
+#include "deskwall.h"
 #include "deskdir.h"
 #include "deskrsrc.h"
 #include "deskfun.h"
@@ -384,6 +385,7 @@ static BOOL multitasking(void)
  *  need a dialog.
  */
 #define MS_WORKSPACE 0x5753             /* word 3: 0: open, 1: close */
+#define MS_PICTURE   0x5760             /* there is another picture behind this one: WSO_WALL */
 #define MS_COLOURS   0x5755             /* the user has other colours now */
 #define MS_CHANGED   0x5754             /* from another desktop: words 3, 4: fun_pathsum() */
 
@@ -1930,6 +1932,12 @@ WORD hndl_msg(void)
         if (app_newcolours())
             do_wredraw(DESKWH, &G.g_desk);
         break;
+#if CONF_WITH_WALLPAPER
+    case MS_PICTURE:
+        wall_background();
+        do_wredraw(DESKWH, &G.g_desk);
+        break;
+#endif
     case SH_WDRAW:                      /* a program has changed something on a drive */
         fun_rebld_drive(G.g_rmsg[3]);
         break;

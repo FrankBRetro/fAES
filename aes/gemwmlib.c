@@ -1786,7 +1786,7 @@ UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85, 1, 0, 100, 1, 1, 1, 0, CONF_
  * about it, often rounded to a line of text, is only kept for when he lets go: else it
  * would tremble.
  */
-static WORD held_wh = NIL, held_field, held_value;
+static WORD held_wh, held_field, held_value;
 
 /* where it is, 0 to 1000; -1: he has let go */
 void wm_hold(WORD wh, BOOL isvert, WORD value)
@@ -2299,6 +2299,8 @@ void wm_init(void)
     ORECT   *po;
     OBJECT  *tree;
     AESPD   *ppd;
+
+    held_wh = NIL;
 
     /* init default owner to be current process */
     ppd = rlr;

@@ -22,6 +22,8 @@
 #include "aesdefs.h"
 #include "aesvars.h"
 #include "gemlib.h"
+#include "gempd.h"
+#include "geminit.h"
 #include "gemws.h"
 #include "gemwmlib.h"
 #include "gemmint.h"
@@ -137,7 +139,7 @@ void lay_sync(void)
         p[14] = (wh == gl_wtop) ? gl_win[wh].w_tab[1] : 0;
         p[15] = p[14] ? gl_win[wh].w_tab[2] : 0;
         p[16] = wm_gadgets(wh, &p[17]) | ((wh == gl_wtop) ? 0x100 : 0)
-              | ((gl_win[wh].w_tab[0] & 4) ? 0x200 : 0);
+              | ((gl_win[wh].w_tab[0] & 4) ? 0x200 : 0) | ((gl_win[wh].w_tab[0] & 16) ? 0x400 : 0);
         p += ENTRY - 2;
     }
     for (i = 0; i < gl_ndlg; i++)
@@ -346,6 +348,8 @@ LONG lay_behind(void)
  * Workspace w is shown in a window on top of another one.  front: it is the one that
  * is shown now (1) or not (0); -1: it goes; 2: in the window or as large as the
  * picture, the other way than now; 3: TRUE if it is that large;
+ * 6: it fills the picture and stays there, while the other one is shown next: of that one only
+ * the windows which are for all workspaces are seen; 7: the number of the one like that, or 0;
  * 5: its menu bar is dragged; 4: the gadget for it is in the menu bar
  */
 LONG lay_font(void);
@@ -361,7 +365,7 @@ __asm__(
     "       rts\n"
 );
 
-BOOL lay_small(WSPACE *w, WORD front)
+WORD lay_small(WSPACE *w, WORD front)
 {
     WSPACE *b;
 
@@ -370,13 +374,20 @@ BOOL lay_small(WSPACE *w, WORD front)
     b = ws_nth(w->ws_small);
     if (!b || (front < 0))
     {
-        lay_nf(feature + MV_SMALL, (LONG)w->ws_num, 0L, -1L, 0L, 0L, 0L, 0L, 0L, 0L);
+        lay_nf(feature + MV_SMALL, (LONG)w->ws_num, 0L, -1L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
         return FALSE;
     }
 
-    return lay_nf(feature + MV_SMALL, (LONG)w->ws_num, (LONG)(w->ws_small | (w->ws_vs.vs_tos ? 0x100 : 0) | (w->ws_full ? 0x200 : 0)),
+    return (WORD)lay_nf(feature + MV_SMALL, (LONG)w->ws_num, (LONG)(w->ws_small | (w->ws_vs.vs_tos ? 0x100 : 0) | (w->ws_full ? 0x200 : 0)),
                   (LONG)front, b->ws_vs.vs_base, MAKE_ULONG(b->ws_width, b->ws_height), (LONG)b->ws_nplanes,
-                  w->ws_name, w->ws_nplanes >= 16 ? w->ws_vs.vs_base : 0L, lay_font()) != 0;
+                  w->ws_name, w->ws_nplanes >= 16 ? w->ws_vs.vs_base : 0L, lay_font(),
+                  w->ws_vs.vs_base, MAKE_ULONG(w->ws_width, w->ws_height), (LONG)w->ws_nplanes);
+}
+
+/* the number of the one that is seen below what is for all workspaces, or 0 */
+WORD lay_staged(void)
+{
+    return there() ? (WORD)lay_nf(feature + MV_SMALL, 0L, 0L, 7L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L) : 0;
 }
 
 /* ---- all windows, or all workspaces, side by side ---- */
@@ -392,29 +403,59 @@ typedef struct
 } TILE;
 
 #define TILES   200
+#define LABEL   96
 
+/* its number or name, and the programs in it */
 static TILE *spread_ws(TILE *t, TILE *end, WSPACE *w)
 {
-    static char name[9][14] = { "Workspace 1" };
+    static char name[9][LABEL];
+    AESPD *p;
+    char *d;
+    WORD i, k, n = 0;
 
     if ((t == end) || (w->ws_num > 9))
         return t;
-    strcpy(name[w->ws_num - 1], "Workspace 1");
-    name[w->ws_num - 1][10] = '0' + w->ws_num;
+    d = name[w->ws_num - 1];
+    if (w->ws_name[0])
+        strlcpy(d, w->ws_name, LABEL);
+    else
+    {
+        strcpy(d, "Workspace 1");
+        d[10] = '0' + w->ws_num;
+    }
+    for (i = 0; i < totpds; i++)
+    {
+        p = pd_index(i);
+        if (((i >= gl_poolfirst) && (p->p_mintpid < 0)) || (p->p_pid <= 1) || (ws_of(p) != w)
+         || (p->p_flags & (AP_FOLLOW | AP_LAUNCH | AP_ACC)) || (p == ws_desktop(w)) || !p->p_mntree)
+            continue;
+        k = strlen(d);
+        if (k + 12 > LABEL)
+            break;
+        strcpy(d + k, n++ ? ", " : ": ");
+        k += 2;
+        memcpy(d + k, p->p_name, AP_NAMELEN);
+        for (k += AP_NAMELEN; d[k-1] == ' '; k--)
+            ;
+        d[k] = '\0';
+    }
     bzero(t, sizeof(TILE));
     t->number = w->ws_num;
     t->id = -1;
     t->base = w->ws_vs.vs_base;
     t->size = MAKE_ULONG(w->ws_width, w->ws_height);
     t->planes = w->ws_nplanes;
-    t->name = w->ws_name[0] ? w->ws_name : name[w->ws_num - 1];
+    t->name = d;
 
     return t + 1;
 }
 
 
-/* 'only': the windows of this program, or NULL; returns FALSE if nothing was chosen */
-BOOL lay_spread(BOOL spaces, AESPD *only, WSPACE **pw, AESPD **owner, WORD *window)
+/*
+ * 'only': the windows of this program, or NULL; returns FALSE if nothing was chosen.
+ * icon: not all of the display, but a panel that comes out of there
+ */
+BOOL lay_spread(BOOL spaces, AESPD *only, const GRECT *icon, WSPACE **pw, AESPD **owner, WORD *window)
 {
     static TILE list[TILES];
     TILE *t = list, *end = list + TILES;
@@ -439,7 +480,8 @@ BOOL lay_spread(BOOL spaces, AESPD *only, WSPACE **pw, AESPD **owner, WORD *wind
         ws_use(w);
         for (wh = ws->ws_tree[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = ws->ws_tree[wh].ob_next)
         {
-            if ((gl_win[wh].w_flags & VF_HIDDEN) || (only && (gl_win[wh].w_owner != only)) || (t == end))
+            if ((gl_win[wh].w_flags & VF_HIDDEN) || (only && (gl_win[wh].w_owner != only)) || (t == end)
+             || (gl_win[wh].w_tab[0] & 8))     /* a dock, a helper */
                 continue;
             w_getsize(WS_TRUE, wh, &r);
             if (!r.g_w || !r.g_h)
@@ -453,7 +495,8 @@ BOOL lay_spread(BOOL spaces, AESPD *only, WSPACE **pw, AESPD **owner, WORD *wind
         }
         ws_use(mine);
     }
-    if ((t == list) || !lay_nf(feature + MV_SPREAD, 1L, list, (LONG)(t - list), lay_font()))
+    if ((t == list) || !lay_nf(feature + MV_SPREAD, 1L, list, (LONG)(t - list), lay_font(),
+                                icon ? (LONG)icon->g_x : 0L, icon ? (LONG)icon->g_y : 0L, icon ? (LONG)icon->g_w : 0L, icon ? (LONG)icon->g_h : 0L))
         return FALSE;
     do
     {

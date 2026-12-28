@@ -543,7 +543,9 @@ static void xif(AESPB *pcrys_blk)
         copy_longs(addr_in, (const LONG *)pcrys_blk->addrin, min(AIN_LEN,AI_SIZE));
 
 #if CONF_WITH_LAYERS
-    if (rlr->p_goto)
+    /* only where it waits for events: elsewhere it may be in the middle of drawing,
+     * with the address of the old screen in its hand */
+    if (rlr->p_goto && (OP_CODE >= 20) && (OP_CODE <= 25))
         ws_travel();
 #endif
     RET_CODE = crysbind(OP_CODE, (AESGLOBAL *)pcrys_blk->global, control, int_in, int_out,

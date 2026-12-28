@@ -841,7 +841,7 @@ void ws_chosen(WSPICK *pick)
 
             if (ws->ws_small)       /* the picture is that of the large one */
                 ws_show(ws_nth(ws->ws_small));
-            if (!lay_spread(pick->op == WSM_ALLWS, (pick->op == WSM_ITSWIN) ? pick->app : NULL, &w, &p, &window))
+            if (!lay_spread(pick->op == WSM_ALLWS, (pick->op == WSM_ITSWIN) ? pick->app : NULL, NULL, &w, &p, &window))
                 ws_show(back);
             else if (p)
                 go_there(p, window);
@@ -888,12 +888,28 @@ void ws_chosen(WSPICK *pick)
         p = ws_launcher();
         if (p)
         {
+            BOOL over = FALSE;
+
+#if CONF_WITH_LAYERS
+            /* its dock comes over an ST's screen, which stays there meanwhile */
+            w = ws;
+            if ((pick->op == WSM_LAUNCH) && ws_stage(w))
+            {
+                over = TRUE;
+                ws_use(ws_front);
+            }
+#endif
             bzero(msg, sizeof(msg));
             msg[0] = (pick->op == WSM_NEW) ? MS_WORKSPACE : AC_OPEN;
             msg[1] = rlr->p_pid;
             msg[5] = ws->ws_num;
             msg[6] = ws_desktop(ws) != NULL;
+            if (over)
+                msg[7] = 2;
             aq_post(p, msg);
+#if CONF_WITH_LAYERS
+            ws_use(w);
+#endif
             break;
         }
         if (pick->op == WSM_LAUNCH)

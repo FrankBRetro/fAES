@@ -128,6 +128,10 @@ static BOOL direct;                 /* ws_vdi(): this call is ws_show()'s */
  * workspace is closed.
  */
 static EVB *mgr_evb[MAX_WS];
+#define LEN_WALL        64
+#if CONF_WITH_LAYERS
+static char ws_wall[MAX_WS][LEN_WALL];          /* WSO_WALL */
+#endif
 
 /*
  * Who sends a message.  The gadget and the keys for another workspace are looked at in
@@ -2312,6 +2316,23 @@ static WORD ws_document(WORD n, char *path, char *app)
 }
 
 
+#if CONF_WITH_LAYERS
+/*
+ * A workspace with an ST's screen: the one that it lies on is shown, but of that one sees only
+ * the windows that are for all workspaces, like the launcher's dock.  A click beside them goes back
+ */
+BOOL ws_stage(WSPACE *w)
+{
+    WSPACE *b = w->ws_small ? ws_nth(w->ws_small) : NULL;
+
+    if (!b || (w != ws_front) || !b->ws_layers || !lay_small(w, 6))
+        return FALSE;
+
+    return ws_show(b);
+}
+#endif
+
+
 static WORD ws_command(const char *cmd, char *buf);
 
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
@@ -2496,6 +2517,45 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             }
         }
         return 0x100 | ws->ws_theme;
+#if CONF_WITH_LAYERS
+    case WSO_STAGE:
+        w = ws->ws_layers ? ws_nth(lay_staged()) : NULL;
+        if (!w)
+            return 0;
+        if (n)
+            ws_show(w);
+        return w->ws_num;
+    case WSO_VIEW:
+        {
+            WSPACE *to = NULL;
+            AESPD *p;
+
+            if (!pcmd || !ws->ws_layers || !lay_spread(TRUE, NULL, (const GRECT *)pcmd, &to, &p, &ret) || !to)
+                return 0;
+            ws_show(to);
+            return to->ws_num;
+        }
+    case WSO_WALL:                      /* also for one that is not open yet */
+        ret = (n & 0xff) ? (n & 0xff) : ws->ws_num;
+        if (!pcmd || (ret > MAX_WS))
+            return 0;
+        if (!(n & 0x100))
+            strcpy((char *)pcmd, ws_wall[ret-1]);
+        else if (strcmp(ws_wall[ret-1], pcmd))
+        {
+            strlcpy(ws_wall[ret-1], pcmd, LEN_WALL);
+            bzero(msg, sizeof(msg));
+            msg[0] = MS_PICTURE;
+            msg[1] = from_whom();
+            msg[5] = ret;
+            w = ws_nth(ret);
+            if (w && ws_desktop(w))
+                aq_post(ws_desktop(w), msg);
+            if (ws_launcher())
+                aq_post(ws_launcher(), msg);
+        }
+        return 0x100 | ret;
+#endif
     case WSO_NAME:
         w = n ? ws_nth(n) : ws;
         if (!w || !pcmd)
@@ -3330,6 +3390,7 @@ static LONG do_programs(void)
 {
     AESPD *p;
     WORD i, k, n;
+    BOOL floats;
     char name[AP_NAMELEN+1];
 
     for (i = gl_poolfirst; i < totpds; i++)
@@ -3337,9 +3398,13 @@ static LONG do_programs(void)
         p = pd_index(i);
         if ((p->p_mintpid < 0) || (p->p_pid == 1) || (ws_of(p) != ws))
             continue;
-        for (k = 1, n = 0; k < gl_nwin; k++)
+        for (k = 1, n = floats = 0; k < gl_nwin; k++)
             if ((gl_win[k].w_flags & VF_INUSE) && (gl_win[k].w_owner == p))
+            {
                 n++;
+                if (gl_win[k].w_tab[0] & 8)
+                    floats = TRUE;      /* a dock, a helper: it belongs where it is */
+            }
         memcpy(name, p->p_name, AP_NAMELEN);
         name[AP_NAMELEN] = '\0';
         put_num(p->p_pid, ' ');
@@ -3347,7 +3412,7 @@ static LONG do_programs(void)
         put((p == gl_mnppd) ? "A " : p->p_mntree ? "- " : "N ");
         put_num(n, ' ');
 #if CONF_WITH_LAYERS
-        put((ws->ws_layers && !(p->p_flags & (AP_FOLLOW | AP_LAUNCH)) && !p->p_home) ? "1 " : "0 ");
+        put((ws->ws_layers && !floats && !(p->p_flags & (AP_FOLLOW | AP_LAUNCH)) && !p->p_home) ? "1 " : "0 ");
 #else
         put("0 ");
 #endif
@@ -3368,7 +3433,7 @@ static LONG do_app(const char *what, const char *to)
     for (i = 0; i < totpds; i++)
     {
         p = pd_index(i);
-        if (((i >= gl_poolfirst) && (p->p_mintpid < 0)) || (p->p_pid == 1) || (ws_of(p) != ws))
+        if (((i >= gl_poolfirst) && (p->p_mintpid < 0)) || (p->p_pid == 1) || (!to && (ws_of(p) != ws)))
             continue;
         if ((number(what) == p->p_pid) || is_app(p, what))
             break;
@@ -3469,7 +3534,22 @@ static void robot_to(WORD x, WORD y, LONG ms)
  * MOUSE x y [ms]           it glides there
  * BUTTON DOWN|UP [RIGHT]
  * TAP [times [RIGHT]]      a click where it is
+ * HOLD scan ms [scan]      a key, or two, that stay down so long; the scan codes are hexadecimal
  */
+static WORD scan_of(const char *s)
+{
+    WORD n = 0, c;
+
+    for ( ; *s; s++)
+    {
+        c = toupper(*s);
+        n = (n << 4) | ((c >= 'A') ? (c - 'A' + 10) & 15 : c & 15);
+    }
+
+    return n;
+}
+
+
 static LONG do_robot(WORD argc, char arg[MAX_ARG][LEN_ARG])
 {
     WORD n;
@@ -3482,6 +3562,12 @@ static LONG do_robot(WORD argc, char arg[MAX_ARG][LEN_ARG])
         if (argc < 3)
             return RC_ERROR;
         robot_to(number(arg[1]), number(arg[2]), (argc > 3) ? number(arg[3]) : 400);
+    }
+    else if (is(arg[0], "HOLD"))
+    {
+        if (argc < 3)
+            return RC_ERROR;
+        lay_robot(4, scan_of(arg[1]), (argc > 3) ? scan_of(arg[3]) : 0L, number(arg[2]));
     }
     else if (is(arg[0], "BUTTON"))
     {
@@ -3704,8 +3790,17 @@ static LONG run_command(const char *cmd)
         }
         return RC_ERROR;
     }
-    if (is(arg[0], "MOUSE") || is(arg[0], "BUTTON") || is(arg[0], "TAP"))
+    if (is(arg[0], "MOUSE") || is(arg[0], "BUTTON") || is(arg[0], "TAP") || is(arg[0], "HOLD"))
         return do_robot(argc, arg);
+    if (is(arg[0], "DOCK"))        /* as "Programs..." in the menu at the right */
+    {
+        WSPICK pick;
+
+        bzero(&pick, sizeof(pick));
+        pick.op = WSM_LAUNCH;
+        ws_chosen(&pick);
+        return RC_OK;
+    }
     if (is(arg[0], "EXPOSE"))
         return do_expose(argc, arg);
     if (is(arg[0], "HIDE") && (argc > 1))       /* as the menu at the right does */
@@ -3735,6 +3830,27 @@ static LONG run_command(const char *cmd)
             ws_write(WSO_THEME, (arg[1][0] == '-') ? 0 : number(arg[1]) + 1, NULL, NULL);
         return RC_OK;
     }
+#if CONF_WITH_LAYERS
+    if (is(arg[0], "PICTURE"))              /* behind this workspace; "-": the usual one */
+    {
+        char name[LEN_WALL], *d;
+
+        ws_write(WSO_WALL, 0, name, NULL);
+        put(name[0] ? name : "-");
+        if (argc > 1)
+        {
+            while (*cmd == ' ')
+                cmd++;
+            for (cmd += 7; *cmd == ' '; cmd++)
+                ;
+            strlcpy(name, (*cmd == '-') ? "" : cmd, LEN_WALL);
+            for (d = name + strlen(name); (d > name) && (d[-1] <= ' '); )
+                *--d = '\0';
+            ws_write(WSO_WALL, 0x100, name, NULL);
+        }
+        return RC_OK;
+    }
+#endif
     if (is(arg[0], "BAR"))
         return do_bar();
     if (is(arg[0], "CAPTION"))              /* corner title|line|line...; nothing: it goes */

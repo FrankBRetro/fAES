@@ -605,6 +605,7 @@ typedef struct mform
  * the user wants it.  + 4: the window may cover the menu bar, as a menu does.  + 8 (before
  * it is opened): it stays above the others and is never the active one; a click sends its
  * program WM_TOPPED all the same, which then has nothing to do.
+ * + 16: it is seen on top of every workspace, also of those with an ST's screen.
  * Word 2: 0x01RR, word 3: 0xGGBB: its colour while the window is the active one; word 2
  * is 0: as in the control panel.  wind_set() returns 0 if it has no effect now.
  */
@@ -786,6 +787,13 @@ typedef struct mform
 #define WSO_COMMAND 20      /* what the port AES.1 can do, without STREX: "program" is the command, */
                             /* the other string a buffer, whose size is in its first long. */
                             /* Returns 0x100 | the return code: 0, 5, 10, 20 */
+#define WSO_WALL    21      /* the name of the picture behind workspace n (0: the caller's), up to 63 */
+                            /* letters, is copied to "program"; n | 0x100: this is another one, "": */
+                            /* as the user wants it for the first.  Returns 0x100 | the number */
+#define WSO_STAGE   22      /* n = 0: the number of a workspace with an ST's screen that one sees below the */
+                            /* windows of ours which are for all (WF_TAB + 16), or 0.  1: it has the mouse again */
+#define WSO_VIEW    23      /* a small panel with all workspaces, live, comes out of the GRECT "program": one */
+                            /* is chosen and shown.  Returns its number, 0: none */
 #define WSO_OTHER   0x8000                  /* ... for WSO_OPEN: not as AIS_LAYERS says */
 #define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */

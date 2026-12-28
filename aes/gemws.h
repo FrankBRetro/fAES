@@ -328,6 +328,8 @@ AESPD *ws_launcher(void);       /* or NULL */
                                 /* word 6: 1: it has a desktop */
 #define MS_LEAVE     0x575c     /* to the launcher: word 5: this workspace is being closed */
 #define MS_RECENT    0x575d     /* to the launcher: another document, see WSO_DOCUMENT */
+BOOL ws_stage(WSPACE *w);           /* it stays to be seen below what is for all workspaces: WSO_STAGE */
+#define MS_PICTURE   0x5760     /* to a desktop and the launcher: word 5: this one has another picture: WSO_WALL */
 #define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
 BOOL ws_newcolours(void);
 void ws_ended(WSPACE *w);
@@ -336,10 +338,11 @@ WORD ws_exec(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *p
 #if CONF_WITH_LAYERS
 void ws_travel(void);
 BOOL ws_wintaken(WORD wh);
-#else
-# define ws_wintaken(wh)    FALSE
 #endif
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail);
+#endif
+#if !CONF_WITH_LAYERS
+# define ws_wintaken(wh)    FALSE
 #endif
 
 #endif /* GEMWS_H */

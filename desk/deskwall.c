@@ -48,12 +48,17 @@ enum { NONE_AT_ALL, ANY, THIS_ONE };
 
 #define LEN_NAME    64
 
+/* These are for workspace 1.  The AES keeps the names of the others: WSO_WALL; as long as the
+ * user has not chosen one there, the Mac takes another picture for each, so that one sees
+ * where one is
+ */
 static WORD kind = THIS_ONE;            /* what the user wants; at first the picture of this release */
 static WORD how = FILL;
 static char wanted[LEN_NAME] = "Tyndrum";
 static WORD solid = 70;                 /* our windows, in per cent */
 
 static FDB wall;                        /* fd_addr NULL: there is none */
+static LONG is_want;                    /* what we have asked for */
 static WORD is_kind, is_how;            /* what is in it */
 static LONG is_n;                       /* 1 + number */
 
@@ -114,26 +119,44 @@ static LONG find(const char *name)
 }
 
 
+/* our workspace; and the name of its picture, if it has one of its own */
+static WORD own(char *name)
+{
+    WORD n;
+
+    name[0] = '\0';
+    n = shel_write(SHW_WORKSPACE, WSO_WALL, 0, name, NULL);
+
+    return (n & 0x100) ? n & 0xff : 1;
+}
+
+
 /* get it, if it is not there yet */
 static void load(BOOL another)
 {
-    LONG n = -1;
+    LONG n = -1, want;
+    char name[LEN_NAME];
+    WORD here = own(name), layout = how;
 
-    if ((kind == NONE_AT_ALL) || !wall_can())
+    if (((kind == NONE_AT_ALL) && !name[0]) || !wall_can())
     {
         if (wall.fd_addr)
             dos_free(wall.fd_addr);
         wall.fd_addr = NULL;
         return;
     }
-    if (kind == THIS_ONE)
+    if (name[0])
+        n = find(name);
+    if (n >= 0)
+        here = 1;                       /* this one, and not another */
+    else if (kind == THIS_ONE)
     {
         n = find(wanted);
         if (n < 0)                      /* it is gone: any other */
             another = !wall.fd_addr;
     }
     if (wall.fd_addr && !another && (is_kind == kind) && (is_how == how)
-     && ((kind == ANY) || (is_n == n + 1)))
+     && (((kind == ANY) && (n < 0)) || (is_want == (((LONG)here << 16) | (n + 1)))))
         return;
 
     if (!wall.fd_addr)
@@ -150,8 +173,12 @@ static void load(BOOL another)
     /* only how it is laid out has changed: the same one again */
     if ((kind == ANY) && !another && is_n)
         n = is_n - 1;
+    if (here > 1)
+        layout |= here << 8;
+    want = ((LONG)here << 16) | (n + 1);
     is_n = wall_nf(feature + MV_WALL, n, wall.fd_addr, (LONG)wall.fd_wdwidth * 16, (LONG)gl_height,
-                   (LONG)gl_nplanes, (LONG)how);
+                   (LONG)gl_nplanes, (LONG)layout);
+    is_want = want;
     is_kind = kind;
     is_how = how;
     if (!is_n)
@@ -193,9 +220,18 @@ void wall_glass(WORD handle)
 
 char *wall_read(char *pcurr)
 {
-    WORD i, k, h;
+    WORD i, k, h, number;
+    char other[LEN_NAME], *to = wanted;
 
     pcurr = scan_2(pcurr, &k);
+    number = k >> 4;
+    if (number > 1)                     /* the name for another workspace, and nothing else */
+    {
+        pcurr = scan_2(pcurr, &h);
+        pcurr = scan_2(pcurr, &h);
+        to = other;
+        goto read_name;
+    }
     pcurr = scan_2(pcurr, &h);
     pcurr = scan_2(pcurr, &solid);
     if ((solid < 10) || (solid > 100))
@@ -203,12 +239,21 @@ char *wall_read(char *pcurr)
     tell_solid();
     kind = ((k >= NONE_AT_ALL) && (k <= THIS_ONE)) ? k : ANY;
     how = ((h == TILE) || (h == FIT_WIDTH)) ? h : FILL;
+read_name:
     while (*pcurr == ' ')
         pcurr++;
     for (i = 0; *pcurr && (*pcurr != '@') && (*pcurr != '\r') && (*pcurr != '\n'); pcurr++)
         if (i < LEN_NAME - 1)
-            wanted[i++] = *pcurr;
-    wanted[i] = '\0';
+            to[i++] = *pcurr;
+    to[i] = '\0';
+    if (number > 1)
+    {
+        char name[LEN_NAME];
+
+        /* the first desktop reads it for all; later ones do not undo what has been chosen since */
+        if (shel_write(SHW_WORKSPACE, WSO_WALL, number, name, NULL) && !name[0])
+            shel_write(SHW_WORKSPACE, WSO_WALL, 0x100 | number, other, NULL);
+    }
 
     return pcurr;
 }
@@ -216,7 +261,18 @@ char *wall_read(char *pcurr)
 
 char *wall_write(char *pcurr)
 {
-    return pcurr + sprintf(pcurr, "#J %02X %02X %02X %s@\r\n", kind, how, solid, wanted);
+    char name[LEN_NAME];
+    WORD i;
+
+    pcurr += sprintf(pcurr, "#J %02X %02X %02X %s@\r\n", kind, how, solid, wanted);
+    for (i = 2; i <= 9; i++)
+    {
+        name[0] = '\0';
+        if (shel_write(SHW_WORKSPACE, WSO_WALL, i, name, NULL) && name[0])
+            pcurr += sprintf(pcurr, "#J %02X %02X %02X %s@\r\n", (i << 4) | THIS_ONE, how, solid, name);
+    }
+
+    return pcurr;
 }
 
 
@@ -280,10 +336,12 @@ WORD wall_dialog(void)
     OBJECT tree[WD_OBJECTS];
     FDB small;
     LONG count, chosen, top = 0;
-    WORD i, obj, ret = FALSE;
+    WORD i, obj, ret = FALSE, here;
+    char name[LEN_NAME];
 
+    here = own(name);
     count = wall_nf(feature + MV_WALLS);
-    chosen = wanted[0] ? find(wanted) : -1;
+    chosen = name[0] ? find(name) : (wanted[0] && (here == 1)) ? find(wanted) : -1;
     if ((chosen < 0) && is_n && (is_n <= count))
         chosen = is_n - 1;              /* the one that is there now */
     if (chosen >= 0)
@@ -367,8 +425,20 @@ WORD wall_dialog(void)
         return WALL_COLOURS;
     if (obj == WD_OK)
     {
-        kind = (tree[WD_ANY].ob_state & SELECTED) ? ANY
+        if ((here > 1) && (tree[WD_THIS].ob_state & SELECTED) && (chosen >= 0))
+        {
+            /* only behind this workspace */
+            wall_nf(feature + MV_WALLNAME, chosen, name, (LONG)LEN_NAME);
+            shel_write(SHW_WORKSPACE, WSO_WALL, 0x100, name, NULL);
+            chosen = -1;
+        }
+        else
+        {
+            if (name[0])
+                shel_write(SHW_WORKSPACE, WSO_WALL, 0x100, "", NULL);
+            kind = (tree[WD_ANY].ob_state & SELECTED) ? ANY
             : ((tree[WD_THIS].ob_state & SELECTED) && (chosen >= 0)) ? THIS_ONE : NONE_AT_ALL;
+        }
         for (i = 0; i < SOLIDS; i++)
             if (tree[WD_WINDOW + i].ob_state & SELECTED)
             {

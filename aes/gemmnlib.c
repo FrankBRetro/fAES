@@ -96,7 +96,7 @@ static WORD     acc_display[NUM_ACCS];
 #define MANY_APPS   200                     /* more lines than any screen has */
 #define SPACES      9                       /* the other workspaces: a line and a name for each */
 static OBJECT   few_tree[3+MAX_APPS+NUM_ACCS+2*SPACES];
-static OBJECT   *desk_tree = few_tree;
+static OBJECT   *desk_tree;                 /* these have their values from mn_init(): in a ROM nothing can be written */
 #else
 # define APP_SLOTS  (NUM_ACCS-D.g_accreg)
 #endif
@@ -107,9 +107,9 @@ static OBJECT   *desk_tree = few_tree;
 #endif
 static AESPD    *few_app[MAX_APPS+SPACES];
 static char     few_text[MAX_APPS+SPACES][DESK_TITLELEN];
-static AESPD    **desk_app = few_app;
-static char     (*desk_text)[DESK_TITLELEN] = few_text;
-static WORD     desk_room = MAX_APPS;
+static AESPD    **desk_app;
+static char     (*desk_text)[DESK_TITLELEN];
+static WORD     desk_room;
 static WORD     desk_napps;                 /* those of this workspace; after them the others */
 static WORD     desk_nall;
 static WORD     desk_nshown;                /* of the first ones: so many have room */
@@ -2347,6 +2347,13 @@ WORD mn_register(WORD pid, char *pstr)
 void mn_init(void)
 {
     WORD i;
+
+#if CONF_WITH_MENU_EXTENSION
+    desk_tree = few_tree;
+#endif
+    desk_app = few_app;
+    desk_text = few_text;
+    desk_room = MAX_APPS;
 
     for (i = 0; i < NUM_ACCS; i++)
     {

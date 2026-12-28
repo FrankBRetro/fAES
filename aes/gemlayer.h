@@ -43,8 +43,9 @@ void lay_rear(WSPACE *w);
 LONG lay_robot(WORD what, LONG a, LONG b, LONG ms);     /* the mouse for scripts */
 LONG lay_caption(const char *text);             /* over all of the picture; 2: the user is tired of it */
 LONG lay_behind(void);
-BOOL lay_spread(BOOL spaces, AESPD *only, WSPACE **pw, AESPD **owner, WORD *window);
-BOOL lay_small(WSPACE *w, WORD front);          /* the mouse is on the one behind */
+BOOL lay_spread(BOOL spaces, AESPD *only, const GRECT *icon, WSPACE **pw, AESPD **owner, WORD *window);
+WORD lay_staged(void);
+WORD lay_small(WSPACE *w, WORD front);          /* the mouse is on the one behind */
 
 #else
 
@@ -73,11 +74,11 @@ static __inline__ WORD lay_aim(WORD id) { return id; }
 #define lay_robot(what, a, b, ms)   (-1L)
 #define lay_caption(text)   (-1L)
 #define lay_behind()        0L
-static __inline__ BOOL lay_spread(BOOL spaces, AESPD *only, WSPACE **pw, AESPD **owner, WORD *window)
+static __inline__ BOOL lay_spread(BOOL spaces, AESPD *only, const GRECT *icon, WSPACE **pw, AESPD **owner, WORD *window)
 {
     return FALSE;
 }
-static __inline__ BOOL lay_small(WSPACE *w, WORD front) { return FALSE; }
+static __inline__ WORD lay_small(WSPACE *w, WORD front) { return FALSE; }
 
 #endif
 
