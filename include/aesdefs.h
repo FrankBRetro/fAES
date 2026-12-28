@@ -605,6 +605,7 @@ typedef struct mform
  * the user wants it.  + 4: the window may cover the menu bar, as a menu does.  + 8 (before
  * it is opened): it stays above the others and is never the active one; a click sends its
  * program WM_TOPPED all the same, which then has nothing to do.
+ * + 32: while it is the active one it covers those with + 8, too: for all of the screen.
  * + 16: it is seen on top of every workspace, also of those with an ST's screen.
  * Word 2: 0x01RR, word 3: 0xGGBB: its colour while the window is the active one; word 2
  * is 0: as in the control panel.  wind_set() returns 0 if it has no effect now.

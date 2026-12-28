@@ -3685,6 +3685,21 @@ static LONG do_bar(void)
             put_rect(r[i]);
             put_line();
         }
+#if CONF_WITH_LAYERS
+    for (i = 0; i < 8; i++)             /* PLACE program x y w h: the small pictures, one each */
+    {
+        GRECT t;
+        AESPD *p = mn_whose(i, &t);
+
+        if (p)
+        {
+            put("PLACE ");
+            put_num(p->p_pid, ' ');
+            put_rect(&t);
+            put_line();
+        }
+    }
+#endif
 
     return RC_OK;
 }

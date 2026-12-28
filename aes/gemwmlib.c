@@ -250,7 +250,7 @@ static void w_floatup(void)
 {
     WORD wh, next, top = w_tail();
 
-    if (!gl_layers || (top == NIL))
+    if (!gl_layers || (top == NIL) || (gl_win[top].w_tab[0] & 32))     /* (it wants to cover them, too) */
         return;
     for (wh = W_TREE[ROOT].ob_head; wh != top; wh = next)
     {

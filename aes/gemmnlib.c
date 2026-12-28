@@ -862,6 +862,13 @@ void mn_noplace(AESPD *p)
 }
 
 
+/* place n of the current workspace: the program that has it, or NULL */
+AESPD *mn_whose(WORD n, GRECT *t)
+{
+    return (n < NUM_PLACES) && place[n].app && place_rect(n, t) ? place[n].app : NULL;
+}
+
+
 /*
  *  The caller's place is w pixels wide, and this is its picture (each line is as
  *  long as the next multiple of 16).  Returns how high the picture has to be;
