@@ -1192,6 +1192,9 @@ void ctlmgr(void)
 #else
         ev_which = MU_KEYBD | MU_BUTTON;
 #endif
+#if CONF_WITH_LAYERS
+        ev_which |= MU_MESAG;
+#endif
         if (gl_mntree)                  /* only wait on bar when there  */
             ev_which |= MU_M1;          /* is a menu                    */
 #if CONF_WITH_WORKSPACES
@@ -1226,6 +1229,17 @@ void ctlmgr(void)
 
         if (ev_which == MU_M2)
             continue;
+#if CONF_WITH_LAYERS
+        /* the others go on meanwhile: that is seen */
+        if ((ev_which & MU_MESAG) && (msgbuf[0] == MS_TASKS))
+        {
+            AESPD *p = lay_tasks();
+
+            if (p)
+                go_there(p, NIL);
+            continue;
+        }
+#endif
         wm_update(BEG_UPDATE);          /* take the screen */
         /*
          * button down over area ctrl mgr owns.  find out which

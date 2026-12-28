@@ -744,7 +744,9 @@ typedef struct mform
 #define  AIS_SPIDE   15                     /*  programs start in their SpIDE version: WSO_BEST */
 #define  AIS_DESK    16                     /*  ... how opaque the windows of the desktop and of Apps are */
 #define  AIS_LETTERS 17                     /*  ... the system font: 0 as it is, 1 finer, 2 and bold */
-#define  AIS_COUNT   18                     /*  returns 0x100 | the value then */
+#define  AIS_BACKDROP 18                    /*  ... how opaque a background is that a program brings */
+                                            /*  itself (WF_NEWDESK), over the desktop's picture */
+#define  AIS_COUNT   19                     /*  returns 0x100 | the value then */
 #define WSO_LAYERS  7                       /* the same for one: (number << 8) | 0 or 1, or | 0xff: */
                                             /* only read it; number 0 is that of the caller. */
                                             /* Returns 0x100 | the value, 0: not possible there */

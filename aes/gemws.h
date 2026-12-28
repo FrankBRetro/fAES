@@ -330,6 +330,7 @@ AESPD *ws_launcher(void);       /* or NULL */
 #define MS_RECENT    0x575d     /* to the launcher: another document, see WSO_DOCUMENT */
 BOOL ws_stage(WSPACE *w);           /* it stays to be seen below what is for all workspaces: WSO_STAGE */
 #define MS_PICTURE   0x5760     /* to a desktop and the launcher: word 5: this one has another picture: WSO_WALL */
+#define MS_TASKS     0x5761     /* to the screen manager: Alternate-Tab */
 #define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
 BOOL ws_newcolours(void);
 void ws_ended(WSPACE *w);

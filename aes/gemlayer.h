@@ -34,6 +34,7 @@ void lay_move(WORD wh, WORD x, WORD y, BOOL last);       /* a window is dragged 
 void lay_fly(WORD wh, BOOL back, BOOL edge);
 void lay_theme(WORD n);
 void lay_letters(WORD n);
+void lay_through(const FDB *src, WORD x, WORD y, const GRECT *t, WORD solid);
 void lay_frame(WORD wh, const WORD *where);
 void lay_lift(const GRECT *t, const char *text, LONG len);
 void lay_born(WORD pid);       /* it is hidden with its program, or shown again */
@@ -44,6 +45,8 @@ LONG lay_robot(WORD what, LONG a, LONG b, LONG ms);     /* the mouse for scripts
 LONG lay_caption(const char *text);             /* over all of the picture; 2: the user is tired of it */
 LONG lay_behind(void);
 BOOL lay_spread(BOOL spaces, AESPD *only, const GRECT *icon, WSPACE **pw, AESPD **owner, WORD *window);
+AESPD *lay_tasks(void);                         /* Alternate-Tab: which program */
+BOOL lay_there(void);
 WORD lay_staged(void);
 WORD lay_small(WSPACE *w, WORD front);          /* the mouse is on the one behind */
 

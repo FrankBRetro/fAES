@@ -42,6 +42,7 @@ void mn_init(void);
 AESPD *mn_deskapp(WORD *item, BOOL *isapp);
 void mn_tables(BOOL on);
 void mn_switchto(AESPD *p);
+void app_name(AESPD *p, char *d, WORD width);
 #if CONF_WITH_WORKSPACES
 /* the submenu of a program in the Desk menu */
 #define APM_SHOW    1

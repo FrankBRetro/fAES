@@ -1466,6 +1466,19 @@ BOOL ws_key(WORD key, WORD shift)
     WORD scan = (key >> 8) & 0xff;
     WSPACE *w = NULL;
 
+#if CONF_WITH_LAYERS
+    /* Alternate-Tab: another program of this one, on SpriNTtoMac */
+    if ((scan == 0x0f) && ((shift & 0x0c) == 0x08) && gl_setting[AIS_HOTKEYS] && !ws_front->ws_vs.vs_tos && lay_there())
+    {
+        WORD msg[8];
+
+        bzero(msg, sizeof(msg));
+        msg[0] = MS_TASKS;
+        if (!ws_front->ws_ctlpd->p_qindex)      /* the key repeats: once is enough */
+            aq_post(ws_front->ws_ctlpd, msg);
+        return TRUE;
+    }
+#endif
     if (!ws_first.ws_next || ((shift & 0x0c) != 0x0c))
         return FALSE;
     if (!gl_setting[AIS_HOTKEYS] && !ws_front->ws_vs.vs_tos)    /* there it is the only way out */
@@ -2444,10 +2457,14 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         if (ret >= AIS_COUNT)
             return 0;
         before = gl_setting[ret];
-        if ((ret == AIS_MENUS) || (ret == AIS_BOXES) || (ret == AIS_WINDOWS) || (ret == AIS_DESK))
+        if ((ret == AIS_MENUS) || (ret == AIS_BOXES) || (ret == AIS_WINDOWS) || (ret == AIS_DESK) || (ret == AIS_BACKDROP))
         {
             if (((n & 0xff) >= 10) && ((n & 0xff) <= 100))
                 gl_setting[ret] = n & 0xff;
+#if CONF_WITH_LAYERS
+            if ((ret == AIS_BACKDROP) && (gl_setting[ret] != before))
+                w_drawdesk(&gl_rfull);
+#endif
         }
         else if ((n & 0xff) <= ((ret == AIS_THEME) ? 9 : (ret == AIS_LETTERS) ? 2 : 1))
         {
@@ -3646,7 +3663,7 @@ static LONG do_setting(WORD argc, char arg[MAX_ARG][LEN_ARG])
     static const char *const name[AIS_COUNT] =
         { "GADGETS", "BLOCKING", "HOTKEYS", "LAYERS", "MENUS", "DIALOGS", "DRAGGING", "THEME", "WINDOWS", "HIDING",
           "SNAP", "GROWING", "SOLID", "SIZING", "SCROLLING",
-          "SPIDE", "DESKTOP", "LETTERS" };
+          "SPIDE", "DESKTOP", "LETTERS", "BACKDROP" };
     WORD i, was, now;
 
     for (i = 0; (i < AIS_COUNT) && (argc > 1); i++)

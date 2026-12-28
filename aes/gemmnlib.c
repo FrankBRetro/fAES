@@ -191,7 +191,7 @@ static BOOL here(AESPD *p)
 
 
 /* the name of a program as in the Desk menu: with two blanks in front */
-static void app_name(AESPD *p, char *d, WORD width)
+void app_name(AESPD *p, char *d, WORD width)
 {
     char *s;
     WORD len = 0;

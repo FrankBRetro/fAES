@@ -25,6 +25,7 @@
 #include "gempd.h"
 #include "geminit.h"
 #include "gemws.h"
+#include "gemmnlib.h"
 #include "gemwmlib.h"
 #include "gemmint.h"
 #include "gemevlib.h"
@@ -52,6 +53,7 @@
 #define MV_LIFT     60
 #define MV_FRAME    63
 #define MV_SMOOTH   103
+#define MV_BEHIND   107
 #define MV_THEME    101             /* 64 to 100 are taken */
 
 #define ENTRY       24          /* words for each window: see host/layer.c */
@@ -163,6 +165,12 @@ void lay_sync(void)
 BOOL lay_can(void)
 {
     return gl_mint && (gl_nplanes == 32) && there();
+}
+
+
+BOOL lay_there(void)
+{
+    return gl_mint && there();
 }
 
 
@@ -278,6 +286,16 @@ void lay_letters(WORD n)
 {
     if (there())
         lay_nf(feature + MV_SMOOTH, (LONG)n);
+}
+
+
+/* a picture (with 32 bits, as the screen) behind what is in that part of the screen */
+void lay_through(const FDB *src, WORD x, WORD y, const GRECT *t, WORD solid)
+{
+    if (there())
+        lay_nf(feature + MV_BEHIND, (LONG)src->fd_addr, (LONG)src->fd_wdwidth * 2 * 32, MAKE_ULONG(x, y),
+               BASE, MAKE_ULONG(t->g_x, t->g_y), MAKE_ULONG(t->g_w, t->g_h), (LONG)solid,
+               MAKE_ULONG(gl_width, gl_height));
 }
 
 
@@ -448,6 +466,100 @@ static TILE *spread_ws(TILE *t, TILE *end, WSPACE *w)
     t->name = d;
 
     return t + 1;
+}
+
+
+#define TASKS   24
+
+static AESPD *task[TASKS];          /* whose the tiles are, for lay_tasks() */
+
+
+/* that program, with its highest window that one can see */
+static TILE *spread_task(TILE *t, TILE *list, AESPD *p)
+{
+    static char name[TASKS][20];
+    WORD wh, best = NIL, i = t - list;
+    char *s;
+    GRECT r;
+
+    if (!p || (i == TASKS) || (p->p_pid == 1) || (p->p_flags & (AP_FOLLOW | AP_LAUNCH)))
+        return t;
+    while (--i >= 0)
+        if (task[i] == p)
+            return t;
+    for (wh = ws->ws_tree[ROOT].ob_head; (wh != NIL) && (wh != ROOT); wh = ws->ws_tree[wh].ob_next)
+        if ((gl_win[wh].w_owner == p) && !(gl_win[wh].w_flags & VF_HIDDEN) && !(gl_win[wh].w_tab[0] & 8))
+            best = wh;
+    if ((best == NIL) && !p->p_mntree)
+        return t;
+
+    i = t - list;
+    task[i] = p;
+    bzero(t, sizeof(TILE));
+    t->number = ws->ws_num;
+    t->id = -2;                     /* only its name */
+    t->base = ws->ws_vs.vs_base;
+    t->size = MAKE_ULONG(ws->ws_width, ws->ws_height);
+    t->planes = ws->ws_nplanes;
+    app_name(p, name[i], sizeof(name[i]) - 1);
+    for (s = name[i]; *s == ' '; s++)
+        ;
+    t->name = s;
+    t->extent = t->size;
+    if (best != NIL)
+    {
+        w_getsize(WS_TRUE, best, &r);
+        t->at = MAKE_ULONG(r.g_x, r.g_y);
+        t->extent = MAKE_ULONG(r.g_w, r.g_h);
+        if (ws->ws_layers)
+            t->id = best;
+    }
+
+    return t + 1;
+}
+
+
+/*
+ * Alternate-Tab: the programs of this workspace, the one in front first.  As long as Alternate
+ * is held the Mac has the keys; NULL: nothing was chosen
+ */
+AESPD *lay_tasks(void)
+{
+    static TILE list[TASKS];
+    TILE *t = list;
+    WORD wh, i;
+    LONG ret;
+
+    if (!there())
+        return NULL;
+    t = spread_task(t, list, gl_mnppd);
+    for (wh = ws->ws_tree[ROOT].ob_tail; (wh != NIL) && (wh != ROOT); wh = i)
+    {
+        t = spread_task(t, list, gl_win[wh].w_owner);
+        for (i = ws->ws_tree[ROOT].ob_head; (i != NIL) && (i != ROOT) && (i != wh); i = ws->ws_tree[i].ob_next)
+            if (ws->ws_tree[i].ob_next == wh)
+                break;
+        if (i == wh)
+            break;
+    }
+    for (i = 0; i < totpds; i++)
+        if (((i < gl_poolfirst) || (pd_index(i)->p_mintpid >= 0)) && (ws_of(pd_index(i)) == ws)
+         && !(pd_index(i)->p_flags & AP_ACC))
+            t = spread_task(t, list, pd_index(i));
+    if ((t - list < 2) || !lay_nf(feature + MV_SPREAD, 1L, list, (LONG)(t - list), lay_font(), 0L, 0L, -1L, -1L))
+        return NULL;
+    do
+    {
+        ev_timer(20L);
+        ret = lay_nf(feature + MV_SPREAD, 2L);
+    } while (!ret);
+    if (ret < 0)
+        return NULL;
+    for (i = 0; i < totpds; i++)    /* it may have ended meanwhile */
+        if ((pd_index(i) == task[ret-1]) && (pd_index(i)->p_flags & AP_OPEN) && (ws_of(pd_index(i)) == ws))
+            return task[ret-1];
+
+    return NULL;
 }
 
 

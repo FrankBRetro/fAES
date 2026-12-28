@@ -1779,7 +1779,7 @@ WORD wm_highest(AESPD *p)
 
 
 /* what the user has chosen, for all workspaces: see WSO_SETTING */
-UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85, 1, 0, 100, 1, 1, 1, 0, CONF_WITH_LAYERS, CONF_WITH_LAYERS, 1, 70, CONF_WITH_LAYERS };
+UBYTE gl_setting[AIS_COUNT] = { 1, 1, 1, 1, 85, 85, 1, 0, 100, 1, 1, 1, 0, CONF_WITH_LAYERS, CONF_WITH_LAYERS, 1, 70, CONF_WITH_LAYERS, 100 };
 
 /*
  * A slider that the user has got hold of goes with the mouse.  What its program says
@@ -3478,6 +3478,16 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
             pwin->w_flags &= ~VF_BEVENT;
         break;
     case WF_NEWDESK:
+#if CONF_WITH_LAYERS
+        /* the desktop has another picture, say, while a program shows its own background: later */
+        if (gl_layers && *(OBJECT **)pinwds && gl_newdesk && (pwin->w_owner != rlr) && (rlr == ws_desktop(ws)))
+        {
+            rlr->p_newdesk = *(OBJECT **)pinwds;
+            rlr->p_newroot = pinwds[2];
+            w_drawdesk(&gl_rfull);
+            break;
+        }
+#endif
         pwin->w_owner = rlr;
         gl_newdesk = *(OBJECT **) pinwds;
         gl_newroot = pinwds[2];

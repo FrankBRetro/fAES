@@ -33,6 +33,7 @@
 #include "rectfunc.h"
 #include "gemoblib.h"
 #include "gemwmlib.h"
+#include "gemlayer.h"
 #include "intmath.h"
 
 #include "string.h"
@@ -1041,6 +1042,50 @@ static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
 } /* just_draw */
 
 
+#if CONF_WITH_LAYERS
+/*
+ * The background that a program has set (WF_NEWDESK) hides the picture of the desktop.  Where
+ * the user wants it (AIS_BACKDROP) one sees through it: the picture is mixed into what has just
+ * been drawn, before the program's icons come on top of it
+ */
+static void ob_behind(OBJECT *tree, WORD obj, WORD sx, WORD sy)
+{
+    AESPD *p;
+    OBJECT *desk;
+    FDB *src;
+    GRECT c;
+
+    if ((tree != ws->ws_newdesk) || (obj != ws->ws_newroot) || (gl_setting[AIS_BACKDROP] >= 100)
+     || !gl_layers || (gl_nplanes != 32))
+        return;
+    p = ws_desktop(ws);
+    if (!p || !p->p_newdesk || (p->p_newdesk == tree))
+        return;
+    desk = p->p_newdesk + p->p_newroot;
+    if ((desk->ob_type & 0xff) != G_PICTURE)
+        return;
+    src = (FDB *)desk->ob_spec;
+    if (!src || !src->fd_addr || (src->fd_nplanes != gl_nplanes))
+        return;
+    r_set(&c, desk->ob_x, desk->ob_y, src->fd_w, src->fd_h);
+    if (gl_clip.g_w && gl_clip.g_h && !rc_intersect(&gl_clip, &c))
+        return;
+    if (!rc_intersect(&gl_rscreen, &c))
+        return;
+    lay_through(src, c.g_x - desk->ob_x, c.g_y - desk->ob_y, &c, gl_setting[AIS_BACKDROP]);
+}
+
+
+static void draw_one(OBJECT *tree, WORD obj, WORD sx, WORD sy)
+{
+    just_draw(tree, obj, sx, sy);
+    ob_behind(tree, obj, sx, sy);
+}
+#else
+# define draw_one just_draw
+#endif
+
+
 /*
  *  Object draw routine that walks tree and draws appropriate objects.
  */
@@ -1060,7 +1105,7 @@ void ob_draw(OBJECT *tree, WORD obj, WORD depth)
         sx = sy = 0;
 
     gsx_moff();
-    everyobj(tree, obj, last, just_draw, sx, sy, depth);
+    everyobj(tree, obj, last, draw_one, sx, sy, depth);
     gsx_mon();
 }
 
@@ -1406,7 +1451,7 @@ void ob_change(OBJECT *tree, WORD obj, UWORD new_state, WORD redraw)
     }
 
     if (redraw)
-        just_draw(tree, obj, t.g_x, t.g_y);
+        draw_one(tree, obj, t.g_x, t.g_y);
 
     gsx_mon();
 }
