@@ -517,6 +517,8 @@ void gsx_moff(void)
 
 void gsx_mon(void)
 {
+    if (gl_moff <= 0)           /* it is there: once too often must not leave it on for ever */
+        return;
     gl_moff--;
     if (!gl_moff)
         gsx_1code(SHOW_CUR, 1);
