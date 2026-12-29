@@ -2189,8 +2189,7 @@ static WORD open_one(WORD mode)
     gsx_start();
     gsx_malloc();
     init_3d();
-    memcpy(gl_wtcolor, ws_first.ws_tcol, sizeof(gl_wtcolor));
-    memcpy(gl_wbcolor, ws_first.ws_bcol, sizeof(gl_wbcolor));
+    wm_colours(ws_first.ws_tcol, ws_first.ws_bcol);
     copy_rsc(e);
     if (w->ws_ncolors == ws_first.ws_ncolors)
     {

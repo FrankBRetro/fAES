@@ -2412,9 +2412,9 @@ void wm_init(void)
 /*
  *  Start the window manager up by initializing all internal variables
  */
-void wm_start(void)
-{
 #if CONF_WITH_WINDOW_COLOURS
+static void flat_colours(void)
+{
     WORD i;
 
     /*
@@ -2439,6 +2439,55 @@ void wm_start(void)
     gl_wbcolor[W_VSLIDE] |= 0x10;
     gl_wbcolor[W_HSLIDE] |= 0x10;
 #endif
+}
+
+
+#if CONF_WITH_WORKSPACES
+/*
+ * The colours of the windows of a workspace that has just been made (it is the current one):
+ * those of the first one.  But if that has another number of colours, and nobody has chosen any,
+ * they are what suits this one: grey for the 3D look with 16 colours or more, as the control
+ * panel (WINDOW.CPX) does it when the machine starts with those; white with less.
+ */
+void wm_colours(const WORD *tcol, const WORD *bcol)
+{
+    WORD i;
+    BOOL chosen = FALSE, fits = TRUE;
+
+    flat_colours();
+    for (i = 0; i < NUM_ELEM; i++)
+    {
+        if ((tcol[i] != gl_wtcolor[i]) || (bcol[i] != gl_wbcolor[i]))
+            chosen = TRUE;
+        if ((max(tcol[i] & 15, (tcol[i] >> 12) & 15) >= gl_ws.ws_ncolors)
+         || (max(bcol[i] & 15, (bcol[i] >> 12) & 15) >= gl_ws.ws_ncolors))
+            fits = FALSE;
+    }
+    if (chosen && fits)
+    {
+        memcpy(gl_wtcolor, tcol, sizeof(gl_wtcolor));
+        memcpy(gl_wbcolor, bcol, sizeof(gl_wbcolor));
+    }
+    else if (!chosen && (gl_ws.ws_ncolors > LBLACK))
+    {
+        for (i = 0; i < NUM_ELEM; i++)
+        {
+            gl_wtcolor[i] = 0x1178;
+            gl_wbcolor[i] = 0x9978;     /* the others: dark grey letters and lines */
+        }
+        gl_wtcolor[W_WORK] = gl_wbcolor[W_WORK] = 0x8068;
+        gl_wtcolor[W_VSLIDE] = gl_wtcolor[W_HSLIDE] = 0x1179;
+        gl_wbcolor[W_VSLIDE] = gl_wbcolor[W_HSLIDE] = 0x9979;
+    }
+}
+#endif
+#endif
+
+
+void wm_start(void)
+{
+#if CONF_WITH_WINDOW_COLOURS
+    flat_colours();
 #endif
 
     wm_init();          /* initialise the remaining variables */

@@ -33,6 +33,7 @@ void ap_sendmsg(WORD ap_msg[], WORD type, AESPD *towhom,
 void w_update(WORD bottom, GRECT *pt, WORD top, BOOL moved);
 
 void wm_start(void);
+void wm_colours(const WORD *tcol, const WORD *bcol);
 #if CONF_WITH_WORKSPACES
 BOOL wm_room(WSPACE *w);
 #endif
