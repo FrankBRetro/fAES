@@ -743,11 +743,18 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
         return sh_tellall((WORD *)pcmd, rlr);
 
     case SHW_NEWMSG:
-        rlr->p_flags &= ~(AP_APTERM|AP_LONGN);
+        rlr->p_flags &= ~(AP_APTERM|AP_LONGN|AP_SHOWN);
         if (isgem & NM_APTERM)
             rlr->p_flags |= AP_APTERM;
         if (isgem & NM_LONGNAME)
             rlr->p_flags |= AP_LONGN;
+#if CONF_WITH_WORKSPACES
+        if (isgem & NM_SHOWN)
+        {
+            rlr->p_flags |= AP_SHOWN;
+            return 2;
+        }
+#endif
         return 1;
 
     case SHW_AESMSG:

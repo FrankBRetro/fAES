@@ -78,6 +78,7 @@ typedef struct
 #define WSM_SHOWALL 12
 #define WSM_LAUNCH  13          /* the launcher */
 #define WSM_TIDY    15
+#define WSM_FOCUS   16          /* only the active program is to be seen, on or off */
 #define WSM_DESK    14          /* all windows away, or those back */
 void ws_chosen(WSPICK *pick);           /* does it: in gemctrl.c */
 BOOL mn_wshit(WORD x, WORD y);

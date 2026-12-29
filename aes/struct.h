@@ -121,6 +121,7 @@ struct evb                  /* event block */
 #define AP_LOST     0x0080      /* MiNT mode: a redraw had no room in the queue (wm_lost()) */
 #define AP_FOLLOW   0x0100      /* workspaces: an accessory that moves with its window */
 #define AP_LAUNCH   0x0200      /* workspaces: WSO_LAUNCHER */
+#define AP_SHOWN    0x0400      /* workspaces: wants MS_SHOWN (shel_write(9)) */
 #define AP_HADMENU  0x0010      /* MiNT mode: has shown a menu bar (mn_background()) */
 
 #define DESK_TITLELEN 24        /* longest name in the Desk menu, with the null */

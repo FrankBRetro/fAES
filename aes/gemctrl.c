@@ -768,6 +768,34 @@ static void app_action(WORD what, AESPD *p)
 }
 
 
+/*
+ * Focus mode: only the windows of the active program are to be seen.  The others are
+ * hidden as with "Hide others", each time another program becomes active, however that
+ * comes about: mn_bar() sends us MS_FOCUS.  An accessory in front may stay.
+ */
+static void app_focus(void)
+{
+    AESPD *p = gl_mnppd, *q;
+    WORD wh;
+
+    if (!ws->ws_focus || !p)
+        return;
+    if (wm_ishidden(p))
+        wm_showapp(p, FALSE);
+    for (wh = 1; wh < gl_nwin; wh++)
+    {
+        q = gl_win[wh].w_owner;
+        if (!(gl_win[wh].w_flags & VF_ISOPEN) || !q || (q == p) || fm_waits(q))
+            continue;
+        if ((q->p_flags & AP_ACC) && (gl_wtop != NIL) && (gl_win[gl_wtop].w_owner == q))
+            continue;
+        if (gl_layers && (gl_win[wh].w_tab[0] & 8))     /* for all workspaces, above the others */
+            continue;
+        wm_hideapp(q, FALSE);
+    }
+}
+
+
 /* "Quit" in the menu bar that we have made for a program without one */
 static void app_quit(AESPD *p)
 {
@@ -878,7 +906,16 @@ void ws_chosen(WSPICK *pick)
         if (ws_desktop(ws))
             app_action(APM_OTHERS, ws_desktop(ws));
         break;
+    case WSM_FOCUS:
+        ws->ws_focus = !ws->ws_focus;
+        if (ws->ws_focus)
+        {
+            app_focus();
+            break;
+        }
+        /* fall through */
     case WSM_SHOWALL:
+        ws->ws_focus = FALSE;
         app_action(APM_ALL, pick->app);
         break;
     case WSM_TIDY:
@@ -1245,6 +1282,13 @@ void ctlmgr(void)
         }
 #endif
         wm_update(BEG_UPDATE);          /* take the screen */
+#if CONF_WITH_WORKSPACES
+        if ((ev_which & MU_MESAG) && (msgbuf[0] == MS_FOCUS))
+        {
+            app_focus();
+            ev_which &= ~MU_MESAG;
+        }
+#endif
 #if CONF_WITH_WORKSPACES && !CONF_WITH_LAYERS
         if ((ev_which & MU_MESAG) && (msgbuf[0] == MS_TASKS))
         {

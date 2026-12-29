@@ -188,7 +188,7 @@ static LONG spr_vscreen(WORD op, void *arg)
         "trap    #1\n\t"
         "addq.l  #8,sp"
          : "=r"(retval)
-         : "g"(op), "r"(arg)
+         : "ri"(op), "r"(arg)     /* not "g": the stack has moved by then */
          : "d1", "d2", "a0", "a1", "a2", "memory", "cc"
         );
     return retval;
@@ -644,7 +644,10 @@ BOOL ws_vdi(WORD **pb)
         }
         pal += 3 * in[0];
         if (ctrl[0] == 14)
+        {
             memcpy(pal, in + 1, 3 * sizeof(WORD));
+            w->ws_newpal = TRUE;
+        }
         else
         {
             out[0] = in[0];
@@ -1156,6 +1159,49 @@ failed:
  */
 static WSPACE *ws_behind(void);
 
+/* to those who have asked for it: so a program need not wake up to see whether anybody looks */
+static void ws_say(WSPACE *w, WORD shown)
+{
+    WORD i, msg[8];
+
+    bzero(msg, sizeof(msg));
+    msg[0] = MS_SHOWN;
+    msg[1] = from_whom();
+    msg[3] = shown;
+    msg[5] = w->ws_num;
+    for (i = 0; i < totpds; i++)
+    {
+        AESPD *p = pd_index(i);
+
+        if ((p->p_mintpid >= 0) && (p->p_flags & AP_SHOWN) && (ws_of(p) == w) && (p != ws_launcher()))
+            aq_post(p, msg);
+    }
+}
+
+
+/* to the launcher: this one is shown now, and whether it has a desktop */
+static BOOL ws_opening;             /* that is not known yet */
+
+static void ws_launch(WSPACE *w)
+{
+    AESPD *p = w->ws_vs.vs_tos ? NULL : ws_launcher();
+    WORD msg[8];
+
+    if (!p)
+        return;
+#if !CONF_WITH_LAYERS
+    if (w->ws_own)                  /* (SpriNTtoMac's has its dock everywhere) */
+        return;
+#endif
+    bzero(msg, sizeof(msg));
+    msg[0] = MS_SHOWN;
+    msg[1] = from_whom();
+    msg[5] = w->ws_num;
+    msg[6] = ws_desktop(w) != NULL;
+    aq_post(p, msg);
+}
+
+
 BOOL ws_show(WSPACE *w)
 {
     WSPACE *old = ws_front, *mine = ws;
@@ -1239,9 +1285,13 @@ BOOL ws_show(WSPACE *w)
     else
         Setscreen(-1L, w->ws_vs.vs_base, -1, 0);
 
-    set_palette(w, old);
+    set_palette(w, w->ws_newpal ? NULL : old);
     Vsync();                        /* the BIOS sets some of them there */
-    hw_copy(w->ws_vs.vs_pal, HW_PALETTE);
+    if (w->ws_newpal)               /* what the hardware had there is out of date */
+        hw_copy(HW_PALETTE, w->ws_vs.vs_pal);
+    else
+        hw_copy(w->ws_vs.vs_pal, HW_PALETTE);
+    w->ws_newpal = FALSE;
     memcpy(intin, &w->ws_mouse, sizeof(MFORM));
     vdi(SET_CUR_FORM, 0, sizeof(MFORM)/sizeof(WORD));
     i = w->ws_nhide;
@@ -1265,22 +1315,11 @@ BOOL ws_show(WSPACE *w)
     /* the pointer may be over something else now */
     mchange(MAKE_ULONG(xrat, yrat));
     ws_use(mine);
+    ws_say(old, 0);
+    ws_say(w, 1);
 
-    if (!w->ws_vs.vs_tos)
-    {
-        AESPD *p = ws_launcher();
-        WORD msg[8];
-
-        if (p)
-        {
-            bzero(msg, sizeof(msg));
-            msg[0] = MS_SHOWN;
-            msg[1] = from_whom();
-            msg[5] = w->ws_num;
-            msg[6] = ws_desktop(w) != NULL;
-            aq_post(p, msg);
-        }
-    }
+    if (!ws_opening)
+        ws_launch(w);
 
     return TRUE;
 }
@@ -2705,7 +2744,7 @@ static WORD ws_command(const char *cmd, char *buf);
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
 {
     WSPACE *w, *mine = ws;
-    WORD ret, before, msg[8];
+    WORD ret, before, i, msg[8];
 
     switch (op)
     {
@@ -2744,6 +2783,12 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         }
         if (!pcmd)
             pcmd = sh_desktop;
+        w->ws_own = (rlr != ws_launcher()) && (rlr != ws_desktop(mine)) && (pcmd != sh_desktop);
+        /* at once, before its program is loaded: the user has clicked, and wants to see something */
+        ws_opening = TRUE;
+        for (i = 0; !ws_show(w) && (i < 200); i++)
+            mint_nap();             /* the click or the menu that has started this is not over yet */
+        ws_opening = FALSE;
         if (*pcmd)
         {
             rlr->p_ws = w;          /* mint_launch() starts it where we are */
@@ -2754,11 +2799,14 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             w->ws_used = TRUE;
             if (ret <= 0)
             {
+                if (ws_front == w)
+                    ws_show(mine);
                 ws_ended(w);
                 return 0;
             }
         }
-        ws_show(w);
+        if (ws_front == w)
+            ws_launch(w);
         return n;
     case WSO_SHOW:
         w = ws_nth(n);
@@ -4244,6 +4292,23 @@ static LONG run_command(const char *cmd)
         if (!pick.op || !pick.app)
             return pick.op ? RC_WARN : RC_ERROR;
         ws_chosen(&pick);
+        return RC_OK;
+    }
+    if (is(arg[0], "FOCUS"))                    /* FOCUS [ON|OFF]: says what it was */
+    {
+        BOOL was = ws->ws_focus;
+
+        put_num(was, '\0');
+        if ((argc > 1) && (is(arg[1], "ON") != was))
+        {
+            WSPICK pick;
+
+            bzero(&pick, sizeof(pick));
+            pick.app = gl_mnppd;
+            pick.op = WSM_FOCUS;
+            if (pick.app)
+                ws_chosen(&pick);
+        }
         return RC_OK;
     }
     if (is(arg[0], "SETTING"))

@@ -1830,6 +1830,11 @@ void wm_snap(WORD wh, GRECT *pt)
 
     if (!gl_mint || (wh < 0) || !gl_setting[AIS_SNAP] || (gl_nplanes > 8))
         return;
+    if ((pt->g_x >= 0) && (pt->g_x < 4))    /* flush with the edge of the screen: that is wanted more often */
+    {
+        pt->g_x = 0;
+        return;
+    }
     calc_work(wh, gl_win[wh].w_kind, pt, &t.g_x, &t.g_y, &t.g_w, &t.g_h);
     shift = ((t.g_x + 4) & ~7) - t.g_x;
     x = pt->g_x + shift;

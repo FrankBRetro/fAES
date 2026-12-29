@@ -65,7 +65,9 @@
 #define SLEEP_MS        10              /* poll interval of a waiting process */
 
 #define COOKIE_SPRINT   0x53707254L     /* 'SprT': the SpriNT kernel */
-#define SPR_SLEEP_MS    1000            /* longest wait there, to be safe */
+#define SPR_SLEEP_MS    1000            /* longest wait there, to be safe: the screen */
+                                        /* manager's.  For the others, of which there can */
+#define SPR_LONG_MS     8000            /* be many: a look costs an ST with 8 MHz 10 ms */
 #define SPR_EV_EXIT     8               /* spr_sleep(): a process has ended */
 
 UWORD gl_mint;                  /* MiNT version, or 0 */
@@ -1701,7 +1703,7 @@ BOOL mint_sleep(WORD me)
     flag = my_wake_flag(me);
     *flag = 0;                  /* still with the lock: nothing gets lost */
     depth = unlock_all();
-    why = spr_sleep(flag, (WORD *)&fpcnt, keys, SPR_SLEEP_MS);
+    why = spr_sleep(flag, (WORD *)&fpcnt, keys, (me == sm_pid) ? SPR_SLEEP_MS : SPR_LONG_MS);
     *flag = 1;
     relock(depth);
     indisp = 1;

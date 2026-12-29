@@ -699,6 +699,8 @@ typedef struct mform
 #define SHW_NEWMSG  9                       /* messages the caller understands */
 #define NM_APTERM   0x0001                  /*  understands AP_TERM */
 #define NM_LONGNAME 0x0100                  /*  fsel_input() may return long names: ours */
+#define NM_SHOWN    0x0400                  /*  MS_SHOWN when its workspace goes and comes: ours; */
+                                            /*  shel_write() returns 2 then */
 #define SHW_AESMSG  10                      /* message to the AES */
 /*
  * our own, for workspaces: only if appl_getinfo(AI_WORKSPACE) returns 1

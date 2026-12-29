@@ -195,6 +195,9 @@ struct wspace
     GRECT   ws_mtitle;          /* its menu's title in the menu bar, */
     GRECT   ws_mcycle;          /* and the gadget: g_w is 0 if there is no room */
     GRECT   ws_mplaces;         /* and left of the title what mn_place() has given away */
+    BOOL    ws_own;             /* a program has opened it for itself: the launcher does not come */
+    BOOL    ws_newpal;          /* its program has set colours while it was not shown */
+    WORD    ws_focus;           /* only the active program's windows are shown: app_focus() */
     WORD    ws_theme;           /* 0: as AIS_THEME says; n: n - 1 here (WSO_THEME) */
     WORD    ws_vwk;             /* ws_handle is one of ours to close */
     VSCREEN ws_vs;              /* for SpriNT */
@@ -335,6 +338,7 @@ BOOL ws_stage(WSPACE *w);           /* it stays to be seen below what is for all
 #define MS_PICTURE   0x5760     /* to a desktop and the launcher: word 5: this one has another picture: WSO_WALL */
 #define MS_TASKS     0x5761     /* to the screen manager: Alternate-Tab */
 #define MS_TILES     0x5762     /* to the screen manager: word 3: this window was chosen from all, or NIL */
+#define MS_FOCUS     0x5763     /* to the screen manager: another program is active, see app_focus() */
 #define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
 BOOL ws_newcolours(void);
 void ws_ended(WSPACE *w);

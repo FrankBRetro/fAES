@@ -14,6 +14,10 @@
 
 include Makefile
 
+# for size: a quarter smaller than with -O2, and no slower that one could measure on an ST; SpriNTtoMac
+# has the memory
+OPTFLAGS = $(if $(filter 1,$(LAYERS)),-O2,-Os)
+
 AESPRG_DIR = $(if $(filter 1,$(LAYERS)),obj/aesmac,obj/aesprg)
 AESPRG_BIN = $(if $(filter 1,$(LAYERS)),obj/aesmac/GEMAES.SYS,GEMAES.SYS)
 

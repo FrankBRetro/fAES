@@ -450,6 +450,16 @@ static void rect_change(OBJECT *tree, MOBLK *prmob, WORD iob, BOOL x)
 
 
 /*
+ * TRUE for a hidden program in the Desk menu: that is grey, but one can choose it, and so
+ * it comes back
+ */
+static BOOL hidden_entry(OBJECT *tree, OBJECT *obj)
+{
+    return (tree == desk_tree) && (obj->ob_type == G_STRING) && (*(UBYTE *)obj->ob_spec == HIDDEN_MARK);
+}
+
+
+/*
  *  Routine to change the state of a particular object.  The change in
  *  state will not occur if the object is disabled and the chkdisabled
  *  parameter is set.  The object will be drawn with its new state only
@@ -469,7 +479,7 @@ BOOL do_chg(OBJECT *tree, WORD iitem, UWORD chgvalue,
 
     obj = tree + iitem;
     curr_state = obj->ob_state;
-    if (chkdisabled && (curr_state & DISABLED) )
+    if (chkdisabled && (curr_state & DISABLED) && !hidden_entry(tree, obj))
         return FALSE;
 
     if (dochg)
@@ -650,7 +660,8 @@ static void desk_menu(OBJECT *tree)
 
     k = min(desk_napps, lines - 2 - D.g_accreg);
     for (i = 0; i < k; i++)
-        desk_entry(n++, NULL, desk_text[i], (desk_app[i] == gl_mnppd) ? CHECKED : NORMAL);
+        desk_entry(n++, NULL, desk_text[i], (desk_app[i] == gl_mnppd) ? CHECKED
+                    : ((UBYTE)desk_text[i][0] == HIDDEN_MARK) ? DISABLED : NORMAL);
     /* those that do not fit: the numbers of the others are not touched by that */
     desk_nshown = k;
     for (i = 0; i < NUM_ACCS; i++)
@@ -1301,6 +1312,9 @@ static void wsm_build(void)
     if (gl_mnppd == ws_desktop(ws))
         wsm_tree[i].ob_state |= DISABLED;
     wsm_line(_("  Hide others"), WSM_OTHERS, 0, gl_mnppd);
+    i = wsm_line(_("  Focus mode"), WSM_FOCUS, 0, gl_mnppd);
+    if (ws->ws_focus)
+        wsm_tree[i].ob_state |= CHECKED;
     i = wsm_line(_("  Hide all"), WSM_HIDEALL, 0, gl_mnppd);
     if (!ws_desktop(ws))
         wsm_tree[i].ob_state |= DISABLED;
@@ -1991,6 +2005,16 @@ void mn_bar(OBJECT *tree, WORD showit)
         rlr->p_mntree = tree;
         mn_active = p;
         gl_mnppd = p;
+#if CONF_WITH_WORKSPACES
+        if (ws->ws_focus)               /* the others go: that is the screen manager's work */
+        {
+            WORD msg[8];
+
+            bzero(msg, sizeof(msg));
+            msg[0] = MS_FOCUS;
+            aq_post(ws->ws_ctlpd, msg);
+        }
+#endif
         gl_mntree = tree;
         menu_fixup();
         obj = tree + 1;
