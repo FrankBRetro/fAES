@@ -2252,6 +2252,15 @@ static void draw_change(WORD w_handle, GRECT *pt)
  */
 static void w_owns(WINDOW *pwin, ORECT *po, GRECT *pt, GRECT *poutwds)
 {
+    /*
+     * Only what is on the screen.  A program clips to what it gets here, and the VDI of
+     * the ROM cuts such a rectangle off at the last line without looking at the first: a
+     * character then has a height below 0, and the blitter goes through all of the memory.
+     * (A layer has the whole window, also what is not on the screen.)
+     */
+    if (!gl_layers)
+        rc_intersect(&gl_rfull, pt);
+
     while (po)
     {
         rc_copy(&po->o_gr, poutwds);

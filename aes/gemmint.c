@@ -135,6 +135,10 @@ static WORD num_children;               /* behind these all are free */
 static WORD  sm_pid;            /* MiNT pid of the screen manager process */
 static AESPD *sm_cur;           /* its current AESPD */
 
+/* what we add to nice values: see place_nice() */
+#define NICE_ACTIVE     -5
+#define NICE_MANAGER    -10
+
 static WORD  carrier;           /* MiNT pid of the carrier */
 static WORD  carrier_parent;    /* pid whose child may become carrier, or -1 */
 static AESPD *carrier_cur;      /* the carrier's current AESPD */
@@ -988,6 +992,7 @@ static AESPD *pool_alloc(WORD pid)
     p->p_name[6] = '0' + pid % 10;
 
     p->p_mintpid = pid;
+    p->p_boost = 0;
     p->p_pid = i;
 #if CONF_WITH_WORKSPACES
     p->p_ws = ws;               /* mint_launch(), mint_trap_enter() */
@@ -1450,6 +1455,11 @@ WORD mint_launch(char *path, char *name, const char *tail, const char *env, cons
         pid = Pexec(100, path, (char *)tail, (char *)env);
     if (next_limit > 0)
         Psetlimit(3, max(limit, 0L));
+    /* it has inherited what we have added to that of its parent */
+    if (Pgetpid() == sm_pid)
+        next_nice -= gl_sprint ? NICE_MANAGER : 0;
+    else
+        next_nice -= rlr->p_boost;
     if (next_nice && (pid > 0))
         Prenice((WORD)pid, next_nice);
     next_limit = 0;
@@ -1573,6 +1583,8 @@ void mint_sm_main(void)
 {
     aes_lock();
     sm_pid = Pgetpid();
+    if (gl_sprint)
+        Prenice(sm_pid, NICE_MANAGER);
     sm_cur = NULL;
     indisp = 1;
     mint_dispatch(sm_pid);
@@ -1667,6 +1679,57 @@ void mint_ready(AESPD *p)
 }
 
 
+#if CONF_WITH_WORKSPACES
+/*
+ * The program that the user works with gets the processor before the others, and the screen
+ * manager (menus, window gadgets) before that.  The kernel knows nothing of this: we lower
+ * their nice values, and note by how much, so that what the user adds to them stays.
+ * -20 and 20 mean something special, and are left alone.
+ */
+
+static WORD nice_of(WORD pid)
+{
+    return -(WORD)Prenice(pid, 0);
+}
+
+static void place_nice(AESPD *p, WORD want)
+{
+    WORD pid = (p->p_pid < gl_poolfirst) ? carrier : p->p_mintpid;
+    WORD now, new;
+
+    if ((pid <= 0) || (p->p_boost == want))
+        return;
+    if ((sm_pid < 0) || (pid == carrier_parent))    /* it waits for a program that has not come yet */
+        return;
+    now = nice_of(pid);
+    if ((now <= -20) || (now >= 20))    /* the user's: ours is gone */
+    {
+        p->p_boost = 0;
+        return;
+    }
+    new = max(now - p->p_boost + want, -19);
+    p->p_boost += new - now;
+    Prenice(pid, new - now);
+}
+
+static void place_active(void)
+{
+    static AESPD *last;
+    AESPD *p;
+
+    if (!ws_front || !(p = ws_front->ws_cowner) || in_sm(p))    /* a menu: that is of the same one */
+        return;
+    if (p != last)
+    {
+        if (last)
+            place_nice(last, 0);
+        last = p;
+    }
+    place_nice(p, NICE_ACTIVE);
+}
+#endif
+
+
 /*
  * a process waiting in the dispatcher (disp()) with nothing of its own
  * to run: let the other MiNT processes use the AES for a while
@@ -1693,6 +1756,10 @@ BOOL mint_sleep(WORD me)
         indisp = 1;
         return FALSE;
     }
+
+#if CONF_WITH_WORKSPACES
+    place_active();
+#endif
 
     /* chkkbd() leaves the keys alone in these cases */
     if (gl_play || (ws_front->ws_mowner->p_cda->c_q.c_cnt >= KBD_SIZE))
@@ -1747,6 +1814,9 @@ LONG dos_exec(WORD mode, const char *pcspec, const char *pcmdln, const char *seg
         return ret;
     }
 
+#if CONF_WITH_WORKSPACES
+    place_nice(p, 0);           /* the program would inherit it */
+#endif
     me = carrier;
     carrier_cur = p;
     carrier_parent = me;
@@ -1757,6 +1827,7 @@ LONG dos_exec(WORD mode, const char *pcspec, const char *pcmdln, const char *seg
     relock(depth);
     carrier = me;
     carrier_parent = -1;
+    p->p_boost = 0;             /* that was the program's */
     carrier_cur = p;
 #if CONF_WITH_WORKSPACES
     ws_home(p);

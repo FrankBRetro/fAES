@@ -33,6 +33,10 @@
 #include "optimopt.h"
 #include "gsx2.h"
 #include "rectfunc.h"
+#if CONF_WITH_WORKSPACES
+#include "gemws.h"
+#include "gemlayer.h"
+#endif
 
 
 #if !CONF_WITH_WORKSPACES     /* else: see gemws.h */
@@ -114,6 +118,14 @@ void gsx_sclip(const GRECT *pt)
         ptsin[1] = gl_clip.g_y;
         ptsin[2] = gl_clip.g_x + gl_clip.g_w - 1;
         ptsin[3] = gl_clip.g_y + gl_clip.g_h - 1;
+        /* below or right of the screen: the ROM only puts the other corner right (see w_owns()) */
+#if CONF_WITH_WORKSPACES
+        if (!gl_layers)
+        {
+            ptsin[0] = min(ptsin[0], gl_width - 1);
+            ptsin[1] = min(ptsin[1], gl_height - 1);
+        }
+#endif
         vs_clip( TRUE, ptsin);
     }
     else
