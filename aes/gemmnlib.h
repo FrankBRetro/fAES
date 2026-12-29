@@ -81,7 +81,9 @@ typedef struct
 #define WSM_FOCUS   16          /* only the active program is to be seen, on or off */
 #define WSM_DESK    14          /* all windows away, or those back */
 void ws_chosen(WSPICK *pick);           /* does it: in gemctrl.c */
-BOOL mn_wshit(WORD x, WORD y);
+BOOL mn_onws(WORD x, WORD y);
+BOOL mn_wsclick(WORD x, WORD y);
+BOOL mn_wshit(void);
 BOOL mn_onplace(WORD x, WORD y);
 WORD mn_idle(MOBLK *titles, MOBLK *leave, MOBLK *other);
 WORD mn_place(WORD w, const ULONG *pic);

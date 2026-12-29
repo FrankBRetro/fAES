@@ -1076,13 +1076,20 @@ static void wsm_drawbar(OBJECT *tree)
 }
 
 
-/* for mn_do(): wait for the mouse to come to us */
-static WORD wsm_wait(MOBLK *mo)
+/*
+ * Our menu comes with a click, not when the mouse passes over its title, as those of the
+ * programs do: the gadget is next to it, and one had it down each time on the way there.
+ */
+static BOOL wsm_clicked;
+
+
+/* for mn_do(): wait for the mouse to come to a place, or also to our title */
+static WORD wsm_wait(MOBLK *mo, BOOL title)
 {
-    if (!ws->ws_mtitle.g_w)
+    if (!ws->ws_mtitle.g_w || (!title && !ws->ws_mplaces.g_w))
         return 0;
-    rc_copy(&ws->ws_mtitle, &mo->m_gr);
-    if (ws->ws_mplaces.g_w)             /* they are next to it */
+    rc_copy(title ? &ws->ws_mtitle : &ws->ws_mplaces, &mo->m_gr);
+    if (title && ws->ws_mplaces.g_w)    /* they are next to it */
     {
         mo->m_gr.g_x = ws->ws_mplaces.g_x;
         mo->m_gr.g_w += ws->ws_mplaces.g_w;
@@ -1101,15 +1108,31 @@ BOOL mn_onplace(WORD x, WORD y)
 
 
 /* TRUE if x, y is on our title (the gadget is ws_button()'s) */
-BOOL mn_wshit(WORD x, WORD y)
+BOOL mn_onws(WORD x, WORD y)
 {
     return ws->ws_mtitle.g_w && inside(x, y, &ws->ws_mtitle);
 }
 
 
+/* a click at x, y: TRUE if our menu is to come */
+BOOL mn_wsclick(WORD x, WORD y)
+{
+    wsm_clicked = mn_onws(x, y);
+
+    return wsm_clicked;
+}
+
+
+/* TRUE if it is to come: mn_wsdo() */
+BOOL mn_wshit(void)
+{
+    return wsm_clicked;
+}
+
+
 /*
  * The mouse is in the bar, where there is nothing: sets when that is over (it comes to
- * the titles, it leaves the bar, it comes to our title) and returns the events, or 0.
+ * the titles, it leaves the bar, it comes to a place) and returns the events, or 0.
  * mn_do() would wait for the same, but has the screen meanwhile: a mouse that somebody
  * leaves there would stop all programs that draw.
  */
@@ -1117,7 +1140,7 @@ WORD mn_idle(MOBLK *titles, MOBLK *leave, MOBLK *other)
 {
     WORD x = xrat, y = yrat;
 
-    if (!gl_mint || !gl_mntree || !inside(x, y, &gl_rmenu) || mn_wshit(x, y) || mn_onplace(x, y))
+    if (!gl_mint || !gl_mntree || !inside(x, y, &gl_rmenu) || mn_onplace(x, y))
         return 0;
     rect_change(gl_mntree, titles, THEACTIVE, FALSE);
     if (inside(x, y, &titles->m_gr))
@@ -1125,7 +1148,7 @@ WORD mn_idle(MOBLK *titles, MOBLK *leave, MOBLK *other)
     leave->m_out = TRUE;
     rc_copy(&gl_rmenu, &leave->m_gr);
 
-    return MU_M1 | MU_M2 | wsm_wait(other);
+    return MU_M1 | MU_M2 | wsm_wait(other, FALSE);
 }
 
 
@@ -1333,7 +1356,7 @@ static void wsm_build(void)
 
 
 /*
- *  The mouse is on our title: pull down the menu.  If the mouse goes to a title of the program the menu is
+ *  A click on our title: pull down the menu.  If the mouse goes to a title of the program the menu is
  *  closed, and mn_do() comes next.
  */
 void mn_wsdo(WSPICK *pick)
@@ -1346,11 +1369,16 @@ void mn_wsdo(WSPICK *pick)
     WORD    title;
     UWORD   which;
     BOOL    down = FALSE;               /* the menu */
+    BOOL    up = FALSE;                 /* the button has been let go */
     BOOL    done = FALSE;
 
+    wsm_clicked = FALSE;
     pick->op = WSM_NONE;
-    rets[0] = xrat;
-    rets[1] = yrat;
+    rets[0] = ws->ws_mtitle.g_x;        /* the click was there, the mouse may have gone on */
+    rets[1] = ws->ws_mtitle.g_y;
+    up = !(button & 0x0001);
+    if (!up)
+        buparm = 0x00010100L;
     wsm_layout(tree);                   /* (another workspace may have been here) */
     ct_mouse(TRUE);
     if (gl_mint)
@@ -1422,6 +1450,13 @@ void mn_wsdo(WSPICK *pick)
         {
             if (inside(rets[0], rets[1], &ws->ws_mtitle))
             {
+                if (buparm & 0x00000001)
+                {
+                    if (up)             /* another click on the title */
+                        break;
+                }
+                else
+                    up = TRUE;
                 buparm ^= 0x00000001;   /* held down as far as the item, or a click */
                 continue;
             }
@@ -1500,7 +1535,7 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
             main_rect = THEACTIVE;
             leave_flag = FALSE;
 #if CONF_WITH_WORKSPACES
-            mnu_flags |= wsm_wait(&p3mor);
+            mnu_flags |= wsm_wait(&p3mor, TRUE);
 #endif
             break;
         case OUTSIDE_STATE:
@@ -1508,7 +1543,7 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
             mnu_flags |= MU_M2;
             rect_change(mtree, &p2mor, cur_menu, FALSE);
 #if CONF_WITH_WORKSPACES
-            mnu_flags |= wsm_wait(&p3mor);
+            mnu_flags |= wsm_wait(&p3mor, FALSE);
 #endif
             main_rect = THEACTIVE;
             leave_flag = FALSE;
@@ -1594,15 +1629,21 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
                 }
             }
             if (menu_state != INTITLE_STATE)
+            {
+#if CONF_WITH_WORKSPACES
+                mn_wsclick(rets[0], rets[1]);   /* on to the menu for workspaces: see hctl_rect() */
+#endif
                 break;
+            }
             buparm ^= 0x00000001;
         }
 
         /* do menus */
 
 #if CONF_WITH_WORKSPACES
-        /* on to the menu for workspaces: hctl_rect() sees where the mouse is */
-        if (!(ev_which & MU_BUTTON) && (mn_wshit(rets[0], rets[1]) || mn_onplace(rets[0], rets[1])))
+        /* no menu is down, and that one waits for a click; or on a place */
+        if (!(ev_which & MU_BUTTON)
+         && (((menu_state == START_STATE) && mn_onws(rets[0], rets[1])) || mn_onplace(rets[0], rets[1])))
         {
             if (cur_item != NIL)
                 do_chg(mtree, cur_item, SELECTED, FALSE, FALSE, TRUE);
@@ -2004,6 +2045,10 @@ void mn_bar(OBJECT *tree, WORD showit)
 #endif
         rlr->p_mntree = tree;
         mn_active = p;
+#if CONF_WITH_WORKSPACES
+        if ((p != gl_mnppd) && gl_mnppd && (gl_mnppd == ws_desktop(ws)))
+            ws_syscolours();        /* before the new one sets its own */
+#endif
         gl_mnppd = p;
 #if CONF_WITH_WORKSPACES
         if (ws->ws_focus)               /* the others go: that is the screen manager's work */

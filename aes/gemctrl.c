@@ -1000,7 +1000,7 @@ static void hctl_rect(void)
 
 #if CONF_WITH_WORKSPACES
 again:
-    while (gl_mntree && mn_wshit(xrat, yrat))
+    while (gl_mntree && mn_wshit())
     {
         WSPICK pick;
 
@@ -1013,7 +1013,7 @@ again:
     }
     if (ws->ws_mcycle.g_w && inside(xrat, yrat, &ws->ws_mcycle))
         return;                     /* the mouse is on the gadget: see ws_button() */
-    if (mn_onplace(xrat, yrat))
+    if (mn_onplace(xrat, yrat) || mn_onws(xrat, yrat))
         return;                     /* that has its own program */
 #endif
     if ( gl_mntree )
@@ -1125,7 +1125,7 @@ again:
 #endif
         }
 #if CONF_WITH_WORKSPACES
-        else if (mn_wshit(xrat, yrat))  /* the mouse went on to that menu */
+        else if (mn_wshit())            /* a click that was on that menu's title */
             goto again;
 #endif
     }
@@ -1325,7 +1325,12 @@ void ctlmgr(void)
             }
             wh = wm_find(rets[0], rets[1]);
             if (gl_mint && inside(rets[0], rets[1], &gl_rmenu))
-                ;                       /* in the menu bar: no window's */
+            {                           /* in the menu bar: no window's */
+#if CONF_WITH_WORKSPACES
+                if (gl_mntree && mn_wsclick(rets[0], rets[1]))
+                    hctl_rect();
+#endif
+            }
             else if (wh > 0)
                 hctl_window( wh, rets[0], rets[1] );
             else if (gl_mint && (wh == 0))

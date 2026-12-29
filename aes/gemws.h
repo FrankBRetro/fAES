@@ -341,6 +341,7 @@ BOOL ws_stage(WSPACE *w);           /* it stays to be seen below what is for all
 #define MS_FOCUS     0x5763     /* to the screen manager: another program is active, see app_focus() */
 #define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
 BOOL ws_newcolours(void);
+void ws_syscolours(void);
 void ws_ended(WSPACE *w);
 void ws_again(void);
 WORD ws_exec(WORD doex, WORD isgem, WORD isover, const char *pcmd, const char *ptail);

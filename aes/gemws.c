@@ -162,6 +162,8 @@ static BOOL want_clean;             /* there may be an empty one */
 #define VS_TAKE     8
 #define VS_GIVE     9
 #define VS_DIRTY    10
+#define VS_BUSY     11
+#define VS_ALONE    12
 
 typedef struct
 {
@@ -676,19 +678,23 @@ BOOL ws_vdi(WORD **pb)
 
 
 /* the colours of the workspace that is shown now */
-static void get_palette(WSPACE *w)
+static void get_colours(WORD *pal, WORD n)
 {
     WORD i;
 
-    if (!w->ws_palette)
-        return;
-    for (i = 0; i < w->ws_ncolors; i++)
+    for (i = 0; i < n; i++)
     {
         intin[0] = i;
         intin[1] = 0;
         vdi(26, 0, 2);
-        memcpy(w->ws_palette + 3 * i, intout + 1, 3 * sizeof(WORD));
+        memcpy(pal + 3 * i, intout + 1, 3 * sizeof(WORD));
     }
+}
+
+static void get_palette(WSPACE *w)
+{
+    if (w->ws_palette)
+        get_colours(w->ws_palette, w->ws_ncolors);
 }
 
 
@@ -847,6 +853,10 @@ static WORD nsaved;                 /* words that are in the table */
 #define IN_MAP(m,i) ((m)[(i) >> 3] & (0x80 >> ((i) & 7)))
 #define word_at(i)  (((i) < LOW1_WORDS) ? LOW1 + (i) : LOW2 + ((i) - LOW1_WORDS))
 
+/* in a loop over all of them, about 60000: on to the next 32, as none of these is in m.  Nearly all are
+ * passed that way; one by one it took an ST 5 seconds until a new workspace was seen */
+#define PASS_32(m,i) if (!((i) & 31) && !*(const ULONG *)((m) + ((i) >> 3))) { (i) += 31; in = FALSE; continue; }
+
 static void get_words(UWORD *buf)
 {
     memcpy(buf, LOW1, LOW1_WORDS * 2L);
@@ -934,6 +944,43 @@ static void hw_copy(ULONG *from, ULONG *to)
 
 
 /*
+ * The user's colours, which a new workspace gets: those of the first one while the desktop
+ * is the active program there.  Some programs set others as long as theirs is the top window
+ * (the themes of a terminal), so they are noted when another program takes over from it.
+ */
+static WORD *sys_palette;           /* VDI values */
+static ULONG *sys_hw;               /* and the registers */
+static BOOL sys_known;
+
+void ws_syscolours(void)
+{
+    if ((ws != &ws_first) || (ws != ws_front) || (gl_nplanes > 8))
+        return;
+    if (!sys_palette)
+        sys_palette = dos_alloc_anyram(3L * sizeof(WORD) << gl_nplanes);
+    if (!sys_hw)
+        sys_hw = dos_alloc_anyram(hw_size());
+    if (!sys_palette || !sys_hw)
+        return;
+    if (sys_known && !memcmp(sys_hw, HW_PALETTE, hw_size()))
+        return;
+    hw_copy(HW_PALETTE, sys_hw);
+    get_colours(sys_palette, 1 << gl_nplanes);
+    sys_known = TRUE;
+}
+
+
+/* not Vsync(): the kernel would let others run meanwhile */
+static void wait_vbl(void)
+{
+    LONG now = *(volatile LONG *)0x466;
+
+    while (*(volatile LONG *)0x466 == now)
+        ;
+}
+
+
+/*
  * Make workspace w know what it needs of the TOS's variables, and the kernel
  * which they are.  The workspace that is shown is the current one.
  */
@@ -952,7 +999,7 @@ static BOOL learn(WSPACE *w)
     la = linea();
     size = min(*(LONG *)0x432, 0x20000L) - (LONG)LOW2;  /* _membot */
     nwords = LOW1_WORDS + size / 2;
-    nmaps = (nwords + 7) / 8;
+    nmaps = ((nwords + 31) / 32) * 4;
 
     for (q = &ws_first; q; q = q->ws_next)
     {
@@ -987,12 +1034,18 @@ static BOOL learn(WSPACE *w)
         mine = base + nwords;
         now = mine + nwords;
         /* the monitor changes its mode twice: meanwhile it shows an empty screen */
+        spr_vscreen(VS_BUSY, NULL);
         bzero((void *)w->ws_vs.vs_base, screen_size(w->ws_vmode));
         Setscreen(-1L, w->ws_vs.vs_base, -1, 0);
         Vsync();
+        spr_vscreen(VS_BUSY, NULL);
         imra = mfp[0x13];
         imrb = mfp[0x15];
-        mfp[0x13] = mfp[0x15] = 0;
+        mfp[0x13] = 0;
+        /* the 200 Hz timer goes on if the kernel can do without the TOS for it: its clock does not
+         * lose time, and threads that play music are not kept waiting */
+        mfp[0x15] = (spr_vscreen(VS_ALONE, (void *)1L) == 0) ? (imrb & 0x20) : 0;
+        get_words(base);            /* keys may have come meanwhile */
 
         open_rom_vdi(ws_front->ws_vmode, (tmp + 255) & ~255L);
         hw_copy(ws_front->ws_vs.vs_pal, HW_PALETTE);    /* what is on the screen keeps its colours */
@@ -1003,16 +1056,17 @@ static BOOL learn(WSPACE *w)
         get_words(mine);
         w->ws_vs.vs_rez = Getrez();
         w->ws_vs.vs_mode = HAS_VIDEL ? w->ws_vmode : -1;
-        Vsync();                    /* the BIOS sets some colours there */
-        hw_copy(HW_PALETTE, w->ws_vs.vs_pal);
         put_words(base);
+        wait_vbl();                 /* the BIOS sets some colours there */
+        hw_copy(HW_PALETTE, w->ws_vs.vs_pal);
 
         V_BAS_AD = screen;
         Setscreen(-1L, (ws_front->ws_vs.vs_tos && ws_front->ws_vs.vs_phys) ? ws_front->ws_vs.vs_phys : ws_front->ws_vs.vs_base, -1, 0);
-        Vsync();
+        wait_vbl();
         set_mode(ws_front->ws_vmode);
         hw_copy(ws_front->ws_vs.vs_pal, HW_PALETTE);
         *(LONG *)0x400 = etv;
+        spr_vscreen(VS_ALONE, NULL);
         mfp[0x13] = imra;
         mfp[0x15] = imrb;
         dos_free((void *)tmp);
@@ -1029,12 +1083,32 @@ static BOOL learn(WSPACE *w)
     }
 
     /* which ones: they stay in for the others when a third resolution comes */
+    for (i = 0; i < nwords; i++)
+    {
+        UWORD *p;
+
+        if (!same && !(i & 1))          /* two at once: hardly any are different */
+            while ((i < nwords - 2) && (*(ULONG *)(mine + i) == *(ULONG *)(now + i)))
+                i += 2;
+        if (same)
+        {
+            if (LA(-46) < LOW2)
+                break;
+            if (i < (LA(-46) - LOW2) + LOW1_WORDS)
+                i = (LA(-46) - LOW2) + LOW1_WORDS;
+            if ((i >= nwords) || (word_at(i) >= LA(4)))
+                break;
+        }
+        p = word_at(i);
+        if (!not_ours(p) && (always(p) || (!same && (mine[i] != now[i]))))
+            newmap[i >> 3] |= 0x80 >> (i & 7);
+    }
+    if (!same && (LA(-46) >= LOW2))
+        for (i = (LA(-46) - LOW2) + LOW1_WORDS; (i < nwords) && (word_at(i) < LA(4)); i++)
+            newmap[i >> 3] |= 0x80 >> (i & 7);
     for (i = 0, n = 0, ranges = 0, in = FALSE; i < nwords; i++)
     {
-        UWORD *p = word_at(i);
-
-        if (!IN_MAP(newmap, i) && !not_ours(p) && (always(p) || (!same && (mine[i] != now[i]))))
-            newmap[i >> 3] |= 0x80 >> (i & 7);
+        PASS_32(newmap, i)
         if (IN_MAP(newmap, i))
         {
             n++;
@@ -1063,6 +1137,7 @@ static BOOL learn(WSPACE *w)
     newtable->curflag = (UBYTE *)LA(-340);
     for (i = 0, k = -1, in = FALSE; i < nwords; i++)
     {
+        PASS_32(newmap, i)
         if (IN_MAP(newmap, i))
         {
             if (!in || (i == LOW1_WORDS))
@@ -1082,8 +1157,10 @@ static BOOL learn(WSPACE *w)
         from = q->ws_vs.vs_save;
         for (i = 0, n = 0, k = 0; i < nwords; i++)
         {
-            BOOL was = oldmap && IN_MAP(oldmap, i);
+            BOOL was;
 
+            PASS_32(newmap, i)
+            was = oldmap && IN_MAP(oldmap, i);
             if (IN_MAP(newmap, i))
                 saves[j][n++] = (was && (q != ws_front)) ? from[k] : base[i];
             if (was)
@@ -1093,6 +1170,8 @@ static BOOL learn(WSPACE *w)
             memcpy(saves[nq], saves[j], n * 2L);
     }
     for (i = 0, n = 0; i < nwords; i++)
+    {
+        PASS_32(newmap, i)
         if (IN_MAP(newmap, i))
         {
             if (!same)
@@ -1105,6 +1184,7 @@ static BOOL learn(WSPACE *w)
                 saves[nq][n] = 0;               /* V_CUR_OF, V_CUR_XY */
             n++;
         }
+    }
     if (!same)
         w->ws_vs.vs_devtab = *(ULONG *)(mine + ((LA(-692) - LOW2) + LOW1_WORDS));
 
@@ -1215,6 +1295,7 @@ BOOL ws_show(WSPACE *w)
         return FALSE;               /* a menu; an alert is no reason */
 
     direct = TRUE;
+    spr_vscreen(VS_BUSY, NULL);
     ws_use(old);
     get_palette(old);
     hw_copy(HW_PALETTE, old->ws_vs.vs_pal);
@@ -2194,8 +2275,10 @@ static WORD open_one(WORD mode)
     if (w->ws_ncolors == ws_first.ws_ncolors)
     {
         /* the colours the user has chosen */
-        memcpy(w->ws_palette, ws_first.ws_palette, 3L * sizeof(WORD) * w->ws_ncolors);
-        memcpy(w->ws_vs.vs_pal, ws_first.ws_vs.vs_pal, hw_size());
+        BOOL sys = sys_known && ws_first.ws_mnppd && (ws_first.ws_mnppd != ws_desktop(&ws_first));
+
+        memcpy(w->ws_palette, sys ? sys_palette : ws_first.ws_palette, 3L * sizeof(WORD) * w->ws_ncolors);
+        memcpy(w->ws_vs.vs_pal, sys ? sys_hw : ws_first.ws_vs.vs_pal, hw_size());
         if (w->ws_planes)
             pl_palette(w, TRUE);
     }
