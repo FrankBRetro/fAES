@@ -983,6 +983,9 @@ static BOOL learn(WSPACE *w)
 
         mine = base + nwords;
         now = mine + nwords;
+        /* the monitor changes its mode twice: meanwhile it shows an empty screen */
+        bzero((void *)w->ws_vs.vs_base, screen_size(w->ws_vmode));
+        Setscreen(-1L, w->ws_vs.vs_base, -1, 0);
         Vsync();
         imra = mfp[0x13];
         imrb = mfp[0x15];
@@ -1002,6 +1005,8 @@ static BOOL learn(WSPACE *w)
         put_words(base);
 
         V_BAS_AD = screen;
+        Setscreen(-1L, (ws_front->ws_vs.vs_tos && ws_front->ws_vs.vs_phys) ? ws_front->ws_vs.vs_phys : ws_front->ws_vs.vs_base, -1, 0);
+        Vsync();
         set_mode(ws_front->ws_vmode);
         hw_copy(ws_front->ws_vs.vs_pal, HW_PALETTE);
         *(LONG *)0x400 = etv;
@@ -1199,8 +1204,18 @@ BOOL ws_show(WSPACE *w)
     ws_use(w);
     if ((w->ws_vmode != old->ws_vmode) || old->ws_vs.vs_tos)
     {
+        /*
+         * The shifter takes the address at the next picture, but the resolution and the
+         * colours at once: so these come after the VBL, and no picture is half the old one.
+         */
+        BOOL its = w->ws_vs.vs_tos && w->ws_vs.vs_phys;     /* a screen of its program */
+
+        if (!HAS_VIDEL)
+            Setscreen(-1L, its ? w->ws_vs.vs_phys : w->ws_vs.vs_base, -1, 0);
         Vsync();                    /* not while the pointer is being drawn */
-        set_mode(w->ws_vmode);
+        set_mode((its && !HAS_VIDEL && !HAS_TT_SHIFTER) ? w->ws_vs.vs_hwrez : w->ws_vmode);
+        if (!HAS_VIDEL)
+            hw_copy(w->ws_vs.vs_pal, HW_PALETTE);
         if (old->ws_vs.vs_tos && !w->ws_vs.vs_tos && (w->ws_leftx || w->ws_lefty))
         {
             x = w->ws_leftx;        /* where it was: nobody has seen it since */
@@ -4214,6 +4229,18 @@ static LONG run_command(const char *cmd)
         pick.app = gl_mnppd;
         pick.op = is(arg[1], "OTHERS") ? WSM_OTHERS : is(arg[1], "ALL") ? WSM_HIDEALL
                     : is(arg[1], "NONE") ? WSM_SHOWALL : is(arg[1], "DESK") ? WSM_DESK : 0;
+        if (argc > 2)                           /* all but this one, whoever is active */
+        {
+            WORD i;
+
+            for (i = gl_poolfirst, pick.app = NULL; i < totpds; i++)
+            {
+                AESPD *p = pd_index(i);
+
+                if ((p->p_mintpid >= 0) && ((number(arg[2]) == p->p_pid) || is_app(p, arg[2])))
+                    pick.app = p;
+            }
+        }
         if (!pick.op || !pick.app)
             return pick.op ? RC_WARN : RC_ERROR;
         ws_chosen(&pick);

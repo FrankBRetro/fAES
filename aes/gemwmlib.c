@@ -1130,8 +1130,9 @@ void w_bldactive(WORD w_handle)
     corner_x = -1;          /* assume no corner (SIZER or dummy) */
     if ((havehbar && havevbar) || (kind & SIZER))
     {
-        corner_x = t.g_w - bar_iw - ADJ3DSTD;
-        corner_y = t.g_h - bar_ih - ADJ3DSTD;
+        /* in line with the arrows: in low resolution the bars are a dot narrower */
+        corner_x = t.g_w - bar_w + ADJ3DSTD;
+        corner_y = t.g_h - bar_h + ADJ3DSTD;
     }
     /* if we have a SIZER but no bars, we draw a vertical bar */
     if ((!havevbar && !havehbar) && (kind & SIZER))
