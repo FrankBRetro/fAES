@@ -12,8 +12,11 @@
 
 #if CONF_WITH_WALLPAPER
 
+#include "gsxdefs.h"
+
 #define WALL_COLOURS -1         /* wall_dialog(): the user wants the other dialog */
 
+void *wall_named(const char *name, FDB *pic, WORD w, WORD h);
 BOOL wall_can(void);
 LONG wall_native(LONG what, LONG a, LONG b, LONG c, const void *d, LONG e);            /* this screen can have one */
 void wall_background(void);     /* put it into the desktop's tree */

@@ -740,22 +740,31 @@ static void men_update(void)
 
 
 /*
- * SpriNT, on an Atari or on the Mac: who made what this is made of.  'where' is 1 for
- * what is in both, 2 for the Mac only, 3 for an Atari only.
+ * SpriNT, on an Atari or on the Mac.  First a picture of the place that the version
+ * is named after, then with "More info..." who made what this is made of.
+ *
+ * 'where' is 1 for what is in both, 2 for the Mac only, 3 for an Atari only.
  */
-#define ABOUT_WIDTH 40
+#define ABOUT_WIDTH 38
 
-static const struct
+typedef struct
 {
     WORD where;
     const char *text;
-} credits[] =
+} ABOUT_LINE;
+
+static const ABOUT_LINE about[] =
 {
     { 2, "* S p r i N T t o M a c *" },
     { 3, "* S p r i N T *" },
     { 1, "Version 1.0 \"Tyndrum\"" },
     { 1, "\275 2026 Francis C Bullen" },
     { 1, "" },
+    { 1, "It's not a marathon, it's a SpriNT" }
+};
+
+static const ABOUT_LINE credits[] =
+{
     { 1, "Free software: GNU GPL, version 2 or" },
     { 1, "later. Share it and change it as you" },
     { 1, "like. There is no warranty." },
@@ -773,53 +782,179 @@ static const struct
 };
 
 #if CONF_DESK_STANDALONE
-static void about_sprint(WORD system)
+/*
+ * The picture is not in the program: it is read when it is to be seen, and its memory
+ * is free again after that.  Without the file, or with too little memory, the box is
+ * without it.  The file: "TYN1", then for ST low, ST medium, and high and all others
+ * the bytes per line, the lines, and where it is in the file; big-endian, 1 plane.
+ */
+#define ABOUT_PICTURE "C:\\GEM\\TYNDRUM.PIC"
+
+typedef struct
 {
-    OBJECT tree[ARRAY_SIZE(credits) + 2], *obj;
-    WORD i, n = 1, last;
+    char magic[4];
+    struct
+    {
+        WORD wb, h;
+        LONG at;
+    } size[3];
+} ABOUT_HEADER;
+
+static char *about_picture(BITBLK *bit)
+{
+    ABOUT_HEADER *head;
+    LONG size;
+    char *mem;
+    WORD i;
+
+    dos_sdta(&G.g_wdta);
+    if (dos_sfirst(ABOUT_PICTURE, 0) != 0)
+        return NULL;
+    size = G.g_wdta.d_length;
+    if ((size < (LONG)sizeof(ABOUT_HEADER)) || (size > 32000L))
+        return NULL;
+    mem = dos_alloc_anyram(size + 1);
+    if (!mem)
+        return NULL;
+    head = (ABOUT_HEADER *)mem;
+    i = (gl_height >= 400) ? 2 : (gl_width >= 480) ? 1 : 0;
+    if ((dos_load_file(ABOUT_PICTURE, size, mem) != size) || memcmp(head->magic, "TYN1", 4)
+     || (head->size[i].wb & 1) || (head->size[i].at & 1)
+     || (head->size[i].at + (LONG)head->size[i].wb * head->size[i].h > size))
+    {
+        dos_free(mem);
+        return NULL;
+    }
+    bit->bi_pdata = mem + head->size[i].at;
+    bit->bi_wb = head->size[i].wb;
+    bit->bi_hl = head->size[i].h;
+    bit->bi_x = bit->bi_y = 0;
+    bit->bi_color = BLACK;
+
+    return mem;
+}
+
+
+/* returns TRUE for the left one of two buttons */
+static BOOL about_box(const ABOUT_LINE *text, WORD lines, WORD system, WORD type, void *pic, WORD w, WORD h, const char *more)
+{
+    OBJECT tree[ARRAY_SIZE(credits) + 5], *obj;
+    WORD i, n = 0, row = 1, hit, width;
     static const char ok[] = "OK";
 
     bzero(tree, sizeof(tree));
-    for (i = 0, obj = tree + 1; i < ARRAY_SIZE(credits); i++)
+    width = (more && (gl_width < 480)) ? 36 : ABOUT_WIDTH + 1;
+    if (pic)
     {
-        if ((credits[i].where != 1) && (credits[i].where != ((system == 2) ? 2 : 3)))
-            continue;
-        obj->ob_type = G_STRING;
-        obj->ob_spec = (LONG)credits[i].text;
-        obj->ob_width = strlen(credits[i].text);
-        obj->ob_x = (n <= 3) ? (ABOUT_WIDTH - obj->ob_width) / 2 : 1;
-        obj->ob_y = n;
-        obj->ob_height = 1;
-        obj->ob_head = obj->ob_tail = NIL;
-        obj->ob_next = n + 1;
-        n++;
-        obj++;
+        /* on white, also where the box is grey */
+        obj = &tree[++n];
+        obj->ob_type = G_BOX;
+        obj->ob_spec = 0xff1070L;       /* a frame around it */
+        obj = &tree[++n];
+        obj->ob_type = type;
+        obj->ob_spec = (LONG)pic;
+        row += (h + gl_hchar - 1) / gl_hchar + 1;
     }
-    last = n;
-    obj->ob_type = G_BUTTON;
-    obj->ob_flags = SELECTABLE | DEFAULT | EXIT | LASTOB | FL3DBAK | FL3DIND;
-    obj->ob_spec = (LONG)ok;
-    obj->ob_x = 16;
-    obj->ob_y = n + 1;
-    obj->ob_width = 8;
-    obj->ob_height = 1;
-    obj->ob_head = obj->ob_tail = NIL;
-    obj->ob_next = ROOT;
+    for (i = 0; i < lines; i++)
+    {
+        if ((text[i].where != 1) && (text[i].where != ((system == 2) ? 2 : 3)))
+            continue;
+        if (text[i].text[0])
+        {
+            obj = &tree[++n];
+            obj->ob_type = G_STRING;
+            obj->ob_spec = (LONG)text[i].text;
+            obj->ob_width = strlen(text[i].text);
+            obj->ob_height = 1;
+            obj->ob_y = row;
+        }
+        row++;
+    }
+    row++;
+    for (i = more ? 0 : 1; i < 2; i++)
+    {
+        obj = &tree[++n];
+        obj->ob_type = G_BUTTON;
+        obj->ob_flags = SELECTABLE | EXIT | FL3DBAK | FL3DIND | (i ? DEFAULT : 0);
+        obj->ob_spec = (LONG)(i ? ok : more);
+        obj->ob_x = i ? width - 12 : 4;
+        obj->ob_y = row;
+        obj->ob_width = i ? 8 : 14;
+        obj->ob_height = 1;
+    }
+    tree[n].ob_flags |= LASTOB;
+    for (i = 1; i <= n; i++)
+    {
+        tree[i].ob_head = tree[i].ob_tail = NIL;
+        tree[i].ob_next = (i < n) ? i + 1 : ROOT;
+    }
     tree[ROOT].ob_next = NIL;
     tree[ROOT].ob_head = 1;
-    tree[ROOT].ob_tail = last;
+    tree[ROOT].ob_tail = n;
     tree[ROOT].ob_type = G_BOX;
     tree[ROOT].ob_flags = FL3DBAK;
     tree[ROOT].ob_state = OUTLINED;
     tree[ROOT].ob_spec = 135424L;
-    tree[ROOT].ob_width = ABOUT_WIDTH;
-    tree[ROOT].ob_height = n + 3;
-    for (i = 0; i <= last; i++)
+    tree[ROOT].ob_width = width;
+    tree[ROOT].ob_height = row + 2;
+    for (i = 0; i <= n; i++)
         rsrc_obfix(tree, i);
+    for (i = 1; i <= n; i++)            /* in the middle; the credits half a character from the left */
+        if (!more && (tree[i].ob_type == G_STRING))
+            tree[i].ob_x = gl_wchar / 2;
+        else if (!more || (tree[i].ob_type == G_STRING))
+            tree[i].ob_x = (tree[ROOT].ob_width - tree[i].ob_width) / 2;
+    if (pic)
+    {
+        for (i = 1; i <= 2; i++)
+        {
+            tree[i].ob_width = w;
+            tree[i].ob_height = h;
+            tree[i].ob_x = (tree[ROOT].ob_width - tree[i].ob_width) / 2;
+            tree[i].ob_y = gl_hchar;
+        }
+    }
 
     start_dialog(tree);
-    form_do(tree, 0);
+    hit = form_do(tree, 0) & 0x7fff;
     end_dialog(tree);
+
+    return hit == n - 1;
+}
+
+
+static void about_sprint(WORD system)
+{
+    BITBLK bit;
+    WORD type = G_IMAGE, w = 0, h = 0;
+    void *mem = NULL, *pic = &bit;
+#if CONF_WITH_WALLPAPER
+    FDB photo;
+
+    /* SpriNTtoMac has the photo itself, in colour */
+    mem = wall_named("Tyndrum", &photo, 288, 162);
+    if (mem)
+    {
+        type = G_PICTURE;
+        pic = &photo;
+        w = photo.fd_w;
+        h = photo.fd_h;
+    }
+#endif
+    if (!mem)
+    {
+        mem = about_picture(&bit);
+        if (mem)
+        {
+            w = bit.bi_wb * 8;
+            h = bit.bi_hl;
+        }
+    }
+
+    while (about_box(about, ARRAY_SIZE(about), system, type, mem ? pic : NULL, w, h, "More info..."))
+        about_box(credits, ARRAY_SIZE(credits), system, 0, NULL, 0, 0, NULL);
+    if (mem)
+        dos_free(mem);
 }
 #endif
 

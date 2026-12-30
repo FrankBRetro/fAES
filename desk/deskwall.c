@@ -119,6 +119,31 @@ static LONG find(const char *name)
 }
 
 
+/* the picture with this name, in this size, for a G_PICTURE; its memory is to be freed.  NULL: none */
+void *wall_named(const char *name, FDB *pic, WORD w, WORD h)
+{
+    LONG n;
+
+    if (!wall_can() || ((n = find(name)) < 0))
+        return NULL;
+    pic->fd_w = w = (w + 15) & ~15;
+    pic->fd_h = h;
+    pic->fd_wdwidth = w / 16;
+    pic->fd_stand = 0;
+    pic->fd_nplanes = gl_nplanes;
+    pic->fd_addr = dos_alloc_anyram((LONG)pic->fd_wdwidth * 2 * gl_nplanes * h);
+    if (!pic->fd_addr)
+        return NULL;
+    if (!wall_nf(feature + MV_WALL, n, pic->fd_addr, (LONG)w, (LONG)h, (LONG)gl_nplanes, (LONG)FILL))
+    {
+        dos_free(pic->fd_addr);
+        return NULL;
+    }
+
+    return pic->fd_addr;
+}
+
+
 /* our workspace; and the name of its picture, if it has one of its own */
 static WORD own(char *name)
 {
