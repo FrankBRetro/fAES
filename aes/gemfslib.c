@@ -541,6 +541,35 @@ static BOOL fs_shorten(char *to, const char *name)
 
 
 /*
+ *  Is there a file of this name in the folder?  'path' ends with a mask.  Such
+ *  a name is to stay as it is: a drive with 8.3 names may have some with
+ *  spaces (the Mac's folder does, when longer names are cut)
+ */
+static BOOL fs_there(const char *path, const char *name)
+{
+    char all[LEN_ZPATH+1];
+    DTA mine, *user_dta;
+    const char *p, *end = path;
+    LONG ret;
+
+    for (p = path; *p; p++)
+        if (*p == '\\')
+            end = p + 1;
+    if ((end - path) + strlen(name) > LEN_ZPATH)
+        return FALSE;
+    memcpy(all, path, end - path);
+    strcpy(all + (end - path), name);
+
+    user_dta = dos_gdta();
+    dos_sdta(&mine);
+    ret = dos_sfirst(all, 0);
+    dos_sdta(user_dta);
+
+    return ret == 0;
+}
+
+
+/*
  *  Make a particular path the active path.  This involves
  *  reading its directory, initializing a file list, and filling
  *  out the information in the path node.  Then sort the files.
@@ -1302,7 +1331,7 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
                 ob_change(tree,FSOK,NORMAL,TRUE);/* (so deselect the button) */
                 break;
             }
-            if (lf && lf->drive83 && fs_shorten(lf->name, fs_getname(ad_fname)))
+            if (lf && lf->drive83 && !fs_there(locstr, fs_getname(ad_fname)) && fs_shorten(lf->name, fs_getname(ad_fname)))
             {                           /* the drive would cut it off: show what */
                 fs_putname(tree);       /*  is left of it, for another OK        */
                 ob_draw(tree, FSSELECT, MAX_DEPTH);
