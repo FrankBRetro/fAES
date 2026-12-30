@@ -1,7 +1,8 @@
 /*
  * gemmint.c - MiNT support for the AES (see doc/mint-aes-plan.txt)
  *
- * Copyright (C) 2026 The EmuTOS development team
+ * Copyright (C) 2026 Francis C Bullen
+ * Parts of it: Copyright (C) 2002-2026 The EmuTOS development team
  *
  * Authors:
  *  FCB   Francis C Bullen

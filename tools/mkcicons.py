@@ -180,7 +180,7 @@ def main():
     text = open(sys.argv[1]).read()
     f = open(sys.argv[2], 'w')
     f.write('/*\n * deskcicn.c - the colour icons of the desktop\n *\n * Made from icons.c by tools/mkcicons.py: change it there\n *\n'
-            ' * Copyright (C) 2026 The EmuTOS development team, Francis C Bullen\n *\n'
+            ' * Copyright (C) 2026 Francis C Bullen, Francis C Bullen\n *\n'
             ' * This file is distributed under the GPL, version 2 or at your\n'
             ' * option any later version.  See doc/license.txt for details.\n */\n\n#include "emutos.h"\n\n'
             '#if CONF_DESK_STANDALONE\n\n#include "obdefs.h"\n#include "deskcicn.h"\n\n'

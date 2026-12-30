@@ -3,10 +3,7 @@
  * and writes what comes back to C:\FSEL.TXT, until Cancel is clicked.
  * With SHORT in FSELTEST.ARG it does not say so, to see 8.3 names.
  *
- * Copyright (C) 2026 The EmuTOS development team
- *
- * Authors:
- *  FCB   Francis C Bullen
+ * Copyright (C) 2026 Francis C Bullen
  *
  * This file is distributed under the GPL, version 2 or at your
  * option any later version.  See doc/license.txt for details.

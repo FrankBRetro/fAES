@@ -1,7 +1,7 @@
 EmuTOS AES: inventory of global state (phase 0 of doc/mint-aes-plan.txt)
 =========================================================================
 
-Copyright 2026 The EmuTOS development team.  Authors: FCB Francis C Bullen.
+Copyright 2026 Francis C Bullen.
 This file is distributed under the GPL, version 2 or at your option any
 later version.  See doc/license.txt for details.
 

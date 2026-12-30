@@ -2,7 +2,8 @@
  * deskext.c - public-interface replacements for the AES, VDI, BIOS and
  *             BDOS internals that the ROM desktop links against directly
  *
- * Copyright (C) 2002-2026 The EmuTOS development team
+ * Copyright (C) 2026 Francis C Bullen
+ * Parts of it: Copyright (C) 2002-2026 The EmuTOS development team
  *
  * Authors:
  *  FCB   Francis C Bullen

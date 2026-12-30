@@ -777,8 +777,12 @@ static const ABOUT_LINE credits[] =
     { 1, "EmuTOS: \275 The EmuTOS development team" },
     { 1, "  and Digital Research, Caldera, Lineo" },
     { 2, "SoftFloat, libretro, stb_image" },
-    { 2, "" },
-    { 2, "Each has its own notes: see COPYING." }
+    { 1, "" },
+    { 1, "They did not make or approve this:" },
+    { 1, "please send problems to us, not them." },
+    { 3, "  github.com/FrankBRetro/sprint" },
+    { 2, "  github.com/FrankBRetro/SpriNTtoMac" },
+    { 1, "New code written with Claude, an AI." }
 };
 
 #if CONF_DESK_STANDALONE

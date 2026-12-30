@@ -6,8 +6,17 @@ multitasking under MiNT 1.04 (the MultiTOS 1.0 kernel), as Atari planned for
 AES 4.0.
 
 EmuTOS is the work of the EmuTOS development team: see `doc/authors.txt`.
+It is based on GEM by Digital Research, Caldera and Lineo.
 This fork keeps its licence, the GNU General Public License version 2 or
-later (`doc/license.txt`). New files: FCB Francis C Bullen.
+later (`doc/license.txt`). New files are Copyright (C) 2026 Francis C Bullen.
+
+This is a separate project. The EmuTOS team did not make these changes, has not
+approved them, and is not to blame for their faults: please report problems at
+https://github.com/FrankBRetro/fAES/issues and not to them. For EmuTOS itself,
+go to its own page.
+
+The new code was written with an AI model, Anthropic's Claude, directed and
+tested by Francis C Bullen.
 
 ## What is here
 

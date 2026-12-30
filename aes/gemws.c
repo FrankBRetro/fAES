@@ -1,7 +1,8 @@
 /*
  * gemws.c - workspaces: several screens, each with programs of its own
  *
- * Copyright (C) 2026 The EmuTOS development team
+ * Copyright (C) 2026 Francis C Bullen
+ * Parts of it: Copyright (C) 2002-2026 The EmuTOS development team
  *
  * Authors:
  *  FCB   Francis C Bullen
