@@ -27,6 +27,7 @@
 #include "funcdef.h"
 #include "gemdos.h"
 
+#include "string.h"
 #include "gemgraf.h"
 #include "aesprg.h"
 #include "gemgsxif.h"
@@ -859,6 +860,8 @@ static BOOL gr_svgicon(WORD state, const ICONBLK *ib)
  */
 void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
 {
+    BOOL    image = TRUE, label = (ib->ib_ptext[0] != '\0');
+    GRECT   r;
     WORD    *pdata, *pmask;
     WORD    fgcol, bgcol, tmp;
     WORD    ch;
@@ -868,6 +871,30 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
     ch = ib->ib_char;
     pi = (GRECT *)&ib->ib_xicon;
     pt = (GRECT *)&ib->ib_xtext;
+
+    /* often only one of the two is in sight: each costs an ST some milliseconds */
+    r = *pi;
+    if (ch & 0x00ff)
+    {
+        r.g_x -= gl_wchar;
+        r.g_y -= gl_hchar;
+        r.g_w += 2 * gl_wchar;
+        r.g_h += 2 * gl_hchar;
+    }
+    image = gsx_chkclip(&r);
+    r = *pt;                            /* the text may be wider than that, and is centred */
+    if (label)
+    {
+        WORD w = strlen(ib->ib_ptext) * gl_wschar;
+
+        if (w > r.g_w)
+        {
+            r.g_x -= (w - r.g_w) / 2 + 1;
+            r.g_w = w + 2;
+        }
+        r.g_h = max(r.g_h, gl_hschar);
+        label = gsx_chkclip(&r);
+    }
 
     /* crack the color/char definition word */
     fgcol = (ch >> 12) & 0x000f;
@@ -915,17 +942,18 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
 #if CONF_AES_LOADABLE
             aes_purewhite(TRUE);
 #endif
-            gr_gblt(pmask, pi, WHITE, fgcol);
+            if (image)
+                gr_gblt(pmask, pi, WHITE, fgcol);
 #if CONF_AES_LOADABLE
             aes_purewhite(FALSE);
 #endif
         }
         else
 #endif
-        if (!svg)
+        if (!svg && image)
             gr_gblt(pmask, pi, bgcol, fgcol);
         /* do not draw background rectangle for icon text if the string is empty */
-        if (ib->ib_ptext[0])
+        if (label)
         {
             if (cicon && (state & SELECTED))
                 gr_rect(fgcol, IP_SOLID, pt);
@@ -938,14 +966,14 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
 #if CONF_WITH_COLOUR_ICONS
     if (cicon)
     {
-        if (!svg)
+        if (!svg && image)
             gr_colourblit(pdata, pi, cicon->num_planes);
         if (state & SELECTED)
         {
             tmp = fgcol;
             fgcol = bgcol;
             bgcol = tmp;
-            if (!cicon->sel_data && !svg)   /* check if we need to darken */
+            if (!cicon->sel_data && !svg && image)   /* check if we need to darken */
             {
                 WORD *mask = dither_mask(pmask, pi->g_w, pi->g_h);
                 if (mask)               /* malloc ok */
@@ -958,21 +986,22 @@ void gr_gicon(WORD state, ICONBLK *ib, CICON *cicon)
     }
     else
 #endif
-    if (!svg)
+    if (!svg && image)
     {
         gr_gblt(pdata, pi, fgcol, bgcol);
     }
 
     /* draw the character */
     gsx_attr(TRUE, MD_TRANS, fgcol);
-    if (ch)
+    if (ch && image)
     {
         intin[0] = ch;
         gsx_tblt(SMALL, ib->ib_xicon+ib->ib_xchar, ib->ib_yicon+ib->ib_ychar, 1);
     }
 
     /* draw the label */
-    gr_gtext(TE_CNTR, SMALL, ib->ib_ptext, pt);
+    if (label)
+        gr_gtext(TE_CNTR, SMALL, ib->ib_ptext, pt);
 }
 
 

@@ -471,6 +471,9 @@ void win_bldview(WNODE *pwin, GRECT *r)
         SCREENINFO *si;
         USERBLK *ub;
         ICONBLK *ib;
+#if CONF_WITH_BACKGROUNDS && !CONF_WITH_LAYERS
+        LONG spec;
+#endif
 
         /* calc offset */
         yoff = r_cnt * G.g_ihspc;
@@ -493,6 +496,12 @@ void win_bldview(WNODE *pwin, GRECT *r)
         /* build object */
         obj = &G.g_screen[obid];
         obj->ob_state = INITIAL_ICON_STATE;
+#if CONF_WITH_BACKGROUNDS && !CONF_WITH_LAYERS
+        /* on white the mask of an icon and the box behind its name would change nothing */
+        spec = G.g_screen[pwin->w_root].ob_spec;
+        if ((G.g_iview == V_ICON) && (!(spec & 0x70) || ((spec & 0x7f) == 0x70)))
+            obj->ob_state |= WHITEBAK;
+#endif
         if (pstart->f_selected)
             obj->ob_state |= SELECTED;
         obj->ob_flags = 0x00;

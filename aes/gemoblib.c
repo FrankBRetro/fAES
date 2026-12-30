@@ -1136,6 +1136,34 @@ static void draw_tree(OBJECT *tree, WORD this, WORD last, WORD startx, WORD star
             again = FALSE;
         }
         obj = tree + this;
+        /* most of them in the fast lane: not in sight, no children, and one beside it */
+        {
+            WORD x0 = x[depth-1], y0 = y[depth-1];
+
+            for (;;)
+            {
+                sy = y0 + obj->ob_y;
+                if ((sy < bottom) && (sy + obj->ob_height >= top))
+                {
+                    sx = x0 + obj->ob_x;
+                    if ((sx < right) && (sx + obj->ob_width >= left))
+                        break;
+                }
+                next = obj->ob_type & 0xff;
+                if (((next != G_ICON) && (next != G_CICON) && (next != G_STRING)) || (obj->ob_head != NIL))
+                    break;
+                next = obj->ob_next;
+                if ((next == last) || (this == ROOT))
+                    return;
+                obj = tree + next;
+                if (obj->ob_tail == this)   /* that is its parent */
+                {
+                    obj = tree + this;
+                    break;
+                }
+                this = next;
+            }
+        }
         x[depth] = sx = x[depth-1] + obj->ob_x;
         y[depth] = sy = y[depth-1] + obj->ob_y;
         if ((sx < right) && (sy < bottom) && (sx + obj->ob_width >= left) && (sy + obj->ob_height >= top))

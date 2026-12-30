@@ -2148,6 +2148,7 @@ WORD hndl_msg(void)
         break;
     case WM_MOVED:
     case WM_SIZED:
+        menu = TRUE;        /* the menu stays as it is, and these can come many times a second */
         pw = win_find(handle);
         if (!pw)
             break;

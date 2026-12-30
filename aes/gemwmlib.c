@@ -1737,31 +1737,54 @@ static BOOL w_move(WORD w_handle, WORD *pstop, GRECT *prc)
 
 
 /*
- *  Is what has been uncovered of a window only its inside, as nearly always when
- *  another one is moved over it?  Then its frame need not be looked at: it gets the
- *  white background that w_cpwalk() would give it.  FALSE: it needs that one.
+ *  What has been uncovered of a window is mostly its inside, when another one is moved
+ *  over it.  There its frame need not be looked at: it gets the white background that
+ *  w_cpwalk() would give it.  Only where the frame comes into sight that is drawn.
+ *  FALSE: nothing has been done, this window is not one of those.
  */
 static BOOL w_blank(WORD wh, const GRECT *pt)
 {
     WINDOW *pw = &gl_win[wh];
     ORECT *po;
-    GRECT w, t;
+    GRECT w, t, u;
     WORD c;
+    BOOL frame = FALSE;
 
     if (gl_layers || !gl_mint || (pw->w_flags & (VF_ICON | VF_AUTOICON)) || pw->w_tools)
         return FALSE;
     c = (wh == gl_wtop) ? pw->w_tcolor[W_BOX] : pw->w_bcolor[W_BOX];
-    if (c & 0x7f)                       /* another colour, or a pattern */
+    if ((c & 0x70) && ((c & 0x7f) != 0x70))     /* another colour, or a pattern: hollow is white */
         return FALSE;
     w_getsize(WS_WORK, wh, &w);
-    if ((pt->g_x < w.g_x) || (pt->g_y < w.g_y)
-     || (pt->g_x + pt->g_w > w.g_x + w.g_w) || (pt->g_y + pt->g_h > w.g_y + w.g_h))
-        return FALSE;
+    rc_copy(pt, &u);                    /* with the shadow, as w_cpwalk() does it */
+    u.g_w += DROP_SHADOW_SIZE;
+    u.g_h += DROP_SHADOW_SIZE;
+    rc_intersect(&gl_rfull, &u);
     for (po = pw->w_rlist; po; po = po->o_link)
     {
         rc_copy(&po->o_gr, &t);
-        if (rc_intersect(pt, &t))
+        if (!rc_intersect(&u, &t))
+            continue;
+        if ((t.g_x >= w.g_x) && (t.g_y >= w.g_y)
+         && (t.g_x + t.g_w <= w.g_x + w.g_w) && (t.g_y + t.g_h <= w.g_y + w.g_h))
             gr_rect(WHITE, IP_HOLLOW, &t);
+        else
+            frame = TRUE;
+    }
+    if (!frame)
+        return TRUE;
+
+    w_bldactive(wh);
+    for (po = pw->w_rlist; po; po = po->o_link)
+    {
+        rc_copy(&po->o_gr, &t);
+        if (!rc_intersect(&u, &t))
+            continue;
+        if ((t.g_x >= w.g_x) && (t.g_y >= w.g_y)
+         && (t.g_x + t.g_w <= w.g_x + w.g_w) && (t.g_y + t.g_h <= w.g_y + w.g_h))
+            continue;
+        gsx_sclip(&t);
+        ob_draw(gl_awind, ROOT, MAX_DEPTH);
     }
 
     return TRUE;
