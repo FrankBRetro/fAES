@@ -37,6 +37,7 @@ void mn_followtop(void);
 BOOL mn_background(OBJECT *tree);
 OBJECT *mn_shown(void);
 void mn_again(void);
+void mn_bare(void);
 BOOL mn_showother(AESPD *gone);
 void mn_init(void);
 AESPD *mn_deskapp(WORD *item, BOOL *isapp);

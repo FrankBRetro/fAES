@@ -336,6 +336,17 @@ static void w_setsize(WORD which, WORD w_handle, GRECT *pt)
 }
 
 
+#if CONF_WITH_WORKSPACES
+/* the area for windows is another one: WSO_BARE */
+void wm_deskarea(void)
+{
+    w_setsize(WS_FULL, DESKWH, &gl_rfull);
+    w_setsize(WS_WORK, DESKWH, &gl_rfull);
+    wm_again();
+}
+#endif
+
+
 static void w_adjust( WORD parent, WORD obj, WORD x, WORD y,  WORD w, WORD h)
 {
     W_ACTIVE[obj].ob_x = x;

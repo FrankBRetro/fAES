@@ -197,6 +197,7 @@ struct wspace
     GRECT   ws_mplaces;         /* and left of the title what mn_place() has given away */
     BOOL    ws_own;             /* a program has opened it for itself: the launcher does not come */
     BOOL    ws_newpal;          /* its program has set colours while it was not shown */
+    AESPD   *ws_bare;           /* who wants no menu bar here: WSO_BARE */
     WORD    ws_focus;           /* only the active program's windows are shown: app_focus() */
     WORD    ws_theme;           /* 0: as AIS_THEME says; n: n - 1 here (WSO_THEME) */
     WORD    ws_vwk;             /* ws_handle is one of ours to close */

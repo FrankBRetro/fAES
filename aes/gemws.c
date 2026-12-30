@@ -308,6 +308,34 @@ void ws_start(void)
 
 
 /* the AES ends: all others have gone */
+#if !CONF_WITH_LAYERS
+typedef void (*MOUSEVEC)(void);
+extern void push_entry(void);       /* gemdosif.S: ws_mouse(), then push_old */
+extern MOUSEVEC push_old;
+MOUSEVEC push_old;
+
+/* the VDI sets it anew whenever a workstation is opened */
+static void push_hook(void)
+{
+    MOUSEVEC *vec = (MOUSEVEC *)((char *)Kbdvbase() + 16);
+
+    if (*vec != push_entry)
+    {
+        push_old = *vec;
+        *vec = push_entry;
+    }
+}
+
+static void push_unhook(void)
+{
+    MOUSEVEC *vec = (MOUSEVEC *)((char *)Kbdvbase() + 16);
+
+    if (*vec == push_entry)
+        *vec = push_old;
+}
+#endif
+
+
 void ws_stop(void)
 {
 #if CONF_WITH_LAYERS
@@ -318,6 +346,9 @@ void ws_stop(void)
     }
 #endif
     ws_watch = 0;
+#if !CONF_WITH_LAYERS
+    push_unhook();
+#endif
     if (several)
         spr_vscreen(VS_FRONT, NULL);
     several = FALSE;
@@ -1282,6 +1313,153 @@ static void ws_launch(WSPACE *w)
 }
 
 
+#if !CONF_WITH_LAYERS
+/*
+ * The mouse goes there, too: who goes on pushing at the edge of the screen gets to the neighbour,
+ * and the pointer comes in at its other side.  At the edge the VDI has nothing to tell us, so
+ * we see each movement before it does.  At the top one has to push more: the menus are there.
+ */
+#define PUSH        70              /* dots beyond the edge */
+#define PUSH_TOP    160
+
+static BOOL push_on;                /* WSO_PUSH */
+static WORD enter_x = -1, enter_y;  /* where the pointer is to come in; -1: where it was */
+
+/* the workspace beside, above or below (1, 2 of its number - 1), or NULL */
+static WSPACE *ws_beside(WORD bit, BOOL more)
+{
+    WORD n = ws_front->ws_num - 1;
+
+    return (((n & bit) == 0) == more) ? ws_nth((n ^ bit) + 1) : NULL;
+}
+
+static void ws_pushed(LONG where)
+{
+    WORD bit = HIWORD(where);
+    BOOL more = LOWORD(where);
+    WSPACE *w = ws_beside(bit, more);
+
+    if (!w || button || ws_front->ws_ctmown || (w->ws_vmode != ws_front->ws_vmode))
+        return;
+    enter_x = (bit == 2) ? xrat : more ? 2 : w->ws_width - 3;
+    enter_y = (bit == 1) ? yrat : more ? w->ws_rfull.g_y + 2 : w->ws_height - 3;
+    ws_show(w);
+    enter_x = -1;
+}
+
+/* in the interrupt: what the mouse has sent */
+void ws_mouse(const signed char *packet);
+void ws_mouse(const signed char *packet)
+{
+    static WORD pushed, last;
+    WORD dx = packet[1], dy = packet[2], bit = 0, by = 0, more = FALSE;
+
+    if (push_on && !button && !ws_front->ws_vs.vs_tos)
+    {
+        if ((xrat <= 0) && (dx < 0))
+            bit = 1, by = -dx;
+        else if ((xrat >= ws_front->ws_width - 1) && (dx > 0))
+            bit = 1, by = dx, more = TRUE;
+        else if ((yrat <= 0) && (dy < 0))
+            bit = 2, by = -dy;
+        else if ((yrat >= ws_front->ws_height - 1) && (dy > 0))
+            bit = 2, by = dy, more = TRUE;
+    }
+    if (bit + more != last)
+        pushed = 0;
+    last = bit + more;
+    if (!bit)
+        return;
+    pushed += by;
+    if (pushed >= (((bit == 2) && !more) ? PUSH_TOP : PUSH))
+    {
+        pushed = 0;
+        forkq(ws_pushed, MAKE_ULONG(bit, more));
+    }
+}
+
+/*
+ * On an STE the picture slides from one workspace to the other, as if they were the quarters
+ * of one large screen: 1 and 2, below them 3 and 4.  Each stays as it is, with its own screen.
+ * Both are copied into one twice as wide or as high, over which the shifter then moves;
+ * its memory is needed only for that long.  Without it one just sees the other one, as before.
+ */
+#define STE_BASE(r) (*(volatile UBYTE *)(0xffff8200L + (r)))
+
+extern BOOL gl_ste;
+
+static void ste_base(LONG adr)
+{
+    STE_BASE(0x01) = adr >> 16;
+    STE_BASE(0x03) = adr >> 8;
+    STE_BASE(0x0d) = adr;           /* last: the others clear it */
+}
+
+static void ws_slide(WSPACE *old, WSPACE *w)
+{
+    /* how fast, in 20ths of the way for each picture: 13 of them */
+    static const UBYTE step[] = { 1, 1, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 0 };
+    LONG mem, base, by, unit;
+    char *a, *b, *to;
+    WORD i, line, from = old->ws_num - 1, num = w->ws_num - 1;
+    BOOL down = ((from ^ num) == 2), back = (num < from);
+
+    if (HAS_VIDEL || HAS_TT_SHIFTER || !gl_ste || (old->ws_vmode != w->ws_vmode)
+     || old->ws_vs.vs_tos || w->ws_vs.vs_tos)
+        return;
+    line = muls(old->ws_width / 8, old->ws_nplanes);
+    if (muls(line, old->ws_height) != 32000)
+        return;
+    mem = (LONG)dos_alloc_stram(2 * 32000L + 2);
+    if (!mem)
+        return;
+    base = (mem + 1) & ~1L;
+
+    a = (char *)(back ? w : old)->ws_vs.vs_base;    /* at the left or above */
+    b = (char *)(back ? old : w)->ws_vs.vs_base;
+    to = (char *)base;
+    if (down)
+    {
+        memcpy(to, a, 32000);
+        memcpy(to + 32000, b, 32000);
+        unit = 32000 / 20;
+    }
+    else
+    {
+        for (i = old->ws_height; i > 0; i--, a += line, b += line)
+        {
+            memcpy(to, a, line);
+            memcpy(to + line, b, line);
+            to += 2 * line;
+        }
+        unit = line / 20;
+    }
+    by = back ? -unit : unit;
+    if (back)
+        base += 20 * unit;
+
+    /* the address is for the next picture, but the rest of each line for this one */
+    wait_vbl();
+    ste_base(base);
+    wait_vbl();
+    if (!down)
+        STE_BASE(0x0f) = line / 2;
+    for (i = 0; step[i]; i++)
+    {
+        base += muls(by, step[i]);
+        ste_base(base);
+        wait_vbl();
+        if ((i == 6) && !w->ws_newpal)
+            hw_copy(w->ws_vs.vs_pal, HW_PALETTE);
+    }
+    ste_base(w->ws_vs.vs_base);
+    wait_vbl();
+    STE_BASE(0x0f) = 0;
+    dos_free((void *)mem);
+}
+#endif
+
+
 BOOL ws_show(WSPACE *w)
 {
     WSPACE *old = ws_front, *mine = ws;
@@ -1323,6 +1501,9 @@ BOOL ws_show(WSPACE *w)
     old->ws_leftx = x = xrat;
     old->ws_lefty = y = yrat;
 
+#if !CONF_WITH_LAYERS
+    ws_slide(old, w);
+#endif
     lay_small(w, 1);                /* before the screen changes */
     ws_front = w;
     if (w->ws_theme != old->ws_theme)
@@ -1357,6 +1538,14 @@ BOOL ws_show(WSPACE *w)
         xrat = x;
         yrat = y;
     }
+#if !CONF_WITH_LAYERS
+    if (enter_x >= 0)
+    {
+        gsx_setmousexy(enter_x, enter_y);
+        xrat = enter_x;
+        yrat = enter_y;
+    }
+#endif
     if (w->ws_vs.vs_tos && w->ws_vs.vs_phys)
     {
         Setscreen(-1L, w->ws_vs.vs_phys, -1, 0);
@@ -1393,6 +1582,12 @@ BOOL ws_show(WSPACE *w)
     lay_small(old, 0);
     lay_rear(ws_behind());
 
+#if !CONF_WITH_LAYERS
+    if (w->ws_vs.vs_tos)
+        push_unhook();
+    else
+        push_hook();
+#endif
     /* the pointer may be over something else now */
     mchange(MAKE_ULONG(xrat, yrat));
     ws_use(mine);
@@ -2823,6 +3018,19 @@ BOOL ws_stage(WSPACE *w)
 
 static WORD ws_command(const char *cmd, char *buf);
 
+/* with or without a menu bar: WSO_BARE */
+static void ws_setbare(AESPD *p)
+{
+    WORD top = p ? 0 : gl_hbox;
+
+    ws->ws_bare = p;
+    r_set(&gl_rfull, 0, top, gl_width, gl_height - top);
+    r_set(&gl_rmenu, 0, 0, p ? 0 : gl_width, top);
+    mn_bare();
+    wm_deskarea();
+}
+
+
 WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
 {
     WSPACE *w, *mine = ws;
@@ -3018,6 +3226,18 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             }
         }
         return 0x100 | ws->ws_theme;
+#if !CONF_WITH_LAYERS
+    case WSO_PUSH:
+        ret = 0x100 | push_on;
+        if ((n & 0xff) != 0xff)
+            push_on = (n != 0);
+        return ret;
+#endif
+    case WSO_BARE:
+        if (n ? (ws->ws_bare != NULL) : (ws->ws_bare != rlr))
+            return ws->ws_bare == rlr;
+        ws_setbare(n ? rlr : NULL);
+        return 1;
 #if CONF_WITH_LAYERS
     case WSO_STAGE:
         w = ws->ws_layers ? ws_nth(lay_staged()) : NULL;
@@ -4501,6 +4721,14 @@ static LONG command(const char *cmd)
 
 void ws_scriptgone(AESPD *p)
 {
+    if (p->p_ws && (p->p_ws->ws_bare == p))
+    {
+        WSPACE *mine = ws;
+
+        ws_use(p->p_ws);
+        ws_setbare(NULL);
+        ws_use(mine);
+    }
     while (script_spb.sy_owner == p)
         unsync(&script_spb);
 }

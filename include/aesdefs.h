@@ -799,6 +799,11 @@ typedef struct mform
                             /* windows of ours which are for all (WF_TAB + 16), or 0.  1: it has the mouse again */
 #define WSO_VIEW    23      /* a small panel with all workspaces, live, comes out of the GRECT "program": one */
                             /* is chosen and shown.  Returns its number, 0: none */
+#define WSO_BARE    24      /* 1: the caller's workspace has no menu bar, and the area for windows is all of */
+                            /* the screen; 0, or when the caller ends: as usual.  Returns 1 */
+#define WSO_PUSH    25      /* 1: the mouse gets to the workspace beside, above or below when it is pushed on at */
+                            /* the edge of the screen (1 and 2, below them 3 and 4), 0: not; 0xff: only read it. */
+                            /* Returns 0x100 | what it was; 0: not possible (SpriNTtoMac) */
 #define WSO_OTHER   0x8000                  /* ... for WSO_OPEN: not as AIS_LAYERS says */
 #define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */

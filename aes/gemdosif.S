@@ -422,6 +422,21 @@ _far_bcha:
         movea.l gstksave,sp
         rts
 
+#if !CONF_WITH_LAYERS
+/* the mouse's packets, before the VDI gets them: gemws.c */
+        .globl  _push_entry
+        .extern _ws_mouse
+        .extern _push_old
+_push_entry:
+        movem.l d0-d2/a0-a2,-(sp)
+        move.l  a0,-(sp)
+        jsr     _ws_mouse
+        addq.l  #4,sp
+        movem.l (sp)+,d0-d2/a0-a2
+        move.l  _push_old,-(sp)
+        rts
+#endif
+
 _far_mcha:
         move.l  sp,gstksave
         lea     gstack,sp

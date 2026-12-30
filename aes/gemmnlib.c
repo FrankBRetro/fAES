@@ -350,6 +350,21 @@ static OBJECT *bar_for(AESPD *p);
 #endif
 
 
+#if CONF_WITH_WORKSPACES
+/* WSO_BARE: it goes, or it comes back */
+void mn_bare(void)
+{
+    AESPD *save = rlr;
+
+    if (!gl_mnppd || !bar_for(gl_mnppd))
+        return;
+    rlr = gl_mnppd;
+    mn_bar(bar_for(rlr), TRUE);
+    rlr = save;
+}
+#endif
+
+
 /*
  * MiNT mode: an application was chosen in the Desk menu: show its menu
  * bar (at once: it may have no window, or be busy).  Its window is topped
@@ -2058,6 +2073,16 @@ void mn_bar(OBJECT *tree, WORD showit)
             bzero(msg, sizeof(msg));
             msg[0] = MS_FOCUS;
             aq_post(ws->ws_ctlpd, msg);
+        }
+#endif
+#if CONF_WITH_WORKSPACES
+        if (ws->ws_bare)                /* a program has the whole screen */
+        {
+            gl_mntree = NULL;
+            ws->ws_mplaces.g_w = ws->ws_mtitle.g_w = ws->ws_mcycle.g_w = ws->ws_msmall.g_w = 0;
+            rc_copy(&gl_rmenu, &gl_ctwait.m_gr);
+            post_keybd(ctl_pd->p_cda, 0x0000);
+            return;
         }
 #endif
         gl_mntree = tree;
