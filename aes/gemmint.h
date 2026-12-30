@@ -105,6 +105,7 @@ void mint_sm_stop(void);
 extern void sm_start(void);         /* gemstart.S */
 void mint_limits(LONG limit, WORD nice);
 WORD mint_launch(char *path, char *name, const char *tail, const char *env, const char *dir, BOOL isacc);
+BOOL mint_alone(const AESPD *p);
 BOOL mint_owns(AESPD *p, WORD pid);
 
 #endif /* GEMMINT_H */

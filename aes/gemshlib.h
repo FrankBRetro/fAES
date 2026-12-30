@@ -30,6 +30,8 @@ void sh_put(const void *pdata, WORD len);
 void sh_tographic(void);
 
 char *sh_name(char *ppath);
+#define LEN_ROOT 48
+void sh_root(char *out, const char *name);
 void sh_envrn(char **ppath, const char *psrch);
 
 WORD sh_find(char *pspec);

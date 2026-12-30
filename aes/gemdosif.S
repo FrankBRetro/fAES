@@ -424,6 +424,7 @@ _far_bcha:
 
 #if !CONF_WITH_LAYERS
 /* the mouse's packets, before the VDI gets them: gemws.c */
+#if CONF_WITH_WORKSPACES
         .globl  _push_entry
         .extern _ws_mouse
         .extern _push_old
@@ -432,9 +433,12 @@ _push_entry:
         move.l  a0,-(sp)
         jsr     _ws_mouse
         addq.l  #4,sp
+        tst.w   d0                      /* it was for us: the VDI does not see it */
         movem.l (sp)+,d0-d2/a0-a2
+        jne     1f
         move.l  _push_old,-(sp)
-        rts
+1:      rts
+#endif
 #endif
 
 _far_mcha:

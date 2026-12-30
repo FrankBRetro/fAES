@@ -154,6 +154,38 @@ static WORD     inf_rev_level;  /* revision level of current EMUDESK.INF */
 static char     *atextptr;      /* current pointer within ANODE text buffer */
 
 
+static char root[LEN_ROOT];
+static char launcher_name[LEN_ROOT+12], launcher_at[LEN_ROOT+13], launch_icons[LEN_ROOT+12];
+
+/*
+ * Where our own files are: SPRINTDIR says it when SpriNT is in a folder.  Otherwise that is
+ * the root of the drive we were started from.
+ */
+void root_start(void)
+{
+    char *p = NULL;
+
+    shel_envrn((char *)&p, "SPRINTDIR=");
+    if (p && (strlen(p) < LEN_ROOT))
+        strcpy(root, p);
+    else
+    {
+        root[0] = 'A' + G.g_stdrv;
+        root[1] = ':';
+        root[2] = '\0';
+    }
+    in_root(launcher_name, "\\LAUNCH.ACC");
+    in_root(launcher_at, "\\LAUNCH.ACC@");
+    in_root(launch_icons, "\\LAUNCH.ICN");
+}
+
+/* name starts with a \ ; out needs LEN_ROOT bytes more than it */
+void in_root(char *out, const char *name)
+{
+    strcpy(out, root);
+    strcat(out, name);
+}
+
 /* When we can't get EMUDESK.INF via shel_get() or by reading from
  * the disk, we create one dynamically from three sources:
  *  desk_inf_data1 below, for the #R, #E, #Q and #W lines
@@ -1139,8 +1171,8 @@ static WORD initialise_anodes(void)
  * from a file; we take those of the groups from it, and with many colours all of them:
  * then a program that is put on the desktop has its own one, too.
  */
-#define LAUNCHER     "C:\\LAUNCH.ACC"
-#define LAUNCH_ICONS "C:\\LAUNCH.ICN"
+#define LAUNCHER     launcher_name
+#define LAUNCH_ICONS launch_icons
 #define APPS         "Apps"
 #define RECENT       "Recent"
 #define ICN_FIRST    6                          /* 'ICN1', how many */
@@ -1299,7 +1331,7 @@ void app_opengroup(const ANODE *pa)
         else
             desk_busy_off();
     }
-    form_alert(1, (char *)_("[1][The launcher cannot be started.|It is C:\\LAUNCH.ACC, and it needs|the AES of SpriNT.][  OK  ]"));
+    form_alert(1, (char *)_("[1][The launcher cannot be started.|It is LAUNCH.ACC, and it needs|the AES of SpriNT.][  OK  ]"));
 }
 
 
@@ -1396,7 +1428,7 @@ static BOOL group_icon(const char *name, WORD n)
         snap_icon(x * G.g_icw, y * G.g_ich + G.g_desk.g_y, &x, &y, 0, 0);
     pa->a_xspot = x;
     pa->a_yspot = y;
-    scan_str(LAUNCHER "@", &pa->a_pappl);
+    scan_str(launcher_at, &pa->a_pappl);
     scan_str(text, &pa->a_pdata);
 
     return TRUE;
@@ -1546,10 +1578,9 @@ static WORD app_rdicon(void)
 static void read_inf_file(char *infbuf)
 {
     LONG ret;
-    char inf_file_name[sizeof(INF_FILE_NAME)];
+    char inf_file_name[LEN_ROOT+16];
 
-    strcpy(inf_file_name, INF_FILE_NAME);
-    inf_file_name[0] += G.g_stdrv;      /* Adjust drive letter  */
+    in_root(inf_file_name, INF_FILE_NAME+2);
 
     ret = dos_load_file(inf_file_name, SIZE_SHELBUF-CPDATA_LEN-1, infbuf);
 
@@ -2045,14 +2076,13 @@ static void app_revit(void)
 static void save_to_disk(char *buf, WORD len)
 {
     LONG ret;
-    char inf_file_name[sizeof(INF_FILE_NAME)];
+    char inf_file_name[LEN_ROOT+16];
 
     /* make sure user really wants to save the desktop */
     if (fun_alert(1, STSVINF) != 1)
         return;
 
-    strcpy(inf_file_name, INF_FILE_NAME);
-    inf_file_name[0] += G.g_stdrv;  /* Adjust drive letter  */
+    in_root(inf_file_name, INF_FILE_NAME+2);
 
     while(1)
     {
@@ -2557,8 +2587,7 @@ BOOL app_read_inf(void)
     char path[LEN_DPATH], fname[LEN_ZFNAME];
 
     /* prompt for filename */
-    strcpy(path, INF_FILE_WILD);
-    *path += G.g_stdrv;
+    in_root(path, INF_FILE_WILD+2);
     strcpy(fname, INF_FILE_NAME+3);     /* excluding "X:\" */
     p = desktop_str_addr(STRDINF);
     rc = fsel_exinput(path, fname, &button, p);

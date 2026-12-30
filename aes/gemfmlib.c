@@ -463,7 +463,9 @@ void fm_end(void)
         return;
     }
     if (gl_mint && (wind_spb.sy_tas == 1) && (wind_spb.sy_owner == rlr)
-     && !rlr->p_asked && !fm_waits(rlr) && (wm_highest(rlr) != NIL))
+     && !rlr->p_asked && !fm_waits(rlr) && (wm_highest(rlr) != NIL)
+     && (rlr != gl_win[0].w_owner)      /* our desktop and the launcher always ask */
+     && !(rlr->p_flags & AP_LAUNCH))
         rlr->p_direct = TRUE;
     wm_update(END_UPDATE);
 }
@@ -725,8 +727,9 @@ WORD fm_do(OBJECT *tree, WORD start_fld)
     late_forget();
     for (idx = gl_ndlg - 1; idx >= 0; idx--)
         if ((gl_dlg[idx].d_owner == rlr) && !gl_dlg[idx].d_tree
-         && inside(tree->ob_x + tree->ob_width / 2, tree->ob_y + tree->ob_height / 2,
-                   &gl_dlg[idx].d_r))
+         && (inside(tree->ob_x + tree->ob_width / 2, tree->ob_y + tree->ob_height / 2,
+                    &gl_dlg[idx].d_r)   /* or partly outside the screen: */
+          || inside(tree->ob_x + gl_wchar, tree->ob_y + gl_hchar, &gl_dlg[idx].d_r)))
         {
             gl_dlg[idx].d_tree = tree;
             return fm_dowait(tree, start_fld);

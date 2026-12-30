@@ -301,7 +301,12 @@ static BOOL handle_mouse_mode(WORD newkey)
     /*
      * check if we should be in emulation mode or not
      */
+#if CONF_WITH_MACVID
+    /* with Control they are ordinary keys: our AES goes to the workspace beside, above or below */
+    if ((shifty&MODE_ALT) && !(shifty&MODE_CTRL) && (kb_arrowkeys > 0))
+#else
     if ((shifty&MODE_ALT) && (kb_arrowkeys > 0))
+#endif
     {
         /* we should be, so ensure that mouse_packet is valid */
         if (!mouse_packet[0])

@@ -775,6 +775,13 @@ BOOL mint_owns(AESPD *p, WORD pid)
 }
 
 
+/* has it a process of its own?  The shell has, once the screen manager has got one */
+BOOL mint_alone(const AESPD *p)
+{
+    return (p->p_pid >= gl_poolfirst) ? (p->p_mintpid >= 0) : ((p->p_pid == 0) && (sm_pid >= 0));
+}
+
+
 /*
  * appl_find(): the AES's id of MiNT process 'id' or, if 'ours', the MiNT
  * process of the one with our id.  -1 if there is none.  Processes that have
@@ -1549,7 +1556,9 @@ void mint_sm_start(void)
     if (!gl_mint)
         return;
 
-    bp = (PD *)Pexec(PE_BASEPAGE, NULL, "", NULL);
+    bp = (PD *)Pexec(PE_BASEPAGEFLAGS, (char *)7L, "", NULL);   /* in alternative RAM, if there is some */
+    if ((LONG)bp <= 0)
+        bp = (PD *)Pexec(PE_BASEPAGE, NULL, "", NULL);
     if ((LONG)bp <= 0)
         return;
     dos_shrink(bp, MINT_SM_BLOCK);

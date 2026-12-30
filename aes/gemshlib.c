@@ -271,13 +271,14 @@ static char *cnf_word(char *p, const char *word)
 void sh_cnf(void)
 {
     static char buf[CNF_SIZE];
-    char *p, *q, *next;
+    char *p, *q, *next, name[LEN_ROOT + 10];
     WORD fd, n = 0;
     LONG len;
 
     if (!gl_mint)
         return;
-    fd = (WORD)dos_open((char *)"\\GEM.CNF", 0);
+    sh_root(name, "\\GEM.CNF");
+    fd = (WORD)dos_open(name, 0);
     if (fd < 0)
         return;
     len = dos_read(fd, CNF_SIZE - 1, buf);
@@ -989,6 +990,27 @@ void sh_envrn(char **ppath, const char *psrch)
         while(*p++) /* skip to end of current env variable */
             ;
     }
+}
+
+
+/*
+ *  Where our own files are: SPRINTDIR says it when SpriNT is not in the root of a
+ *  drive.  name starts with a \ ; out needs LEN_ROOT bytes more than it.
+ */
+void sh_root(char *out, const char *name)
+{
+    char *p;
+
+    sh_envrn(&p, "SPRINTDIR=");
+    if (p && (strlen(p) < LEN_ROOT))
+        strcpy(out, p);
+    else
+    {
+        out[0] = 'A' + dos_gdrv();
+        out[1] = DRIVESEP;
+        out[2] = '\0';
+    }
+    strcat(out, name);
 }
 
 

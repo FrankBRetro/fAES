@@ -75,6 +75,6 @@
 /*
  * AES configuration
  */
-#define SIZE_SHELBUF    4192L           /* size of shell buffer - same as TOS 1.04-> */
+#define SIZE_SHELBUF    8192L           /* size of shell buffer: twice that of TOS, for more programs */
 
 #endif  /* _SYSCONF_H */

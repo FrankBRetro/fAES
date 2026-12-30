@@ -75,6 +75,7 @@ struct wspace
     WORD    ws_back;            /* WSO_FULL: number of the one its program came from */
     BOOL    ws_used;            /* a program has been started in it */
     BOOL    ws_stays;           /* also without one: the launcher's */
+    WORD    ws_set, ws_part;    /* WSO_GROUP: see ws_group() */
 
     /* gemws.c: its screen, and what there is only one of in the machine */
     void    *ws_mem;            /* its screen, if it is our memory */
@@ -88,6 +89,7 @@ struct wspace
     LONG    *ws_fslist;
     LONG    ws_nmfiles;
     LONG    ws_fssize;
+    WORD    ws_fsrows;          /* lines in its list */
     void    *ws_fslong;
 
     /* geminit.c: the wind_update() lock */
@@ -175,6 +177,7 @@ struct wspace
     WORD    ws_lcolor;
     WORD    ws_fis;
     WORD    ws_patt;
+    WORD    ws_fcolor;
     WORD    ws_font;
     WORD    ws_wptschar;
     WORD    ws_hptschar;
@@ -273,6 +276,7 @@ extern WSPACE ws_only;          /* no pointer to follow: as fast as before */
 #define gl_lcolor    (ws->ws_lcolor)
 #define gl_fis       (ws->ws_fis)
 #define gl_patt      (ws->ws_patt)
+#define gl_fcolor    (ws->ws_fcolor)
 #define gl_font      (ws->ws_font)
 #define gl_wptschar  (ws->ws_wptschar)
 #define gl_hptschar  (ws->ws_hptschar)
@@ -303,6 +307,14 @@ void ws_use(WSPACE *w);
 WSPACE *ws_of(AESPD *p);
 WSPACE *ws_caller(void);
 WSPACE *ws_nth(WORD n);
+const char *ws_group(const WSPACE *w);      /* the name of the group that it is a part of, or NULL */
+WSPACE *ws_grouped(WSPACE *w);              /* the part of its group that was shown last, or itself */
+WORD ws_label(const WSPACE *w);             /* its number for the user: a group is one */
+#if CONF_WITH_LAYERS
+#define WS_NUMBERS  10                      /* their numbers are less */
+#else
+#define WS_NUMBERS  15
+#endif
 BOOL ws_script(AESPD *p, WORD *msg);         /* STREX: the port AES.1 */
 void ws_scriptgone(AESPD *p);
 WORD ws_info(WORD *count, WORD *mine, WORD *front, WORD *unused);

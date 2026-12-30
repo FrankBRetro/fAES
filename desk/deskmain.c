@@ -792,7 +792,7 @@ static const ABOUT_LINE credits[] =
  * without it.  The file: "TYN1", then for ST low, ST medium, and high and all others
  * the bytes per line, the lines, and where it is in the file; big-endian, 1 plane.
  */
-#define ABOUT_PICTURE "C:\\GEM\\TYNDRUM.PIC"
+#define ABOUT_PICTURE "\\GEM\\TYNDRUM.PIC"
 
 typedef struct
 {
@@ -808,11 +808,12 @@ static char *about_picture(BITBLK *bit)
 {
     ABOUT_HEADER *head;
     LONG size;
-    char *mem;
+    char *mem, name[LEN_ROOT+20];
     WORD i;
 
+    in_root(name, ABOUT_PICTURE);
     dos_sdta(&G.g_wdta);
-    if (dos_sfirst(ABOUT_PICTURE, 0) != 0)
+    if (dos_sfirst(name, 0) != 0)
         return NULL;
     size = G.g_wdta.d_length;
     if ((size < (LONG)sizeof(ABOUT_HEADER)) || (size > 32000L))
@@ -822,7 +823,7 @@ static char *about_picture(BITBLK *bit)
         return NULL;
     head = (ABOUT_HEADER *)mem;
     i = (gl_height >= 400) ? 2 : (gl_width >= 480) ? 1 : 0;
-    if ((dos_load_file(ABOUT_PICTURE, size, mem) != size) || memcmp(head->magic, "TYN1", 4)
+    if ((dos_load_file(name, size, mem) != size) || memcmp(head->magic, "TYN1", 4)
      || (head->size[i].wb & 1) || (head->size[i].at & 1)
      || (head->size[i].at + (LONG)head->size[i].wb * head->size[i].h > size))
     {
@@ -2806,6 +2807,7 @@ BOOL deskmain(void)
 
     /* initialize libraries */
     gl_apid = appl_init();
+    root_start();                       /* where our own files are */
 
     /* get GEM's gsx handle */
     gl_handle = graf_handle(&gl_wchar, &gl_hchar, &gl_wbox, &gl_hbox);

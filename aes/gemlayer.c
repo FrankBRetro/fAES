@@ -435,7 +435,16 @@ static TILE *spread_ws(TILE *t, TILE *end, WSPACE *w)
         return t;
     d = name[w->ws_num - 1];
     if (w->ws_name[0])
-        strlcpy(d, w->ws_name, LABEL);
+    {
+        strlcpy(d, w->ws_name, LABEL - 4);
+        if (ws_group(w))                /* which one of them it is */
+        {
+            k = strlen(d);
+            d[k++] = ' ';
+            d[k++] = '1' + w->ws_part;
+            d[k] = '\0';
+        }
+    }
     else
     {
         strcpy(d, "Workspace 1");

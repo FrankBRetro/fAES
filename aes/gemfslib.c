@@ -43,7 +43,8 @@
 #include "gemflag.h"
 #include "gemevlib.h"
 
-#define NM_NAMES (F9NAME-F1NAME+1)
+#define NM_NAMES (F9NAME-F1NAME+1)      /* in the resource */
+#define FSOBJS   53                     /* objects of FSELECTR in the resource */
 #define NAME_OFFSET F1NAME
 #define NM_DRIVES (FSLSTDRV-FS1STDRV+1)
 #define DRIVE_OFFSET FS1STDRV
@@ -58,6 +59,34 @@
 #if !CONF_WITH_WORKSPACES
 static GRECT gl_rfs;
 #endif
+
+#define LEN_LNAME   256
+#define LEN_LCOLS   128             /* a line of the dialog */
+#define MAX_EXTRA   80              /* columns that it can get wider */
+#define BIG_EXTRA   30              /* and that it is as long as the user has not said anything */
+
+/*
+ * MiNT mode: the box at the lower right makes the dialog larger, for more names
+ * at once, and longer ones.  It is a copy of the one in the resource then, with
+ * more lines behind the last object: see fs_copy().
+ */
+#define MAX_ROWS    40
+#define NM_TREE     (FSOBJS+MAX_ROWS-NM_NAMES+1)
+#define FSSIZER     (NM_TREE-1)
+#define NM_ROWS     (ws->ws_fsrows)     /* lines in the list */
+
+typedef struct
+{
+    OBJECT  tree[NM_TREE];
+    TEDINFO ted[MAX_ROWS-NM_NAMES];
+    char    text[MAX_ROWS-NM_NAMES][LEN_LCOLS];
+} FSBOX;
+
+static WORD kept_rows = NM_NAMES;       /* as the user has made it */
+static WORD kept_extra = -1;
+
+/* the object of a line of the list, 0 is the first one */
+#define ROWOB(i)    (((i) < NM_NAMES) ? F1NAME+(i) : FSOBJS+(i)-NM_NAMES)
 
 static const char gl_fsobj[4] = {FTITLE, FILEBOX, SCRLBAR, 0x0};
 
@@ -75,9 +104,6 @@ static const char gl_fsobj[4] = {FTITLE, FILEBOX, SCRLBAR, 0x0};
  * The dialog is made wider where the screen has room for that; fs_long()
  * prepares it and fs_short() puts everything back.
  */
-#define LEN_LNAME   256
-#define LEN_LCOLS   80              /* a line of the dialog */
-#define MAX_EXTRA   30              /* columns that it gets wider */
 #define NM_LTED     (NM_NAMES+3)    /* TEDINFOs that are changed */
 
 typedef struct
@@ -675,9 +701,9 @@ static WORD fs_1scroll(WORD curr, WORD count, WORD touchob)
     newcurr = (touchob == FUPAROW) ? (curr - 1) : (curr + 1);
     if (newcurr < 0)
         newcurr++;
-    if ((count - newcurr) < NM_NAMES)
+    if ((count - newcurr) < NM_ROWS)
         newcurr--;
-    return (count > NM_NAMES) ? newcurr : curr;
+    return (count > NM_ROWS) ? newcurr : curr;
 }
 
 
@@ -745,7 +771,7 @@ static void fs_sideways(OBJECT *tree, WORD mx, WORD curr, WORD count, WORD sel)
     lf->shift = shift;
     fs_format(tree, curr, count);
     if (sel)
-        (tree+F1NAME+sel-1)->ob_state = SELECTED;
+        tree[ROWOB(sel-1)].ob_state = SELECTED;
     ob_draw(tree, FILEBOX, MAX_DEPTH);
 }
 
@@ -782,17 +808,11 @@ static char *fs_getname(char *field)
 
 
 /*
- *  Prepare the dialog for long names
+ *  Make the dialog wider by some columns, or narrower
  */
-static void fs_widen(OBJECT *tree, WORD extra, BOOL back)
+static void fs_widen(OBJECT *tree, WORD columns)
 {
-    WORD w = extra * gl_wchar, c = gl_wchar, i;
-
-    if (back)
-    {
-        w = -w;
-        c = -c;
-    }
+    WORD w = columns * gl_wchar, i;
 
     tree[ROOT].ob_width += w;
     tree[FSDIRECT].ob_width += w;
@@ -802,33 +822,23 @@ static void fs_widen(OBJECT *tree, WORD extra, BOOL back)
     tree[FTITLE].ob_width += w;
     tree[SCRLBAR].ob_x += w;
     tree[FILEBOX].ob_width += w;
-    for (i = F1NAME; i <= F9NAME; i++)
-    {
-        tree[i].ob_x -= c;          /* the margins, too */
-        tree[i].ob_width += w + 2*c;
-    }
+    for (i = 0; i < MAX_ROWS; i++)
+        tree[ROWOB(i)].ob_width += w;
     tree[FSCANCEL].ob_x += w;
-    ob_center(tree, &gl_rfs);
+    tree[FSSIZER].ob_x += w;
 }
 
 
-static void fs_long(OBJECT *tree)
+/*
+ *  Long names: the lines for the path and for the selection, as wide as the
+ *  dialog is now
+ */
+static void fs_fields(OBJECT *tree)
 {
     TEDINFO *ted;
-    WORD i, j, len;
+    WORD j, len;
     char *p;
 
-    for (i = 0; i < NM_LTED; i++)
-    {
-        ted = (TEDINFO *)tree[(WORD)fs_lobj[i]].ob_spec;
-        lf->ted[i] = *ted;
-        ted->te_ptext = lf->line[i];
-    }
-
-    /* an even number, so that nothing is off by half a character */
-    lf->extra = (gl_width - tree[ROOT].ob_width) / gl_wchar - 2;
-    lf->extra = min(max(lf->extra, 0), MAX_EXTRA) & ~1;
-    fs_widen(tree, lf->extra, FALSE);
     lf->width = tree[F1NAME].ob_width / gl_wchar - 2;
 
     /* the path */
@@ -843,7 +853,7 @@ static void fs_long(OBJECT *tree)
     /* the selection: up to where 'Drive:' starts */
     ted = (TEDINFO *)tree[FSSELECT].ob_spec;
     p = lf->tmplt[1];
-    strcpy(p, ted->te_ptmplt);
+    strcpy(p, lf->ted[1].te_ptmplt);
     for (j = 0; p[j] && (p[j] != '_'); j++)
         ;
     lf->selwidth = (tree[FSDRVTXT].ob_x - tree[FSSELECT].ob_x) / gl_wchar - 1 - j;
@@ -854,12 +864,36 @@ static void fs_long(OBJECT *tree)
     ted->te_txtlen = lf->selwidth + 1;
     ted->te_tmplen = j + lf->selwidth + 1;
     tree[FSSELECT].ob_width = (j + lf->selwidth) * gl_wchar;
+}
 
-    for (i = 3; i < NM_LTED; i++)
+
+/*
+ *  Prepare the dialog for long names
+ */
+static void fs_long(OBJECT *tree)
+{
+    TEDINFO *ted;
+    WORD i;
+
+    for (i = 0; i < NM_LTED; i++)
     {
         ted = (TEDINFO *)tree[(WORD)fs_lobj[i]].ob_spec;
+        lf->ted[i] = *ted;
+        ted->te_ptext = lf->line[i];
+    }
+
+    /* an even number, so that nothing is off by half a character */
+    lf->extra = (gl_width - tree[ROOT].ob_width) / gl_wchar - 2;
+    lf->extra = min(max(lf->extra, 0), (kept_extra < 0) ? BIG_EXTRA : kept_extra) & ~1;
+    fs_widen(tree, lf->extra);
+    for (i = 0; i < MAX_ROWS; i++)
+    {
+        tree[ROWOB(i)].ob_x -= gl_wchar;        /* the margins, too */
+        tree[ROWOB(i)].ob_width += 2*gl_wchar;
+        ted = (TEDINFO *)tree[ROWOB(i)].ob_spec;
         ted->te_txtlen = LEN_LCOLS;
     }
+    fs_fields(tree);
 }
 
 
@@ -873,8 +907,78 @@ static void fs_short(OBJECT *tree)
         ted = (TEDINFO *)tree[(WORD)fs_lobj[i]].ob_spec;
         *ted = lf->ted[i];
     }
-    tree[FSSELECT].ob_width = (lf->ted[1].te_tmplen - 1) * gl_wchar;
-    fs_widen(tree, lf->extra, TRUE);
+}
+
+
+/*
+ *  The list with this many lines
+ */
+static void fs_height(OBJECT *tree, WORD rows)
+{
+    WORD h = (rows - NM_ROWS) * tree[F1NAME].ob_height, i;
+
+    NM_ROWS = rows;
+    tree[ROOT].ob_height += h;
+    tree[FILEAREA].ob_height += h;
+    tree[FILEBOX].ob_height += h;
+    tree[SCRLBAR].ob_height += h;
+    tree[FSVSLID].ob_height += h;
+    tree[FDNAROW].ob_y += h;
+    tree[FSOK].ob_y += h;
+    tree[FSCANCEL].ob_y += h;
+    tree[FSSIZER].ob_y += h;
+    for (i = NM_NAMES-1; i < rows-1; i++)
+        tree[ROWOB(i)].ob_next = ROWOB(i+1);
+    tree[ROWOB(rows-1)].ob_next = FILEBOX;
+    tree[FILEBOX].ob_tail = ROWOB(rows-1);
+}
+
+
+/*
+ *  A copy of the dialog, with more lines and the box that changes its size
+ */
+static OBJECT *fs_copy(FSBOX *box)
+{
+    OBJECT *tree = box->tree, *obj;
+    TEDINFO *ted;
+    WORD i, rows;
+
+    memcpy(tree, ws_rsctree(FSELECTR), FSOBJS*sizeof(OBJECT));
+    ted = (TEDINFO *)tree[F9NAME].ob_spec;
+    for (i = NM_NAMES; i < MAX_ROWS; i++)
+    {
+        obj = tree + ROWOB(i);
+        *obj = tree[F9NAME];
+        obj->ob_y += (i - NM_NAMES + 1) * obj->ob_height;
+        box->ted[i-NM_NAMES] = *ted;
+        box->ted[i-NM_NAMES].te_ptext = box->text[i-NM_NAMES];
+        box->text[i-NM_NAMES][0] = '\0';
+        obj->ob_spec = (LONG)&box->ted[i-NM_NAMES];
+    }
+    tree[FSOBJS-1].ob_flags &= ~LASTOB;
+
+    obj = tree + FSSIZER;
+    obj->ob_next = ROOT;
+    obj->ob_head = obj->ob_tail = NIL;
+    obj->ob_type = G_BOXCHAR;
+    obj->ob_flags = TOUCHEXIT | LASTOB;
+    obj->ob_state = NORMAL;
+    obj->ob_spec = 0x06011100L;
+    obj->ob_width = gl_wbox;
+    obj->ob_height = gl_hbox;
+    obj->ob_x = tree[ROOT].ob_width - obj->ob_width;
+    obj->ob_y = tree[ROOT].ob_height - obj->ob_height;
+    tree[tree[ROOT].ob_tail].ob_next = FSSIZER;
+    tree[ROOT].ob_tail = FSSIZER;
+
+    /* the mouse can move it, see fs_drag() */
+    tree[ROOT].ob_flags |= TOUCHEXIT;
+    tree[FSTITLE].ob_flags |= TOUCHEXIT;
+
+    rows = NM_NAMES + (gl_height - gl_hbox - tree[ROOT].ob_height) / tree[F1NAME].ob_height;
+    fs_height(tree, max(NM_NAMES, min(rows, kept_rows)));
+
+    return tree;
 }
 
 
@@ -891,15 +995,16 @@ static void fs_format(OBJECT *tree, WORD currtop, WORD count)
     OBJECT *obj, *treeptr = tree;
 
     /* build in real text strings */
-    cnt = min(NM_NAMES, count - currtop);
-    for (i = 0, obj = treeptr+NAME_OFFSET; i < NM_NAMES; i++, obj++)
+    cnt = min(NM_ROWS, count - currtop);
+    for (i = 0; i < NM_ROWS; i++)
     {
+        obj = treeptr + ROWOB(i);
         if (i < cnt)
         {
             p = ad_fsnames + g_fslist[currtop+i];
             if (lf)
             {
-                fs_line(lf->line[3+i], p);
+                fs_line(((TEDINFO *)obj->ob_spec)->te_ptext, p);
                 obj->ob_type = G_BOXTEXT;
                 obj->ob_state = NORMAL;
                 continue;
@@ -912,7 +1017,7 @@ static void fs_format(OBJECT *tree, WORD currtop, WORD count)
             name[0] = ' ';
             name[1] = '\0';
         }
-        inf_sset(treeptr, NAME_OFFSET+i, name);
+        inf_sset(treeptr, ROWOB(i), name);
         obj->ob_type = lf ? G_BOXTEXT : G_FBOXTEXT;
         obj->ob_state = NORMAL;
     }
@@ -921,11 +1026,11 @@ static void fs_format(OBJECT *tree, WORD currtop, WORD count)
     y = 0;
     obj = treeptr + FSVSLID;
     th = h = obj->ob_height;
-    if (count > NM_NAMES)
+    if (count > NM_ROWS)
     {
-        h = mul_div_round(NM_NAMES, h, count);
+        h = mul_div_round(NM_ROWS, h, count);
         h = max(gl_hbox, h);            /* min size elevator */
-        y = mul_div_round(currtop, th-h, count-NM_NAMES);
+        y = mul_div_round(currtop, th-h, count-NM_ROWS);
     }
 #if CONF_WITH_3D_OBJECTS
     y += ADJ3DSTD;
@@ -940,10 +1045,10 @@ static void fs_format(OBJECT *tree, WORD currtop, WORD count)
 /*
  *  Routine to select or deselect a file name in the scrollable list.
  */
-static void fs_sel(WORD sel, WORD state)
+static void fs_sel(OBJECT *tree, WORD sel, WORD state)
 {
     if (sel)
-        ob_change(ws_rsctree(FSELECTR), F1NAME + sel - 1, state, TRUE);
+        ob_change(tree, ROWOB(sel-1), state, TRUE);
 }
 
 
@@ -968,7 +1073,7 @@ static WORD fs_nscroll(OBJECT *tree, WORD *psel, WORD curr, WORD count,
     if (diffcurr)
     {
         curr = newcurr;
-        fs_sel(*psel, NORMAL);
+        fs_sel(tree, *psel, NORMAL);
         *psel = 0;
         fs_format(tree, curr, count);
         gsx_gclip(&r[1]);
@@ -977,7 +1082,7 @@ static WORD fs_nscroll(OBJECT *tree, WORD *psel, WORD curr, WORD count,
         if ((neg = (diffcurr < 0)) != 0)
             diffcurr = -diffcurr;
 
-        if (diffcurr < NM_NAMES)
+        if (diffcurr < NM_ROWS)
         {
             sy = r[0].g_y + (r[0].g_h * diffcurr);
             dy = r[0].g_y;
@@ -988,12 +1093,12 @@ static WORD fs_nscroll(OBJECT *tree, WORD *psel, WORD curr, WORD count,
                 sy = r[0].g_y;
             }
 
-            bb_screen(r[0].g_x, sy, r[0].g_x, dy, r[0].g_w, r[0].g_h * (NM_NAMES - diffcurr) );
+            bb_screen(r[0].g_x, sy, r[0].g_x, dy, r[0].g_w, r[0].g_h * (NM_ROWS - diffcurr) );
             if (!neg)
-                r[0].g_y += r[0].g_h * (NM_NAMES - diffcurr);
+                r[0].g_y += r[0].g_h * (NM_ROWS - diffcurr);
         }
         else
-            diffcurr = NM_NAMES;
+            diffcurr = NM_ROWS;
 
         r[0].g_h *= diffcurr;
 
@@ -1102,12 +1207,12 @@ static void select_drive(OBJECT *treeaddr, WORD drive, WORD redraw)
  *  returns 1 iff it is different in the first n characters,
  *  where n is the maximum text length from the TEDINFO.
  */
-static WORD path_changed(char *path)
+static WORD path_changed(OBJECT *tree, char *path)
 {
     OBJECT *obj;
     TEDINFO *ted;
 
-    obj = ws_rsctree(FSELECTR) + FSDIRECT;
+    obj = tree + FSDIRECT;
     ted = (TEDINFO *)obj->ob_spec;
 
     if (strncmp(path,ted->te_ptext,ted->te_txtlen-1))
@@ -1133,6 +1238,66 @@ static WORD get_drive(char *path)
 
 
 /*
+ *  MiNT mode: the other programs go on while the file selector is there, but in
+ *  640x200 it covers nearly all of them.  So the mouse can take it by its title,
+ *  or where it is empty, and put it aside: also partly below the lower or the
+ *  right edge of the screen.
+ */
+static void fs_drag(OBJECT *tree, GRECT *here)
+{
+    GRECT room;
+    WORD x, y;
+
+    room.g_x = gl_rscreen.g_x;
+    room.g_y = gl_hbox;                     /* below the menu bar */
+    room.g_w = gl_rscreen.g_w + here->g_w - 8 * gl_wchar;
+    room.g_h = gl_rscreen.g_h + here->g_h - 3 * gl_hchar;
+    fm_own(TRUE);
+    gr_dragbox(here->g_w, here->g_h, here->g_x, here->g_y, &room, &x, &y);
+    fm_own(FALSE);
+    if ((x == here->g_x) && (y == here->g_y))
+        return;
+
+    fm_dial(FMD_FINISH, &gl_rcenter, here);
+    tree->ob_x += x - here->g_x;
+    tree->ob_y += y - here->g_y;
+    here->g_x = x;
+    here->g_y = y;
+    fm_dial(FMD_START, &gl_rcenter, here);
+    gsx_sclip(&gl_rscreen);
+    ob_draw(tree, ROOT, MAX_DEPTH);
+}
+
+
+/*
+ *  The box at the lower right: another size, as far as it makes sense.  Names
+ *  of 8.3 don't need more room, so that dialog only gets higher.
+ */
+static void fs_resize(OBJECT *tree, GRECT *here)
+{
+    WORD line = tree[F1NAME].ob_height, w0, h0, w, h, rows, extra;
+
+    h0 = here->g_h - (NM_ROWS - NM_NAMES) * line;       /* the smallest one */
+    w0 = here->g_w - (lf ? lf->extra * gl_wchar : 0);
+    fm_own(TRUE);
+    gr_rubbox(here->g_x, here->g_y, w0, h0, &w, &h);
+    fm_own(FALSE);
+    rows = max(NM_NAMES, min(NM_NAMES + (h - h0 + line/2) / line, MAX_ROWS));
+    here->g_h += (rows - NM_ROWS) * line;
+    fs_height(tree, rows);
+    kept_rows = rows;
+    if (lf)
+    {
+        extra = max(0, min((w - w0 + gl_wchar/2) / gl_wchar, MAX_EXTRA)) & ~1;
+        here->g_w += (extra - lf->extra) * gl_wchar;
+        fs_widen(tree, extra - lf->extra);
+        lf->extra = kept_extra = extra;
+        fs_fields(tree);
+    }
+}
+
+
+/*
  *  File Selector input routine that takes control of the mouse
  *  and keyboard, searches and sorts the directory, draws the file
  *  selector, interacts with the user to determine a selection
@@ -1150,7 +1315,9 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     ULONG bitmask;
     char *ad_fpath, *ad_fname;
     char *pstr = NULL;
-    GRECT pt;
+    GRECT pt, here;
+    FSBOX *box = NULL;
+    WORD i;
     char *memblk, *locstr, *locold, *mask;
     char selname[LEN_FSNAME];
     LONG size;
@@ -1190,7 +1357,9 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     size = LEN_FSWORK;
     if (gl_mint && (rlr->p_flags & AP_LONGN))
         size += sizeof(FSLONG);
-    fs_size = (size > LEN_FSWORK) ? 32 : LEN_FSNAME;    /* for each name, about */
+    if (gl_mint)
+        size += sizeof(FSBOX);
+    fs_size = (gl_mint && (rlr->p_flags & AP_LONGN)) ? 32 : LEN_FSNAME;    /* for each name, about */
     nm_files = (dos_avail_anyram()-size) / (fs_size+sizeof(char *));
     if (gl_mint)
         nm_files = min(nm_files, MAX_FSFILES);
@@ -1208,19 +1377,27 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     locstr = ad_fsnames + fs_size;
     locold = locstr + LEN_FSPATH;
     mask = locold + LEN_FSPATH;
-    if (size > LEN_FSWORK)
+    if (gl_mint)
     {
-        ws->ws_fslong = (FSLONG *)(mask + LEN_FSPATH);
-        bzero(lf, sizeof(FSLONG));
+        box = (FSBOX *)(mask + LEN_FSPATH);
+        if (rlr->p_flags & AP_LONGN)
+        {
+            ws->ws_fslong = (FSLONG *)(box + 1);
+            bzero(lf, sizeof(FSLONG));
+        }
     }
 
     strcpy(locstr, pipath);
     strcpy(locold,locstr);
 
     /* init strings in form */
-    tree = ws_rsctree(FSELECTR);
+    NM_ROWS = NM_NAMES;
+    tree = box ? fs_copy(box) : ws_rsctree(FSELECTR);
     if (lf)
         fs_long(tree);
+    rc_copy(&gl_rfs, &here);
+    if (box)
+        ob_center(tree, &here);
     obj = tree + FTITLE;
     tedinfo = (TEDINFO *)obj->ob_spec;
     set_mask(mask, locstr);             /* save caller's mask */
@@ -1268,8 +1445,8 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     select_drive(tree,get_drive(locstr),0);
 
     /* set clip and start form fill-in by drawing the form */
-    gsx_sclip(&gl_rfs);
-    fm_dial(FMD_START, &gl_rcenter, &gl_rfs);
+    gsx_sclip(&here);
+    fm_dial(FMD_START, &gl_rcenter, &here);
     if (gl_mint)                    /* fm_do() gives it up while it waits */
         wm_update(BEG_UPDATE);
     ob_draw(tree, ROOT, 2);
@@ -1283,10 +1460,46 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     {
         touchob = (newlist) ? 0x0 : fm_do(tree, FSSELECT);
         gsx_mxmy(&mx, &my);
+        if (!newlist && gl_mint && (((touchob & 0x7fff) == ROOT) || ((touchob & 0x7fff) == FSTITLE)))
+        {
+            fs_drag(tree, &here);
+            continue;
+        }
+        if (box && ((touchob & 0x7fff) == FSSIZER))
+        {
+            BOOL edited = path_changed(tree, locstr);
+
+            if (lf)
+                strcpy(lf->name, fs_getname(ad_fname));
+            fm_dial(FMD_FINISH, &gl_rcenter, &here);
+            sel += curr;                /* (from 1, in the whole list) */
+            i = curr;
+            fs_resize(tree, &here);
+            centre_title(tree, FSTITLE);
+            curr = max(0, min(curr, count - NM_ROWS));
+            sel = (sel == i) ? 0 : sel - curr;
+            if ((sel < 0) || (sel > NM_ROWS))
+                sel = 0;
+            if (lf)
+            {
+                lf->shift = max(0, min(lf->shift, lf->longest - lf->width));
+                fs_title(mask);
+                fs_putname(tree);
+                if (!edited)
+                    inf_sset(tree, FSDIRECT, locstr);
+            }
+            fs_format(tree, curr, count);
+            if (sel)
+                tree[ROWOB(sel-1)].ob_state = SELECTED;
+            fm_dial(FMD_START, &gl_rcenter, &here);
+            gsx_sclip(&gl_rscreen);
+            ob_draw(tree, ROOT, MAX_DEPTH);
+            continue;
+        }
 
         if (newlist)
         {
-            fs_sel(sel, NORMAL);
+            fs_sel(tree, sel, NORMAL);
             inf_sset(tree, FSDIRECT, locstr);
             pstr = fs_pspec(locstr, NULL);
             strcpy(pstr, mask);
@@ -1323,10 +1536,19 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
 
         value = 0;
         dclkret = ((touchob & 0x8000) != 0);
-        switch(touchob &= 0x7fff)
+        touchob &= 0x7fff;
+        fnum = 0;                       /* a line of the list, 1 is the first */
+        if ((touchob >= F1NAME) && (touchob <= F9NAME))
+            fnum = touchob - F1NAME + 1;
+        else if (box && (touchob >= FSOBJS) && (touchob < FSSIZER))
+        {
+            fnum = touchob - FSOBJS + NM_NAMES + 1;
+            touchob = F1NAME;
+        }
+        switch(touchob)
         {
         case FSOK:
-            if (path_changed(locstr))   /* just like TOS, if user has edited */
+            if (path_changed(tree, locstr))   /* just like TOS, if user has edited */
             {                           /*  the mask, 'OK' does not exit     */
                 ob_change(tree,FSOK,NORMAL,TRUE);/* (so deselect the button) */
                 break;
@@ -1360,7 +1582,7 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
             if (!inside(mx, my, &pt))
             {
                 touchob = (my <= pt.g_y) ? FUPAROW : FDNAROW;
-                value = NM_NAMES;
+                value = NM_ROWS;
                 break;
             }
             FALLTHROUGH;
@@ -1368,7 +1590,7 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
             fm_own(TRUE);
             value = gr_slidebox(tree, FSVSLID, FSVELEV, TRUE);
             fm_own(FALSE);
-            value = curr - mul_div_round(value, count-NM_NAMES, 1000);
+            value = curr - mul_div_round(value, count-NM_ROWS, 1000);
             if (value >= 0)
                 touchob = FUPAROW;
             else
@@ -1386,15 +1608,14 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
         case F7NAME:
         case F8NAME:
         case F9NAME:
-            fnum = touchob - F1NAME + 1;
             if (fnum > count)
                 break;
             if (sel && (sel != fnum))
-                fs_sel(sel, NORMAL);
+                fs_sel(tree, sel, NORMAL);
             if (sel != fnum)
             {
                 sel = fnum;
-                fs_sel(sel, SELECTED);
+                fs_sel(tree, sel, SELECTED);
             }
             /* get string and see if file or folder */
             if (lf)
@@ -1405,7 +1626,7 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
                     strcpy(lf->name, pstr+1);
             }
             else
-                inf_sget(tree, touchob, selname);
+                inf_sget(tree, ROWOB(fnum-1), selname);
             if (selname[0] == ' ')          /* a file was selected  */
             {                               /* copy to selection    */
                 newsel = TRUE;
@@ -1447,7 +1668,7 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
                 break;
             if (drive == get_drive(locstr))         /* no change */
                 break;
-            if (path_changed(locstr))       /* like TOS, if user edited mask, */
+            if (path_changed(tree, locstr))       /* like TOS, if user edited mask, */
                 break;                      /*  ignore drive change           */
             obj = tree + touchob;
             if (obj->ob_state & DISABLED)           /* non-existent drive */
@@ -1465,7 +1686,7 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
         if (touchob == FSCANCEL)
             break;
 
-        if (!newlist && !newdrive && path_changed(locstr))  /* path changed manually */
+        if (!newlist && !newdrive && path_changed(tree, locstr))  /* path changed manually */
         {
             if (get_drive(ad_fpath) != get_drive(locstr))   /* drive has changed */
                 newdrive = TRUE;
@@ -1523,7 +1744,7 @@ static WORD fs_run(char *pipath, char *pisel, WORD *pbutton, char *pilabel)
     /* start the redraw */
     if (gl_mint)
         wm_update(END_UPDATE);
-    fm_dial(FMD_FINISH, &gl_rcenter, &gl_rfs);
+    fm_dial(FMD_FINISH, &gl_rcenter, &here);
 
     /* return exit button */
     *pbutton = inf_what(tree, FSOK);

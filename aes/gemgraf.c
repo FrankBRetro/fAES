@@ -84,6 +84,7 @@ static WORD     gl_tcolor;      /* text colour (vst_color) */
 static WORD     gl_lcolor;      /* line colour (vsl_color) */
 static WORD     gl_fis;         /* interior type (vsf_interior) */
 static WORD     gl_patt;        /* style of fill pattern (vsf_style) */
+static WORD     gl_fcolor;      /* fill colour (vsf_color) */
 static WORD     gl_font;        /* font type (IBM/SMALL) for v_gtext */
 
 static WORD     gl_wptschar;    /* width of character (normal font) */
@@ -425,7 +426,7 @@ void gsx_start(void)
 
     /* reset variables to force initial VDI calls */
     gl_mode = gl_tcolor = gl_lcolor = -1;
-    gl_fis = gl_patt = gl_font = -1;
+    gl_fis = gl_patt = gl_font = gl_fcolor = -1;
 
     gl_clip.g_x = 0;
     gl_clip.g_y = 0;
@@ -467,6 +468,17 @@ void gsx_start(void)
 }
 
 
+/* the fill colour: a call of the VDI takes a third of a millisecond on an ST, so none for nothing */
+void gsx_fcolor(WORD color)
+{
+    if (color != gl_fcolor)
+    {
+        vsf_color(color);
+        gl_fcolor = color;
+    }
+}
+
+
 /*
  *  Routine to do a filled bit blit (a rectangle)
  */
@@ -478,7 +490,7 @@ void bb_fill(WORD mode, WORD fis, WORD patt, WORD hx, WORD hy, WORD hw, WORD hh)
         vsf_interior(fis);
         gl_fis = fis;
     }
-    if (patt != gl_patt)
+    if ((patt != gl_patt) && (fis == FIS_PATTERN))      /* the others have none */
     {
         vsf_style(patt);
         gl_patt = patt;
@@ -593,7 +605,7 @@ void gr_rect(UWORD icolor, UWORD ipattern, GRECT *pt)
     else if (ipattern == IP_SOLID)
         fis = FIS_SOLID;
 
-    vsf_color(icolor);
+    gsx_fcolor(icolor);
     bb_fill(MD_REPLACE, fis, ipattern, pt->g_x, pt->g_y, pt->g_w, pt->g_h);
 }
 

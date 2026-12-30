@@ -584,6 +584,24 @@ static WORD bar_w, bar_h, bar_iw, bar_ih;
 static BOOL bar_pairs;                  /* two arrows at each end, as BeOS has them, */
 static BOOL bar_end;                    /* or both together at the end */
 
+/* as in Atari's AES 4: the track of a slider has a line of its own before the arrow */
+#if CONF_WITH_LAYERS
+#define TRACK_END 0
+#else
+#define TRACK_END 1
+#endif
+
+/* how long the slider is in a track of that length, with its two edges */
+static WORD elev_size(WORD track, WORD least, WORD box, WORD permille)
+{
+#if CONF_WITH_LAYERS
+    return (permille == -1) ? least : max(least, mul_div(track, permille, 1000));
+#else
+    /* to the dot what Atari's AES 4 has */
+    return 1 + ((permille == -1) ? box : max(box, mul_div(track - 1, permille, 1000)));
+#endif
+}
+
 static void w_bldvbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w, WORD h)
 {
     WORD size, posn, arrow = bar_ih, step = bar_h;
@@ -634,10 +652,8 @@ static void w_bldvbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w
     if ((kind & VSLIDE) && !no_vslide)
     {
         w_setcolor(pw, W_VSLIDE, istop);
-        w_adjust(W_VBAR, W_VSLIDE, 0, y, bar_w, h);
-        if (pw->w_vslsiz == -1)
-            size = bar_ih;
-        else size = max(bar_ih, mul_div(h, pw->w_vslsiz, 1000));
+        w_adjust(W_VBAR, W_VSLIDE, 0, y, bar_w, h - TRACK_END);
+        size = elev_size(h, bar_ih, gl_hbox, pw->w_vslsiz);
         posn = mul_div(h-size, pw->w_vslide, 1000);
         w_setcolor(pw, W_VELEV, istop);
         w_adjust(W_VSLIDE, W_VELEV, ADJ3DSTD, posn+ADJ3DSTD, bar_iw, size-2*ADJ3DSTD-1);
@@ -695,10 +711,8 @@ static void w_bldhbar(UWORD kind, BOOL istop, WINDOW *pw, WORD x, WORD y, WORD w
     if ((kind & HSLIDE) && !no_hslide)
     {
         w_setcolor(pw, W_HSLIDE, istop);
-        w_adjust(W_HBAR, W_HSLIDE, x, 0, w, bar_h);
-        if (pw->w_hslsiz == -1)
-            size = bar_iw;
-        else size = max(bar_iw, mul_div(w, pw->w_hslsiz, 1000));
+        w_adjust(W_HBAR, W_HSLIDE, x, 0, w - TRACK_END, bar_h);
+        size = elev_size(w, bar_iw, gl_wbox, pw->w_hslsiz);
         posn = mul_div(w-size, pw->w_hslide, 1000);
         w_setcolor(pw, W_HELEV, istop);
         w_adjust(W_HSLIDE, W_HELEV, posn+ADJ3DSTD, ADJ3DSTD, size-2*ADJ3DSTD-1, bar_ih);
@@ -1723,6 +1737,38 @@ static BOOL w_move(WORD w_handle, WORD *pstop, GRECT *prc)
 
 
 /*
+ *  Is what has been uncovered of a window only its inside, as nearly always when
+ *  another one is moved over it?  Then its frame need not be looked at: it gets the
+ *  white background that w_cpwalk() would give it.  FALSE: it needs that one.
+ */
+static BOOL w_blank(WORD wh, const GRECT *pt)
+{
+    WINDOW *pw = &gl_win[wh];
+    ORECT *po;
+    GRECT w, t;
+    WORD c;
+
+    if (gl_layers || !gl_mint || (pw->w_flags & (VF_ICON | VF_AUTOICON)) || pw->w_tools)
+        return FALSE;
+    c = (wh == gl_wtop) ? pw->w_tcolor[W_BOX] : pw->w_bcolor[W_BOX];
+    if (c & 0x7f)                       /* another colour, or a pattern */
+        return FALSE;
+    w_getsize(WS_WORK, wh, &w);
+    if ((pt->g_x < w.g_x) || (pt->g_y < w.g_y)
+     || (pt->g_x + pt->g_w > w.g_x + w.g_w) || (pt->g_y + pt->g_h > w.g_y + w.g_h))
+        return FALSE;
+    for (po = pw->w_rlist; po; po = po->o_link)
+    {
+        rc_copy(&po->o_gr, &t);
+        if (rc_intersect(pt, &t))
+            gr_rect(WHITE, IP_HOLLOW, &t);
+    }
+
+    return TRUE;
+}
+
+
+/*
  *  Draw windows from top to bottom.  If top is 0, then start at the topmost
  *  window.  If bottom is 0, then start at the bottomost window.  For the
  *  first window drawn, just do the insides, since DRAW_CHANGE has already
@@ -1753,7 +1799,8 @@ void w_update(WORD bottom, GRECT *pt, WORD top, BOOL moved)
             {
                 /* set clip and draw a window's border  */
                 gsx_sclip(pt);
-                w_cpwalk(top, 0, MAX_DEPTH, FALSE); /* let appl. draw inside*/
+                if (!w_blank(top, pt))
+                    w_cpwalk(top, 0, MAX_DEPTH, FALSE); /* let appl. draw inside*/
                 w_redraw(top, pt);
             }
             /* scan to find prev */

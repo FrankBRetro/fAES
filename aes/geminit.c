@@ -329,7 +329,7 @@ static WORD count_accs(void)
     if (bootflags & BOOTFLAG_SKIP_AUTO_ACC)
         return 0;
 
-    strcpy(D.g_work,"\\*.ACC");
+    sh_root(D.g_work, "\\*.ACC");
     dos_sdta(&D.g_dta);
 
     for (i = 0; i < NUM_ACCS; i++)
@@ -379,18 +379,16 @@ static void load_accs(WORD n)
  */
 static void launch_accs(void)
 {
-    char path[LEN_ZFNAME+3], dir[4];
-    WORD i;
+    char path[LEN_ROOT+1+LEN_ZFNAME], dir[LEN_ROOT+1];
+    WORD i, n;
 
-    dir[0] = 'A' + dos_gdrv();
-    dir[1] = DRIVESEP;
-    dir[2] = PATHSEP;
-    dir[3] = '\0';
+    sh_root(dir, "\\");
+    n = strlen(dir);
     for (i = 0; i < mint_accs; i++)
     {
         strcpy(path, dir);
         strcat(path, acc[i].name);
-        mint_launch(path, path+3, "", ad_envrn, dir, TRUE);
+        mint_launch(path, path+n, "", ad_envrn, dir, TRUE);
     }
 }
 
@@ -402,10 +400,9 @@ static void launch_accs(void)
  */
 static LONG readfile(char *filename, LONG count, char *buf)
 {
-    char    tmpstr[MAX_LEN];
+    char    tmpstr[LEN_ROOT + MAX_LEN];
 
-    strcpy(tmpstr, filename);
-    tmpstr[0] += dos_gdrv();            /* set the drive letter */
+    sh_root(tmpstr, filename + 2);
 
     return dos_load_file(tmpstr, count, buf);
 }
@@ -610,6 +607,43 @@ static WORD load_mouse_cursors(char *buf)
 #endif
 
 
+#if CONF_AES_LOADABLE
+/*
+ *  An Atari has a bee in its ROM, and that is the one to show there.  The mouse
+ *  forms are in a row, in the order of graf_mouse(): arrow, text, bee, hand; each
+ *  begins with its hot spot, one plane and two colours.  In TOS 1.04 to 4.04 there
+ *  is one such row.  Called in supervisor mode.
+ */
+#define FORM_WORDS (sizeof(MFORM) / 2)  /* in words */
+
+static LONG find_rom_bee(void)
+{
+    const UBYTE *os = *(UBYTE **)0x4f2L;
+    const UWORD *p, *end;
+
+    os = *(UBYTE **)(os + 8);           /* os_beg: the ROM's own header */
+    if (*(LONG *)(os + 0x2c) == 0x45544f53L)
+        return 0;                       /* 'ETOS': EmuTOS has our mouse forms */
+    if (((ULONG)os & 0x00ffffffL) >= 0x00fc0000L)
+        end = (const UWORD *)(os + 192 * 1024L);
+    else if (((ULONG)os & 0x00ffffffL) == 0x00e00000L)
+        end = (const UWORD *)(os + ((*(UWORD *)(os + 2) >= 0x0300) ? 512 : 256) * 1024L);
+    else
+        return 0;                       /* a TOS in RAM, or none that we know */
+    for (p = end - 2 * FORM_WORDS - 5; p > (const UWORD *)os; p--)
+    {
+        if ((p[0] != 8) || (p[1] != 8) || (p[2] != 1) || p[3] || (p[4] != 1))
+            continue;
+        if ((p[-FORM_WORDS] == 7) && (p[1-FORM_WORDS] == 7) && (p[2-FORM_WORDS] == 1)
+         && !p[FORM_WORDS] && !p[FORM_WORDS+1] && (p[FORM_WORDS+2] == 1))
+            return (LONG)p;
+    }
+
+    return 0;
+}
+#endif
+
+
 /*
  *  Set up RAM array of pointers to mouse cursors
  */
@@ -623,6 +657,15 @@ static void setup_mouse_cursors(void)
 
     for (i = 0; i < NUM_MOUSE_CURSORS; i++)
         mouse_cursor[i] = (MFORM *)mform_rs_data[i];
+
+#if CONF_AES_LOADABLE
+    {
+        MFORM *bee = (MFORM *)Supexec((LONG)find_rom_bee);
+
+        if (bee)
+            mouse_cursor[HOURGLASS] = bee;
+    }
+#endif
 
 #if CONF_WITH_GRAF_MOUSE_EXTENSION
     /* init mouse form so that first gsx_mfset() will populate gl_prevmouse */
@@ -794,8 +837,7 @@ void run_accs_and_desktop(void)
     gl_bdely = 0x0;
     gl_bclick = 0x0;
 
-    strcpy(D.g_scrap, SCRAP_DIR_NAME);
-    D.g_scrap[0] = dos_gdrv() + 'A';/* set up scrap dir path */
+    sh_root(D.g_scrap, SCRAP_DIR_NAME + 2);     /* set up scrap dir path */
 
     gsx_init();                     /* do gsx open work station */
 #if CONF_WITH_WORKSPACES

@@ -804,6 +804,8 @@ typedef struct mform
 #define WSO_PUSH    25      /* 1: the mouse gets to the workspace beside, above or below when it is pushed on at */
                             /* the edge of the screen (1 and 2, below them 3 and 4), 0: not; 0xff: only read it. */
                             /* Returns 0x100 | what it was; 0: not possible (SpriNTtoMac) */
+#define WSO_GROUP   26      /* these are parts of one: a bit for each, bit 0 is workspace 1.  The menus have one */
+                            /* line with the name "program" for all, and below it what runs in them.  0: no group */
 #define WSO_OTHER   0x8000                  /* ... for WSO_OPEN: not as AIS_LAYERS says */
 #define AI_WORKSPACE 0x5753
 #define SHW_XMODES  0xff00                  /* extended mode bits (pcmd -> LONG[]) */

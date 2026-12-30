@@ -28,6 +28,7 @@
 #include "geminit.h"
 #include "gemgsxif.h"
 #include "gemobjop.h"
+#include "gemmint.h"
 #include "gemgraf.h"
 #include "optimopt.h"
 #include "rectfunc.h"
@@ -296,14 +297,17 @@ static void draw_3d_outline(GRECT *pt)
  * Draw highlights & shadows around a rectangle to give a 3D appearance:
  * raised if not selected, depressed if selected.
  */
-static void add_3d_effect(GRECT *pt, WORD obstate, WORD th, WORD color)
+static void add_3d_effect(GRECT *pt, WORD obstate, WORD th, WORD color, BOOL white)
 {
     WORD pts[6], draw_color;
     GRECT r;
 
     gsx_moff();
-    vsl_type(7);        /* user-defined line type */
-    vsl_udsty(0xffff);  /* solid */
+    if (!gl_mint)           /* else they are that already: gsx_start(), gsx_xline() */
+    {
+        vsl_type(7);        /* user-defined line type */
+        vsl_udsty(0xffff);  /* solid */
+    }
 
     rc_copy(pt, &r);    /* make a local copy as a precaution */
 
@@ -329,8 +333,11 @@ static void add_3d_effect(GRECT *pt, WORD obstate, WORD th, WORD color)
     pts[4] = pts[2] + r.g_w - 2;
 
     draw_color = (obstate & SELECTED) ? BLACK : WHITE;
-    gsx_attr(FALSE, MD_REPLACE, draw_color);
-    v_pline(3,pts);
+    if (!white || (draw_color != WHITE))        /* else nobody would see it */
+    {
+        gsx_attr(FALSE, MD_REPLACE, draw_color);
+        v_pline(3,pts);
+    }
 
     /*
      * draw a line from bottom left to bottom right to top right:
@@ -547,7 +554,7 @@ static BOOL is_dashes(char *s, WORD len)
 /*
  *  Routine to draw an object from an object tree.
  */
-static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
+static __attribute__((noinline)) void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
 {
     WORD bcol, tcol, ipat, icol, tmode, th;
     WORD state, obtype, len, flags;
@@ -564,10 +571,11 @@ static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
     WORD effect_th;
     BOOL movetext, changecol;
 #endif
+    BOOL white = FALSE;     /* it is on a box that has been filled with white */
 
     ch = ob_sst(tree, obj, &spec, &state, &obtype, &flags, &t, &th);
 
-    if ((flags & HIDETREE) || (spec == -1L))
+    if (spec == -1L)
         return;
 
     t.g_x = sx;
@@ -769,6 +777,7 @@ static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
                 }
 #endif
                 gr_rect(icol, ipat, &t);
+                white = !gl_layers && ((ipat == IP_HOLLOW) || ((ipat == IP_SOLID) && (icol == WHITE)));
                 gr_inside(&t, -tmpth);
             }
             break;
@@ -785,7 +794,13 @@ static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
         }
 #endif
 
-        gsx_attr(TRUE, tmode, tcol);
+        /* a character on white looks the same if its background is drawn, too: this
+         * leaves the mode as it is for the boxes and lines before and after it */
+        if ((obtype == G_BOXCHAR) && white && !(state & SELECTED)
+         && (t.g_w >= gl_wchar + 2) && (t.g_h >= gl_hchar + 2))
+            tmode = MD_REPLACE;
+        if ((obtype != G_BOX) && (obtype != G_IBOX))
+            gsx_attr(TRUE, tmode, tcol);
 
         /*
          * do what's left for all types
@@ -838,6 +853,8 @@ static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
                 draw_depth(&c, tcol);
                 break;
             }
+            if ((obtype == G_BOXCHAR) && (tree == gl_awind))
+                c.g_x--;                /* as in Atari's AES: the odd pixel is at the right */
             gr_gtext(edblk.te_just, edblk.te_font, edblk.te_ptext, &c);
             break;
         case G_IMAGE:
@@ -982,7 +999,7 @@ static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
 
         if ((state & SHADOWED) && th)
         {
-            vsf_color(bcol);
+            gsx_fcolor(bcol);
             bb_fill(MD_REPLACE, FIS_SOLID, 0, t.g_x, t.g_y+t.g_h+th,
                     t.g_w + th, 2*th);
             bb_fill(MD_REPLACE, FIS_SOLID, 0, t.g_x+t.g_w+th, t.g_y,
@@ -1013,7 +1030,7 @@ static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
             if ((flags & FL3DMASK) == FL3DBAK)
                 bcol = backgrcol;
 #endif
-            vsf_color(bcol);
+            gsx_fcolor(bcol);
             bb_fill(MD_TRANS, FIS_PATTERN, IP_4PATT, t.g_x, t.g_y,
                     t.g_w, t.g_h);
         }
@@ -1037,7 +1054,7 @@ static void just_draw(OBJECT *tree, WORD obj, WORD sx, WORD sy)
      * do 3D effect for activators, indicators
      */
     if (flags & FL3DOBJ)
-        add_3d_effect(&effect_grect, state, effect_th, icol);
+        add_3d_effect(&effect_grect, state, effect_th, icol, white);
 #endif
 } /* just_draw */
 
@@ -1087,6 +1104,76 @@ static void draw_one(OBJECT *tree, WORD obj, WORD sx, WORD sy)
 
 
 /*
+ *  everyobj() with draw_one(), but what is clearly not where we draw is left out
+ *  before anything else is looked up.  A desktop has dozens of icons, of which
+ *  a window that is moved uncovers one or two, and it is the same with the parts
+ *  of a window's frame.  The margin is that of an outline and a 3D effect; only
+ *  boxes and texts can have a thicker border than that.
+ */
+static void draw_tree(OBJECT *tree, WORD this, WORD last, WORD startx, WORD starty, WORD maxdep)
+{
+    WORD x[MAX_DEPTH+2], y[MAX_DEPTH+2];
+    WORD depth = 1, next, left, top, right, bottom, sx, sy;
+    OBJECT *obj;
+    BOOL again = TRUE;
+
+    left = top = right = bottom = 0;
+    x[0] = startx;
+    y[0] = starty;
+    while (this != last)
+    {
+        if (again)                          /* the clipping */
+        {
+            if (!gl_clip.g_w || !gl_clip.g_h)
+            {
+                everyobj(tree, this, last, draw_one, x[depth-1], y[depth-1], maxdep);
+                return;
+            }
+            left = gl_clip.g_x - 6;
+            top = gl_clip.g_y - 6;
+            right = gl_clip.g_x + gl_clip.g_w + 6;
+            bottom = gl_clip.g_y + gl_clip.g_h + 6;
+            again = FALSE;
+        }
+        obj = tree + this;
+        x[depth] = sx = x[depth-1] + obj->ob_x;
+        y[depth] = sy = y[depth-1] + obj->ob_y;
+        if ((sx < right) && (sy < bottom) && (sx + obj->ob_width >= left) && (sy + obj->ob_height >= top))
+            again = TRUE;
+        else
+        {
+            next = obj->ob_type & 0xff;     /* what never is larger than it says */
+            if ((next == G_BOX) || (next == G_IBOX) || (next == G_BOXCHAR))     /* a thin border */
+                again = (obj->ob_flags & INDIRECT) || ((UBYTE)((((UBYTE *)&obj->ob_spec)[1]) + 1) > 2);
+            else
+                again = (next != G_ICON) && (next != G_CICON) && (next != G_STRING) && (next != G_IMAGE);
+        }
+        if (again && !(obj->ob_flags & HIDETREE))
+            draw_one(tree, this, sx, sy);
+
+        next = obj->ob_head;                /* its children */
+        if ((next != NIL) && !(obj->ob_flags & HIDETREE) && (depth <= maxdep))
+        {
+            depth++;
+            this = next;
+            continue;
+        }
+        for (;;)                            /* the one beside it, or beside its parent */
+        {
+            next = tree[this].ob_next;
+            if ((next == last) || (this == ROOT))
+                return;
+            if (tree[next].ob_tail != this)
+                break;
+            depth--;
+            this = next;
+        }
+        this = next;
+    }
+}
+
+
+/*
  *  Object draw routine that walks tree and draws appropriate objects.
  */
 void ob_draw(OBJECT *tree, WORD obj, WORD depth)
@@ -1105,7 +1192,7 @@ void ob_draw(OBJECT *tree, WORD obj, WORD depth)
         sx = sy = 0;
 
     gsx_moff();
-    everyobj(tree, obj, last, draw_one, sx, sy, depth);
+    draw_tree(tree, obj, last, sx, sy, depth);
     gsx_mon();
 }
 

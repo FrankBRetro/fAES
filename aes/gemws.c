@@ -95,7 +95,7 @@
 #define THEDESK         3
 #define THEACTIVE       2
 
-#define MAX_WS          9           /* one digit in the Desk menu, one key */
+#define MAX_WS          (WS_NUMBERS - 1)
 
 #define V_BAS_AD        (*(volatile LONG *)0x44e)
 
@@ -376,6 +376,119 @@ WSPACE *ws_of(AESPD *p)
 WSPACE *ws_caller(void)
 {
     return several ? ws_vsof(*vs_now) : &ws_first;
+}
+
+
+
+/*
+ * The map.  Workspaces lie one below the other, in the order of their numbers.  Up to four of them can
+ * belong together (WSO_GROUP, the four screens of the launcher): they are one block, 1 and 2 above, 3 and
+ * 4 below, and one workspace for the user:
+ *
+ *      1
+ *      1 2
+ *      3 4
+ *      3
+ *
+ * w->ws_set is the number of the group, 0: it is alone.  w->ws_part is its place there, 0 to 3.
+ */
+static WORD set_last[MAX_WS+1];     /* for each group: the number of the one that was shown last */
+
+/* the one of w's block that has this place, or NULL */
+static WSPACE *ws_partof(const WSPACE *w, WORD part)
+{
+    WSPACE *q;
+
+    for (q = &ws_first; q; q = q->ws_next)
+        if (q->ws_set && (q->ws_set == w->ws_set) && (q->ws_part == part))
+            break;
+
+    return q;
+}
+
+/* the name of the group, or NULL.  One that is left over of a group is alone */
+const char *ws_group(const WSPACE *w)
+{
+    WORD i, n = 0;
+
+    if (!w->ws_set)
+        return NULL;
+    for (i = 0; i < 4; i++)
+        if (ws_partof(w, i))
+            n++;
+
+    return (n > 1) ? w->ws_name : NULL;
+}
+
+/* where the block is that w belongs to: its lowest number */
+static WORD ws_place(const WSPACE *w)
+{
+    WSPACE *q;
+    WORD i, n = w->ws_num;
+
+    if (ws_group(w))
+        for (i = 0; i < 4; i++)
+            if ((q = ws_partof(w, i)) != NULL)
+                n = min(n, q->ws_num);
+
+    return n;
+}
+
+/* what number it has for the user, where a block counts as one */
+WORD ws_label(const WSPACE *w)
+{
+    WSPACE *q;
+    WORD n = 1, place = ws_place(w);
+
+    for (q = &ws_first; q; q = q->ws_next)
+        if ((q->ws_num == ws_place(q)) && (q->ws_num < place))
+            n++;
+
+    return n;
+}
+
+/* the block below (or above) that of w: its first one, or NULL */
+static WSPACE *ws_row(const WSPACE *w, BOOL below)
+{
+    WSPACE *q, *best = NULL;
+    WORD place = ws_place(w);
+
+    for (q = &ws_first; q; q = q->ws_next)
+        if ((q->ws_num == ws_place(q)) && (below ? (q->ws_num > place) : (q->ws_num < place))
+         && (!best || (below ? (q->ws_num < best->ws_num) : (q->ws_num > best->ws_num))))
+            best = q;
+
+    return best;
+}
+
+/* one of a block is wanted, but not said which: the one that was there last */
+WSPACE *ws_grouped(WSPACE *w)
+{
+    WSPACE *q = ws_group(w) ? ws_nth(set_last[w->ws_set]) : NULL;
+
+    return (q && (q->ws_set == w->ws_set)) ? q : w;
+}
+
+/* from w one screen to the left, right, up or down on the map, or NULL */
+static WSPACE *ws_neighbour(const WSPACE *w, WORD dx, WORD dy)
+{
+    WSPACE *q;
+    WORD part = w->ws_part;
+    BOOL block = ws_group(w) != NULL;
+
+    if (dx)
+        return (block && ((part & 1) == (dx < 0))) ? ws_partof(w, part ^ 1) : NULL;
+    if (block && (((part & 2) != 0) == (dy < 0)) && ((q = ws_partof(w, part ^ 2)) != NULL))
+        return q;
+    q = ws_row(w, dy > 0);
+    if (q && ws_group(q))               /* into it: at the left, from above its first row, from below the second */
+    {
+        WSPACE *in = ws_partof(q, (dy > 0) ? 0 : 2);
+
+        q = in ? in : q;
+    }
+
+    return q;
 }
 
 
@@ -1294,6 +1407,22 @@ static void ws_say(WSPACE *w, WORD shown)
 /* to the launcher: this one is shown now, and whether it has a desktop */
 static BOOL ws_opening;             /* that is not known yet */
 
+/* a desktop has been started there, but it is still being loaded */
+static BOOL desk_comes(WSPACE *w)
+{
+    AESPD *p;
+    WORD i;
+
+    for (i = 0; i < totpds; i++)
+    {
+        p = pd_index(i);
+        if ((p->p_mintpid >= 0) && (ws_of(p) == w) && (strncmp(p->p_name, "EMUDESK ", AP_NAMELEN) == 0))
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 static void ws_launch(WSPACE *w)
 {
     AESPD *p = w->ws_vs.vs_tos ? NULL : ws_launcher();
@@ -1309,7 +1438,7 @@ static void ws_launch(WSPACE *w)
     msg[0] = MS_SHOWN;
     msg[1] = from_whom();
     msg[5] = w->ws_num;
-    msg[6] = ws_desktop(w) != NULL;
+    msg[6] = (ws_desktop(w) != NULL) || desk_comes(w);
     aq_post(p, msg);
 }
 
@@ -1326,62 +1455,80 @@ static void ws_launch(WSPACE *w)
 static BOOL push_on;                /* WSO_PUSH */
 static WORD enter_x = -1, enter_y;  /* where the pointer is to come in; -1: where it was */
 
-/* the workspace beside, above or below (1, 2 of its number - 1), or NULL */
-static WSPACE *ws_beside(WORD bit, BOOL more)
-{
-    WORD n = ws_front->ws_num - 1;
+#define FAR(n, by)  (((n) == (by)) || ((n) == -(by)))
 
-    return (((n & bit) == 0) == more) ? ws_nth((n ^ bit) + 1) : NULL;
-}
-
+/* where: dx (high word) and dy, one of them 0; from the mouse, or (dx or dy 2) an arrow key */
 static void ws_pushed(LONG where)
 {
-    WORD bit = HIWORD(where);
-    BOOL more = LOWORD(where);
-    WSPACE *w = ws_beside(bit, more);
+    WORD dx = HIWORD(where), dy = LOWORD(where);
+    BOOL key = FAR(dx, 2) || FAR(dy, 2);
+    WSPACE *w = ws_neighbour(ws_front, dx, dy);
 
-    if (!w || button || ws_front->ws_ctmown || (w->ws_vmode != ws_front->ws_vmode))
+    if (!w || button || ws_front->ws_ctmown || (!key && (w->ws_vmode != ws_front->ws_vmode)))
         return;
-    enter_x = (bit == 2) ? xrat : more ? 2 : w->ws_width - 3;
-    enter_y = (bit == 1) ? yrat : more ? w->ws_rfull.g_y + 2 : w->ws_height - 3;
+    /* the mouse stays in its block: who only wants to get to the menus is not to find himself elsewhere */
+    if (!key && (!ws_front->ws_set || (w->ws_set != ws_front->ws_set)))
+        return;
+    if (!key)
+    {
+        enter_x = dy ? xrat : (dx > 0) ? 2 : w->ws_width - 3;
+        enter_y = dx ? yrat : (dy > 0) ? w->ws_rfull.g_y + 2 : w->ws_height - 3;
+    }
     ws_show(w);
     enter_x = -1;
 }
 
 /* in the interrupt: what the mouse has sent */
-void ws_mouse(const signed char *packet);
-void ws_mouse(const signed char *packet)
+BOOL ws_mouse(const signed char *packet);
+BOOL ws_mouse(const signed char *packet)
 {
     static WORD pushed, last;
-    WORD dx = packet[1], dy = packet[2], bit = 0, by = 0, more = FALSE;
+    static LONG arrow;                  /* when there was one of the arrow keys */
+    WORD dx = packet[1], dy = packet[2], x = 0, y = 0, by = 0;
 
+    /*
+     * The TOS makes movements of the mouse out of the arrow keys with Alternate, 8 dots at a time.  With
+     * Control, too, they are for the map.  While the key is held it is only one step
+     */
+    if (ws_first.ws_next && gl_setting[AIS_HOTKEYS] && !ws_front->ws_vs.vs_tos && ((Kbshift(-1) & 0x0c) == 0x0c)
+     && ((!dx && FAR(dy, 8)) || (!dy && FAR(dx, 8))))
+    {
+        LONG now = *(volatile LONG *)0x4baL;        /* _hz_200 */
+
+        if (now - arrow > 60)
+            forkq(ws_pushed, MAKE_ULONG((UWORD)(dx / 4), (UWORD)(dy / 4)));
+        arrow = now;
+        return TRUE;                    /* the pointer stays */
+    }
     if (push_on && !button && !ws_front->ws_vs.vs_tos)
     {
         if ((xrat <= 0) && (dx < 0))
-            bit = 1, by = -dx;
+            x = -1, by = -dx;
         else if ((xrat >= ws_front->ws_width - 1) && (dx > 0))
-            bit = 1, by = dx, more = TRUE;
+            x = 1, by = dx;
         else if ((yrat <= 0) && (dy < 0))
-            bit = 2, by = -dy;
+            y = -1, by = -dy;
         else if ((yrat >= ws_front->ws_height - 1) && (dy > 0))
-            bit = 2, by = dy, more = TRUE;
+            y = 1, by = dy;
     }
-    if (bit + more != last)
+    if (3 * x + y != last)
         pushed = 0;
-    last = bit + more;
-    if (!bit)
-        return;
+    last = 3 * x + y;
+    if (!last)
+        return FALSE;
     pushed += by;
-    if (pushed >= (((bit == 2) && !more) ? PUSH_TOP : PUSH))
+    if (pushed >= ((y < 0) ? PUSH_TOP : PUSH))
     {
         pushed = 0;
-        forkq(ws_pushed, MAKE_ULONG(bit, more));
+        forkq(ws_pushed, MAKE_ULONG((UWORD)x, (UWORD)y));
     }
+
+    return FALSE;
 }
 
 /*
- * On an STE the picture slides from one workspace to the other, as if they were the quarters
- * of one large screen: 1 and 2, below them 3 and 4.  Each stays as it is, with its own screen.
+ * On an STE the picture slides from one workspace to the other, as they lie on the
+ * map.  Each stays as it is, with its own screen.
  * Both are copied into one twice as wide or as high, over which the shifter then moves;
  * its memory is needed only for that long.  Without it one just sees the other one, as before.
  */
@@ -1396,14 +1543,13 @@ static void ste_base(LONG adr)
     STE_BASE(0x0d) = adr;           /* last: the others clear it */
 }
 
-static void ws_slide(WSPACE *old, WSPACE *w)
+static void slide_one(WSPACE *old, WSPACE *w, BOOL down, BOOL back)
 {
     /* how fast, in 20ths of the way for each picture: 13 of them */
     static const UBYTE step[] = { 1, 1, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 0 };
     LONG mem, base, by, unit;
     char *a, *b, *to;
-    WORD i, line, from = old->ws_num - 1, num = w->ws_num - 1;
-    BOOL down = ((from ^ num) == 2), back = (num < from);
+    WORD i, line;
 
     if (HAS_VIDEL || HAS_TT_SHIFTER || !gl_ste || (old->ws_vmode != w->ws_vmode)
      || old->ws_vs.vs_tos || w->ws_vs.vs_tos)
@@ -1458,6 +1604,91 @@ static void ws_slide(WSPACE *old, WSPACE *w)
     STE_BASE(0x0f) = 0;
     dos_free((void *)mem);
 }
+
+
+/*
+ * From one corner to the opposite one: all four lie in memory as they are meant, 1 and 2 above, 3 and
+ * 4 below them, and the picture goes over that in a straight line.  FALSE: not possible
+ */
+static BOOL slide_across(WSPACE *old, WSPACE *w)
+{
+    static const UBYTE step[] = { 1, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 0 };
+    LONG mem, base, by;
+    WORD i, k, line, from = old->ws_part, num = w->ws_part;
+
+    if (HAS_VIDEL || HAS_TT_SHIFTER || !gl_ste || (old->ws_vmode != w->ws_vmode)
+     || old->ws_vs.vs_tos || w->ws_vs.vs_tos)
+        return FALSE;
+    line = muls(old->ws_width / 8, old->ws_nplanes);
+    if (muls(line, old->ws_height) != 32000)
+        return FALSE;
+    mem = (LONG)dos_alloc_stram(4 * 32000L + 2);
+    if (!mem)
+        return FALSE;
+    base = (mem + 1) & ~1L;
+    for (k = 0; k < 4; k++)
+    {
+        WSPACE *q = ws_partof(old, k);
+        char *a = (q && (q->ws_vmode == w->ws_vmode) && !q->ws_vs.vs_tos) ? (char *)q->ws_vs.vs_base : NULL;
+        char *to = (char *)base + ((k & 2) ? 2 * 32000L : 0) + ((k & 1) ? line : 0);
+
+        for (i = old->ws_height; i > 0; i--, to += 2 * line)
+        {
+            if (a)
+            {
+                memcpy(to, a, line);
+                a += line;
+            }
+            else                        /* nobody is there */
+                bzero(to, line);
+        }
+    }
+    by = ((num & 1) ? line / 20 : -(line / 20)) + ((num & 2) ? 2 * 32000L / 20 : -(2 * 32000L / 20));
+    base += ((from & 1) ? line : 0) + ((from & 2) ? 2 * 32000L : 0);
+
+    wait_vbl();
+    ste_base(base);
+    wait_vbl();
+    STE_BASE(0x0f) = line / 2;
+    for (i = 0; step[i]; i++)
+    {
+        base += by * step[i];
+        ste_base(base);
+        wait_vbl();
+        if ((i == 6) && !w->ws_newpal)
+            hw_copy(w->ws_vs.vs_pal, HW_PALETTE);
+    }
+    ste_base(w->ws_vs.vs_base);
+    wait_vbl();
+    STE_BASE(0x0f) = 0;
+    dos_free((void *)mem);
+
+    return TRUE;
+}
+
+
+/* the picture goes the way that they lie on the map.  In a block from corner to corner it goes straight
+ * across, or if there is no memory for that sideways first, then up or down */
+static void ws_slide(WSPACE *old, WSPACE *w)
+{
+    WORD from = old->ws_part, num = w->ws_part;
+
+    if (!old->ws_set || (old->ws_set != w->ws_set))
+        slide_one(old, w, TRUE, ws_place(w) < ws_place(old));
+    else if ((from ^ num) != 3)
+        slide_one(old, w, (from ^ num) == 2, num < from);
+    else if (!slide_across(old, w))
+    {
+        WSPACE *by = ws_partof(old, from ^ 1);
+
+        if (by && (by->ws_vmode == old->ws_vmode) && !by->ws_vs.vs_tos)
+        {
+            slide_one(old, by, FALSE, by->ws_part < from);
+            old = by;
+        }
+        slide_one(old, w, TRUE, num < from);
+    }
+}
 #endif
 
 
@@ -1507,6 +1738,8 @@ BOOL ws_show(WSPACE *w)
 #endif
     lay_small(w, 1);                /* before the screen changes */
     ws_front = w;
+    if (w->ws_set)
+        set_last[w->ws_set] = w->ws_num;
     if (w->ws_theme != old->ws_theme)
         lay_theme(w->ws_theme ? w->ws_theme - 1 : gl_setting[AIS_THEME]);
     spr_vscreen(VS_FRONT, &w->ws_vs);
@@ -1633,9 +1866,30 @@ void ws_again(void)
 /* the one after the one that is shown */
 static WSPACE *want_ws;         /* the one to show, once the menu has been put away */
 
+/* the next workspace, where a block is one.  If there is no other its screens come one after the other */
+static WSPACE *after_front(void)
+{
+    WSPACE *w = ws_row(ws_front, TRUE);
+    WORD i;
+
+    if (!w)
+    {
+        w = &ws_first;                  /* the one above all: number 1 is always there */
+        if (ws_place(w) == ws_place(ws_front))
+        {
+            for (i = 1; ws_group(ws_front) && (i < 4); i++)
+                if ((w = ws_partof(ws_front, (ws_front->ws_part + i) & 3)) != NULL)
+                    return w;
+            return ws_front;
+        }
+    }
+
+    return ws_grouped(w);
+}
+
 BOOL ws_next(void)
 {
-    return ws_show(ws_front->ws_next ? ws_front->ws_next : &ws_first);
+    return ws_show(after_front());
 }
 
 
@@ -1758,7 +2012,7 @@ BOOL ws_button(WORD new)
                 t.g_x = w->ws_mtitle.g_x;
             }
             if (inside(xrat, yrat, &t) && ws_first.ws_next)
-                ws_go(w->ws_next ? w->ws_next : &ws_first);
+                ws_go(after_front());
         }
         return TRUE;
     }
@@ -2158,10 +2412,39 @@ BOOL ws_key(WORD key, WORD shift)
         ws_next();
         return TRUE;
     }
-    else if ((scan >= 0x78) && (scan < 0x78 + MAX_WS))      /* with Alternate */
-        w = ws_nth(scan - 0x78 + 1);
-    else if ((scan >= 0x02) && (scan < 0x02 + MAX_WS))
-        w = ws_nth(scan - 0x02 + 1);
+    /* the arrow keys: these two come as keys (with Control they have other codes), the others as movements
+     * of the mouse, see ws_mouse(); one step for as long as a key is held */
+    if ((scan == 0x73) || (scan == 0x74) || (scan == 0x4b) || (scan == 0x4d) || (scan == 0x48) || (scan == 0x50))
+    {
+        static LONG arrow;
+        LONG now = *(volatile LONG *)0x4baL;
+
+        if (now - arrow > 60)
+        {
+            w = ws_neighbour(ws_front, ((scan == 0x73) || (scan == 0x4b)) ? -1 : ((scan == 0x74) || (scan == 0x4d)) ? 1 : 0,
+                            (scan == 0x48) ? -1 : (scan == 0x50) ? 1 : 0);
+            if (w)
+                ws_go(w);
+        }
+        arrow = now;
+        return TRUE;
+    }
+    if ((scan >= 0x78) && (scan <= 0x80))                   /* with Alternate */
+        scan -= 0x78 - 0x02;
+    if ((scan >= 0x02) && (scan <= 0x0a))
+    {
+        scan -= 0x02 - 1;
+        /* in a block 1 to 4 are its screens; else the number that a workspace has in the menu */
+        if (ws_group(ws_front) && (scan <= 4))
+            w = ws_partof(ws_front, scan - 1);
+        if (!w)
+        {
+            for (w = &ws_first; w && ((ws_label(w) != scan) || (w->ws_num != ws_place(w))); w = w->ws_next)
+                ;
+            if (w)
+                w = ws_grouped(w);
+        }
+    }
     if (!w)
         return FALSE;
     ws_go(w);
@@ -3096,7 +3379,7 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
                 return 0;
             }
         }
-        if (ws_front == w)
+        if ((ws_front == w) && (pcmd != sh_desktop))
             ws_launch(w);
         return n;
     case WSO_SHOW:
@@ -3287,6 +3570,32 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         mn_again();
         ws_use(mine);
         return 1;
+    case WSO_GROUP:
+        for (ret = 1; ret < MAX_WS; ret++)          /* a number that nobody has */
+        {
+            for (w = &ws_first; w && (w->ws_set != ret); w = w->ws_next)
+                ;
+            if (!w)
+                break;
+        }
+        for (before = 1, i = 0; before <= MAX_WS; before++)
+        {
+            w = ws_nth(before);
+            if (!w || !((n >> (before - 1)) & 1) || (i > 3))
+                continue;
+            if (i == 0)
+                set_last[ret] = before;
+            w->ws_set = ret;
+            w->ws_part = i++;
+            strlcpy(w->ws_name, pcmd ? pcmd : "", sizeof(w->ws_name));
+        }
+        for (w = &ws_first; w; w = w->ws_next)
+        {
+            ws_use(w);
+            mn_again();
+        }
+        ws_use(mine);
+        return i;
     case WSO_FINE:
         rlr->p_coarse = !n;
         return 1;

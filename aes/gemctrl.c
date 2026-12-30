@@ -961,6 +961,25 @@ void ws_chosen(WSPICK *pick)
          * the desktop does it: that may need a dialog.  If it has gone from this
          * workspace another one can open a new one, too.
          */
+        if ((pick->op == WSM_CLOSE) && ws_group(ws))
+        {
+            /* all of it; the first workspace stays.  What does not end by itself is left for the
+             * desktop to ask about, as it would be if it was alone */
+            WORD n, left = 0;
+
+            for (n = WS_NUMBERS - 1; n > 1; n--)
+            {
+                w = ws_nth(n);
+                if (w && (w->ws_set == ws->ws_set) && !ws_write(WSO_CLOSE, n, NULL, NULL))
+                    left = n;
+            }
+            if (!left)
+            {
+                ws_show(ws_nth(1));
+                break;
+            }
+            ws_show(ws_nth(left));
+        }
         w = ws;
         p = ws_desktop(w);
         if (!p && (pick->op == WSM_CLOSE))

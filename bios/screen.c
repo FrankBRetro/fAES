@@ -764,6 +764,11 @@ static ULONG calc_vram_size(void)
     {
         /* mode is already set */
         vram_size = vgetsize(vsetmode(-1));
+#if CONF_WITH_MACVID
+        /* a screen of the Mac's is in its own memory: here is only the one of the VIDEL */
+        if (macvid_is_mode(vsetmode(-1)))
+            vram_size = FALCON_VRAM_SIZE;
+#endif
         KDEBUG(("calc_vram_size: minimum required size %ld bytes\n", vram_size));
         /*
          * for compatibility with previous EmuTOS versions allocate at least

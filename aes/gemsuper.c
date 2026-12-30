@@ -561,12 +561,36 @@ static void xif(AESPB *pcrys_blk)
 /*
  *  Supervisor entry point, called from gemdosif.S
  */
+/*
+ *  MiNT mode: a program has an AESPD of its own in a process of its own, so after a call
+ *  the dispatcher could only come back to it, which costs an ST more than a millisecond.
+ *  Others get the AES as soon as this one has left it.  Only what has come from
+ *  interrupts has to be passed on now, and the keyboard is looked at 50 times a second.
+ */
+static BOOL nobody_waits(void)
+{
+    static ULONG last;
+    ULONG now = *(volatile ULONG *)0x4ba;
+
+    if (!gl_mint || fpcnt || drl || !mint_alone(rlr) || (rlr->p_stat & WAITIN)
+     || (now - last >= 4))
+    {
+        last = now;
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+
 LONG super(WORD cx, AESPB *pcrys_blk)
 {
     switch(cx)
     {
     case 200:
         xif(pcrys_blk);
+        if (nobody_waits())
+            break;
         FALLTHROUGH;
     case 201:           /* undocumented TOS feature */
         dsptch();

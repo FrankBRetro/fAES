@@ -26,6 +26,7 @@ void set_aes_background(UBYTE patcol);
 #endif
 
 /* functions used by AES and desktop, found in gemgraf.c */
+void gsx_fcolor(WORD color);
 void bb_fill(WORD mode, WORD fis, WORD patt, WORD hx, WORD hy, WORD hw, WORD hh);
 void bb_screen(WORD scsx, WORD scsy, WORD scdx, WORD scdy, WORD scw, WORD sch);
 void gsx_attr(UWORD text, UWORD mode, UWORD color);

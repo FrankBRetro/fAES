@@ -94,7 +94,10 @@ static WORD     acc_display[NUM_ACCS];
 #if CONF_WITH_MENU_EXTENSION
 # define APP_SLOTS  MAX_APPS
 #define MANY_APPS   200                     /* more lines than any screen has */
-#define SPACES      9                       /* the other workspaces: a line and a name for each */
+#ifndef WS_NUMBERS
+# define WS_NUMBERS 2                       /* the ROM's AES has one screen only */
+#endif
+#define SPACES      (WS_NUMBERS - 1)        /* the other workspaces: a line and a name for each */
 static OBJECT   few_tree[3+MAX_APPS+NUM_ACCS+2*SPACES];
 static OBJECT   *desk_tree;                 /* these have their values from mn_init(): in a ROM nothing can be written */
 #else
@@ -247,12 +250,46 @@ static void list_apps(WORD width, WORD room)
 
 
 #if CONF_WITH_WORKSPACES
-static void space_name(WSPACE *w, WORD num, char *text)
+/* "Workspace 1", or its name; what belongs together has one */
+static void space_name(WSPACE *w, char *text)
 {
+    WORD num = ws_label(w);
+
     strcpy(text, "  Workspace 1");
-    text[12] = '0' + num;
+    if (num > 9)
+    {
+        text[12] = '1';
+        text[13] = '0' + num - 10;
+        text[14] = '\0';
+    }
+    else
+        text[12] = '0' + num;
     if (w->ws_name[0])
         strlcpy(text + 2, w->ws_name, DESK_TITLELEN - 2);
+}
+
+
+/* the workspaces in the order that they have for the user: what belongs together comes in one piece.
+ * NULL: the first; returns NULL after the last */
+static WSPACE *space_after(WSPACE *w)
+{
+    WSPACE *q, *best = NULL;
+    WORD num, key = w ? (ws_label(w) << 2) + (ws_group(w) ? w->ws_part : 0) : 0, k, least = 0x7fff;
+
+    for (num = 1; num < WS_NUMBERS; num++)
+    {
+        q = ws_nth(num);
+        if (!q)
+            continue;
+        k = (ws_label(q) << 2) + (ws_group(q) ? q->ws_part : 0);
+        if ((k > key) && (k < least))
+        {
+            least = k;
+            best = q;
+        }
+    }
+
+    return best;
 }
 
 
@@ -261,19 +298,23 @@ static void list_others(WORD width, WORD room)
 {
     WSPACE *w;
     AESPD *p;
-    WORD num, i, n = desk_napps;
+    WORD i, n = desk_napps, named = 0;      /* named: the label that has its line */
 
-    for (num = 1; (num < 10) && (n < room); num++)
+    for (w = space_after(NULL); w && (n < room); w = space_after(w))
     {
-        w = ws_nth(num);
-        if (!w || (w == ws))
+        if (w == ws)
             continue;
-        space_name(w, num, desk_text[n]);
-        desk_app[n++] = (AESPD *)(LONG)num;
+        if (ws_label(w) != named)
+        {
+            named = ws_label(w);
+            space_name(w, desk_text[n]);
+            desk_app[n++] = (AESPD *)(LONG)ws_grouped(w)->ws_num;
+        }
         for (i = 0; (i < totpds) && (n < room); i++)
         {
             p = pd_index(i);
-            if (!is_app(p) || (ws_of(p) != w) || (p == ws_desktop(w)))  /* the desktop is the workspace itself */
+            /* the desktop is the workspace itself */
+            if (!is_app(p) || (ws_of(p) != w) || (!ws_group(w) && (p == ws_desktop(w))))
                 continue;
             desk_text[n][0] = desk_text[n][1] = ' ';
             app_name(p, desk_text[n] + 2, width - 2);
@@ -311,7 +352,7 @@ AESPD *mn_deskapp(WORD *item, BOOL *isapp)
     *isapp = TRUE;
     p = desk_app[*item];
 #if CONF_WITH_WORKSPACES
-    if (*item >= desk_napps && (ULONG)p < 10)       /* the name of a workspace */
+    if (*item >= desk_napps && (ULONG)p < WS_NUMBERS)       /* the name of a workspace */
         return NULL;
 #endif
 
@@ -325,7 +366,7 @@ WORD mn_deskspace(WORD item)
 {
     ULONG n = (ULONG)desk_app[item];
 
-    return ((item >= desk_napps) && (n < 10)) ? n : 0;
+    return ((item >= desk_napps) && (n < WS_NUMBERS)) ? n : 0;
 }
 #endif
 
@@ -688,7 +729,7 @@ static void desk_menu(OBJECT *tree)
     dashes[len] = '\0';
     for (i = desk_napps, k = 0; (i < desk_nall) && (n <= lines); i++)
     {
-        if ((ULONG)desk_app[i] < 10)
+        if ((ULONG)desk_app[i] < WS_NUMBERS)
         {
             if (n >= lines - 1)
                 break;
@@ -743,7 +784,7 @@ static char     wsm_text[WSM_LINES][WSM_WIDTH+1];
 static WSPICK   wsm_pick[WSM_LINES];    /* op is WSM_NONE: nothing to choose */
 static WORD     wsm_n;
 static OBJECT   wsm_title;              /* the title, for do_chg() */
-static char     wsm_name[20];
+static char     wsm_name[DESK_TITLELEN+2];
 
 
 static void wsm_drawgadget(void)
@@ -1028,22 +1069,21 @@ static void wsm_layout(OBJECT *tree)
         r_set(&ws->ws_msmall, right, 0, gl_wbox, gl_hbox - 1);
     }
 
-    if (ws->ws_name[0])
+    space_name(ws, wsm_name);
+    strcpy(wsm_name, wsm_name + 1);         /* one blank in front, and one behind it */
+    if (ws_group(ws) && (strlen(wsm_name) + 4 < sizeof(wsm_name)))
     {
-        wsm_name[0] = ' ';
-        strcpy(wsm_name + 1, ws->ws_name);
-        strcat(wsm_name, " ");
+        char part[3] = ": ";                /* which one of them it is */
+
+        part[1] = '1' + ws->ws_part;
+        strcat(wsm_name, part);
     }
-    else
-    {
-        strcpy(wsm_name, " Workspace 1 ");
-        wsm_name[11] = '0' + mine;
-    }
+    strcat(wsm_name, " ");
     chars = strlen(wsm_name);
     if (room < chars * gl_wchar)
     {
         strcpy(wsm_name, " 1 ");
-        wsm_name[1] = '0' + mine;
+        wsm_name[1] = '0' + ws_label(ws) % 10;
         chars = 3;
         if (room < chars * gl_wchar)
             return;
@@ -1252,8 +1292,9 @@ static void wsm_build(void)
     AESPD   *p;
     char    text[40];
     LONG    addr, buflen, linelen;
-    WORD    i, num, lines, need, count, mine, front, unused;
+    WORD    i, num, lines, need, count, mine, front, unused, found;
     BOOL    launcher = ws_launcher() != NULL;
+    WORD    named = 0;                  /* the label of the group that has its line */
 
     bzero(root, sizeof(OBJECT));
     root->ob_next = root->ob_head = root->ob_tail = NIL;
@@ -1275,15 +1316,47 @@ static void wsm_build(void)
     need = count + (lay_can() || ws->ws_small ? 17 : 12);  /* the rest of the menu, and all workspaces */
     if (launcher)
         need++;
-    for (num = 1; num < 10; num++)
+    for (w = space_after(NULL); w; w = space_after(w))
     {
-        w = ws_nth(num);
-        if (!w)
+        num = w->ws_num;
+        if (ws_group(w))
+        {
+            /* one line for all of them; then their programs, where one goes to by a click, and
+             * the check mark is at the one that is shown */
+            if (ws_label(w) != named)
+            {
+                named = ws_label(w);
+                need++;
+                space_name(w, text);
+                wsm_line(text, WSM_SHOW, ws_grouped(w)->ws_num, NULL);
+            }
+            for (i = 0, found = 0; i < totpds; i++)
+            {
+                p = pd_index(i);
+                if (!is_app(p) || (ws_of(p) != w) || (p == ws_desktop(w)))
+                    continue;
+                if (found && (need >= lines))
+                    break;
+                if (found++)
+                    need++;
+                text[0] = text[1] = ' ';
+                app_name(p, text + 2, WSM_WIDTH - 3);
+                front = wsm_line(text, WSM_SHOW, num, p);
+                if (front && (w == ws) && (found == 1))
+                    wsm_tree[front].ob_state |= CHECKED;
+            }
+            if (!found)
+            {
+                strcpy(text, ws_desktop(w) ? "    Desktop" : "    Screen 1");
+                if (!ws_desktop(w))
+                    text[11] = '1' + w->ws_part;
+                i = wsm_line(text, WSM_SHOW, num, NULL);
+                if (i && (w == ws))
+                    wsm_tree[i].ob_state |= CHECKED;
+            }
             continue;
-        strcpy(text, "  Workspace 1");
-        text[12] = '0' + num;
-        if (w->ws_name[0])
-            strcpy(text + 2, w->ws_name);
+        }
+        space_name(w, text);
         if (w->ws_ocnt)                 /* a dialog is open there */
             strcat(text, " !");
         i = wsm_line(text, WSM_SHOW, num, NULL);
@@ -1320,7 +1393,7 @@ static void wsm_build(void)
     if (!unused)
         wsm_tree[i].ob_state |= DISABLED;
     i = wsm_line(_("  Close workspace"), WSM_CLOSE, mine, NULL);
-    if (mine == 1)                      /* the first one stays */
+    if ((mine == 1) && !ws_group(ws))   /* the first one stays */
         wsm_tree[i].ob_state |= DISABLED;
     if (lay_can())                      /* SpriNTtoMac */
     {
