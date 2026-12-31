@@ -152,7 +152,7 @@ static WORD own(char *name)
     name[0] = '\0';
     n = shel_write(SHW_WORKSPACE, WSO_WALL, 0, name, NULL);
 
-    return (n & 0x100) ? n & 0xff : 1;
+    return (n & 0x4000) ? n & 0x3fff : 1;
 }
 
 
@@ -238,7 +238,7 @@ void wall_chosen(void)
     {
         strcpy(wanted, name);
         kind = THIS_ONE;
-        shel_write(SHW_WORKSPACE, WSO_WALL, 0x100, "", NULL);
+        shel_write(SHW_WORKSPACE, WSO_WALL, 0x4000, "", NULL);
     }
     wall_background();
 }
@@ -295,7 +295,7 @@ read_name:
 
         /* the first desktop reads it for all; later ones do not undo what has been chosen since */
         if (shel_write(SHW_WORKSPACE, WSO_WALL, number, name, NULL) && !name[0])
-            shel_write(SHW_WORKSPACE, WSO_WALL, 0x100 | number, other, NULL);
+            shel_write(SHW_WORKSPACE, WSO_WALL, 0x4000 | number, other, NULL);
     }
 
     return pcurr;
@@ -472,13 +472,13 @@ WORD wall_dialog(void)
         {
             /* only behind this workspace */
             wall_nf(feature + MV_WALLNAME, chosen, name, (LONG)LEN_NAME);
-            shel_write(SHW_WORKSPACE, WSO_WALL, 0x100, name, NULL);
+            shel_write(SHW_WORKSPACE, WSO_WALL, 0x4000, name, NULL);
             chosen = -1;
         }
         else
         {
             if (name[0])
-                shel_write(SHW_WORKSPACE, WSO_WALL, 0x100, "", NULL);
+                shel_write(SHW_WORKSPACE, WSO_WALL, 0x4000, "", NULL);
             kind = (tree[WD_ANY].ob_state & SELECTED) ? ANY
             : ((tree[WD_THIS].ob_state & SELECTED) && (chosen >= 0)) ? THIS_ONE : NONE_AT_ALL;
         }

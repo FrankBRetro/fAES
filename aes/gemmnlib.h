@@ -42,6 +42,7 @@ BOOL mn_showother(AESPD *gone);
 void mn_init(void);
 AESPD *mn_deskapp(WORD *item, BOOL *isapp);
 void mn_tables(BOOL on);
+void mn_number(char *d, LONG value);
 void mn_switchto(AESPD *p);
 void app_name(AESPD *p, char *d, WORD width);
 #if CONF_WITH_WORKSPACES

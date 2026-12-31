@@ -794,7 +794,7 @@ typedef struct mform
 #define WSO_COMMAND 20      /* what the port AES.1 can do, without STREX: "program" is the command, */
                             /* the other string a buffer, whose size is in its first long. */
                             /* Returns 0x100 | the return code: 0, 5, 10, 20 */
-#define WSO_WALL    21      /* the name of the picture behind workspace n (0: the caller's), up to 63 */
+#define WSO_WALL    21      /* the name of the picture behind workspace n (0: the caller's; + 0x4000: set it), up to 63 */
                             /* letters, is copied to "program"; n | 0x100: this is another one, "": */
                             /* as the user wants it for the first.  Returns 0x100 | the number */
 #define WSO_STAGE   22      /* n = 0: the number of a workspace with an ST's screen that one sees below the */
@@ -806,7 +806,7 @@ typedef struct mform
 #define WSO_PUSH    25      /* 1: the mouse gets to the workspace beside, above or below when it is pushed on at */
                             /* the edge of the screen (1 and 2, below them 3 and 4), 0: not; 0xff: only read it. */
                             /* Returns 0x100 | what it was; 0: not possible (SpriNTtoMac) */
-#define WSO_GROUP   26      /* these are parts of one: a bit for each, bit 0 is workspace 1.  The menus have one */
+#define WSO_GROUP   26      /* these are parts of one: a bit for each, bit 0 is workspace 1; or 0, and four numbers.  The menus have one */
                             /* line with the name "program" for all, and below it what runs in them.  0: no group */
 #define WSO_OTHER   0x8000                  /* ... for WSO_OPEN: not as AIS_LAYERS says */
 #define AI_WORKSPACE 0x5753

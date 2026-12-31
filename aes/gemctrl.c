@@ -1041,7 +1041,7 @@ void ws_chosen(WSPICK *pick)
              * desktop to ask about, as it would be if it was alone */
             WORD n, left = 0;
 
-            for (n = WS_NUMBERS - 1; n > 1; n--)
+            for (n = ws_most(); n > 1; n--)
             {
                 w = ws_nth(n);
                 if (w && (w->ws_set == ws->ws_set) && !ws_write(WSO_CLOSE, n, NULL, NULL))

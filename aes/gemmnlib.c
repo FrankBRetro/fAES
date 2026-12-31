@@ -93,12 +93,18 @@ static WORD     acc_display[NUM_ACCS];
 #define MAX_APPS    (MINT_MAX_PDS+1)        /* the pool, and process 0; see mn_tables() */
 #if CONF_WITH_MENU_EXTENSION
 # define APP_SLOTS  MAX_APPS
-#define MANY_APPS   200                     /* more lines than any screen has */
+#define MANY_APPS   64                      /* room for more is made when it is needed */
 #ifndef WS_NUMBERS
 # define WS_NUMBERS 2                       /* the ROM's AES has one screen only */
 #endif
-#define SPACES      (WS_NUMBERS - 1)        /* the other workspaces: a line and a name for each */
-static OBJECT   few_tree[3+MAX_APPS+NUM_ACCS+2*SPACES];
+#if CONF_WITH_WORKSPACES
+# define SPACES     16                      /* the other workspaces: a line and a name for each */
+#else
+# define SPACES     0
+#endif
+#define FEW         (MAX_APPS+SPACES)
+#define TREE_LINES(n)   (2*(n)+NUM_ACCS+6)  /* a dashed line for each at most; the first two, the arrows */
+static OBJECT   few_tree[TREE_LINES(FEW)];
 static OBJECT   *desk_tree;                 /* these have their values from mn_init(): in a ROM nothing can be written */
 #else
 # define APP_SLOTS  (NUM_ACCS-D.g_accreg)
@@ -112,44 +118,198 @@ static AESPD    *few_app[MAX_APPS+SPACES];
 static char     few_text[MAX_APPS+SPACES][DESK_TITLELEN];
 static AESPD    **desk_app;
 static char     (*desk_text)[DESK_TITLELEN];
-static WORD     desk_room;
+static WORD     desk_room;                  /* for so many lines, those of the other workspaces included */
 static WORD     desk_napps;                 /* those of this workspace; after them the others */
 static WORD     desk_nall;
 static WORD     desk_nshown;                /* of the first ones: so many have room */
 #if CONF_WITH_WORKSPACES
-static WORD     desk_other[MANY_APPS+2*SPACES];     /* what the lines below the accessories are, in desk_app[] */
+static WORD     few_other[2*FEW];
+static WORD     *desk_other = few_other;    /* what the lines below the accessories are, in desk_app[] */
 #endif
 
 
 #if CONF_WITH_MENU_EXTENSION
+static char *desk_mem;
+
+/* room for so many programs and workspaces */
+static void desk_grow(WORD n)
+{
+    char *p;
+
+    if (n <= desk_room)
+        return;
+    p = dos_alloc_anyram(n * (LONG)(sizeof(AESPD *) + 2*sizeof(WORD) + DESK_TITLELEN)
+                         + TREE_LINES((LONG)n) * sizeof(OBJECT));
+    if (!p)
+        return;                             /* then some are not in the menu */
+    if (desk_mem)
+        dos_free(desk_mem);
+    desk_mem = p;
+    desk_app = (AESPD **)p;
+    p += n * (LONG)sizeof(AESPD *);
+    desk_tree = (OBJECT *)p;
+    p += TREE_LINES((LONG)n) * sizeof(OBJECT);
+#if CONF_WITH_WORKSPACES
+    desk_other = (WORD *)p;
+#endif
+    p += n * (LONG)(2*sizeof(WORD));
+    desk_text = (char (*)[DESK_TITLELEN])p;
+    desk_room = n;
+}
+
+
 /*
  * MiNT mode, called when the AES starts (on) and ends: a menu for more
  * programs, where there can be more
  */
 void mn_tables(BOOL on)
 {
-    static char *room;
-    char *p;
-
-    if (room)
-        dos_free(room);
-    room = NULL;
+    if (desk_mem)
+        dos_free(desk_mem);
+    desk_mem = NULL;
     desk_tree = few_tree;
     desk_app = few_app;
     desk_text = few_text;
-    desk_room = MAX_APPS;
-    if (!on || (gl_maxpds <= MINT_MAX_PDS))
-        return;
-    p = room = dos_alloc_anyram((MANY_APPS+2*SPACES) * (LONG)(sizeof(OBJECT) + sizeof(AESPD *) + DESK_TITLELEN)
-                                + (3+NUM_ACCS) * sizeof(OBJECT));
-    if (!p)
-        return;
-    desk_app = (AESPD **)p;
-    p += (MANY_APPS+2*SPACES) * sizeof(AESPD *);
-    desk_tree = (OBJECT *)p;
-    p += (MANY_APPS+2*SPACES+3+NUM_ACCS) * sizeof(OBJECT);
-    desk_text = (char (*)[DESK_TITLELEN])p;
-    desk_room = MANY_APPS;
+#if CONF_WITH_WORKSPACES
+    desk_other = few_other;
+#endif
+    desk_room = MAX_APPS+SPACES;
+    if (on && (gl_maxpds > MINT_MAX_PDS))
+        desk_grow(MANY_APPS);
+}
+
+
+/*
+ * A menu with more lines than there is room for: a part of it goes up and down between two lines
+ * with arrows, as long as the mouse is on one of these.  All objects are there and keep their
+ * numbers; those that are not to be seen are not among the box's children for a while.
+ */
+static struct
+{
+    OBJECT  *tree;              /* NULL: the one that is down has room */
+    WORD    n;                  /* its lines; then come the arrows */
+    WORD    first, last;        /* what moves */
+    WORD    rows;               /* so many of it are seen, */
+    WORD    top;                /* from this one on */
+} roll;
+
+#define ROLL_TIME   40L         /* ms for each line */
+#define ROLL_LEAST  6
+
+/* where the lines are */
+static void roll_place(void)
+{
+    OBJECT *tree = roll.tree, *obj;
+    WORD i, before = NIL, row, most = roll.last - roll.first + 1 - roll.rows;
+
+    for (i = 1; i <= roll.n + 2; i++)
+    {
+        obj = tree + i;
+        if (i > roll.n)
+            row = roll.first - 1 + ((i > roll.n + 1) ? roll.rows + 1 : 0);
+        else if (i < roll.first)
+            row = i - 1;
+        else if (i > roll.last)
+            row = roll.first + roll.rows + i - roll.last;
+        else
+        {
+            row = i - roll.first - roll.top;
+            if ((row < 0) || (row >= roll.rows))
+                continue;
+            row += roll.first;
+        }
+        obj->ob_y = row * gl_hchar;
+        if (before == NIL)
+            tree[ROOT].ob_head = i;
+        else
+            tree[before].ob_next = i;
+        before = i;
+    }
+    tree[before].ob_next = ROOT;
+    tree[ROOT].ob_tail = before;
+    tree[roll.n+1].ob_state = (roll.top > 0) ? NORMAL : DISABLED;
+    tree[roll.n+2].ob_state = (roll.top < most) ? NORMAL : DISABLED;
+}
+
+
+/*
+ * the menu in 'tree' has n lines, its objects 1 to n, and there is room for 'lines'.  Those from
+ * first to last can move; 'show' is one that is to be seen, or NIL.  Sets the height
+ */
+static void roll_set(OBJECT *tree, WORD n, WORD first, WORD last, WORD show, WORD lines)
+{
+    static char arrow[2][DESK_TITLELEN];
+    OBJECT *obj;
+    WORD i, at, high = n;
+
+    roll.tree = NULL;
+    if (n > lines)
+    {
+        roll.tree = tree;
+        roll.n = n;
+        roll.first = first;
+        roll.last = last;
+        roll.rows = lines - 2 - (n - (last - first + 1));
+        if (roll.rows < ROLL_LEAST)         /* then all of it */
+        {
+            roll.first = 1;
+            roll.last = n;
+            roll.rows = lines - 2;
+        }
+        for (i = 0; i < 2; i++)
+        {
+            obj = tree + n + 1 + i;
+            *obj = tree[n];
+            at = min(tree[ROOT].ob_width / gl_wchar / 2 - 1, DESK_TITLELEN - 2);
+            memset(arrow[i], ' ', at);
+            arrow[i][at] = i + 1;           /* up, down */
+            arrow[i][at+1] = '\0';
+            obj->ob_type = G_STRING;
+            obj->ob_flags = NONE;
+            obj->ob_spec = (LONG)arrow[i];
+            obj->ob_next = obj->ob_head = obj->ob_tail = NIL;
+            ob_add(tree, ROOT, n + 1 + i);
+        }
+        roll.top = 0;
+        if ((show != NIL) && (show >= roll.first) && (show <= roll.last))
+            roll.top = min(max(show - roll.first - roll.rows / 2, 0), roll.last - roll.first + 1 - roll.rows);
+        roll_place();
+        high = lines;
+        n += 2;
+    }
+    tree[n].ob_flags |= LASTOB;
+    tree[ROOT].ob_height = high * gl_hchar;
+}
+
+
+/* is that one of the arrows?  Then -1 (up) or 1, else 0 */
+static WORD roll_arrow(const OBJECT *tree, WORD item)
+{
+    if (!roll.tree || (tree != roll.tree) || (item <= roll.n))
+        return 0;
+
+    return (item == roll.n + 1) ? -1 : 1;
+}
+
+
+/* so many lines on; FALSE: it was at its end */
+static BOOL roll_on(WORD by)
+{
+    WORD top = roll.top;
+    GRECT t;
+
+    roll.top = min(max(top + by, 0), roll.last - roll.first + 1 - roll.rows);
+    if (roll.top == top)
+        return FALSE;
+    roll_place();
+    ob_actxywh(roll.tree, ROOT, &t);
+    t.g_y += (roll.first - 1) * gl_hchar;
+    t.g_h = (roll.rows + 2) * gl_hchar;
+    gsx_sclip(&t);
+    ob_draw(roll.tree, ROOT, MAX_DEPTH);
+    gsx_sclip(&gl_rzero);
+
+    return TRUE;
 }
 #endif
 
@@ -250,22 +410,35 @@ static void list_apps(WORD width, WORD room)
 
 
 #if CONF_WITH_WORKSPACES
+void mn_number(char *d, LONG value)
+{
+    char buf[12];
+    WORD n = 0;
+
+    do
+        buf[n++] = '0' + value % 10;
+    while ((value /= 10) > 0);
+    while (n > 0)
+        *d++ = buf[--n];
+    *d = '\0';
+}
+
+
 /* "Workspace 1", or its name; what belongs together has one */
 static void space_name(WSPACE *w, char *text)
 {
     WORD num = ws_label(w);
 
     strcpy(text, "  Workspace 1");
-    if (num > 9)
-    {
-        text[12] = '0' + num / 10;
-        text[13] = '0' + num % 10;
-        text[14] = '\0';
-    }
-    else
-        text[12] = '0' + num;
+    mn_number(text + 12, num);
     if (w->ws_name[0])
         strlcpy(text + 2, w->ws_name, DESK_TITLELEN - 2);
+}
+
+
+static LONG space_key(WSPACE *w)
+{
+    return ((LONG)ws_place(w) << 2) + (ws_group(w) ? w->ws_part : 0);
 }
 
 
@@ -274,14 +447,11 @@ static void space_name(WSPACE *w, char *text)
 static WSPACE *space_after(WSPACE *w)
 {
     WSPACE *q, *best = NULL;
-    WORD num, key = w ? (ws_label(w) << 2) + (ws_group(w) ? w->ws_part : 0) : 0, k, least = 0x7fff;
+    LONG key = w ? space_key(w) : 0, k, least = 0x7fffffffL;
 
-    for (num = 1; num < WS_NUMBERS; num++)
+    for (q = ws_nth(1); q; q = q->ws_next)
     {
-        q = ws_nth(num);
-        if (!q)
-            continue;
-        k = (ws_label(q) << 2) + (ws_group(q) ? q->ws_part : 0);
+        k = space_key(q);
         if ((k > key) && (k < least))
         {
             least = k;
@@ -298,15 +468,15 @@ static void list_others(WORD width, WORD room)
 {
     WSPACE *w;
     AESPD *p;
-    WORD i, n = desk_napps, named = 0;      /* named: the label that has its line */
+    WORD i, n = desk_napps, named = 0;      /* named: the place that has its line */
 
     for (w = space_after(NULL); w && (n < room); w = space_after(w))
     {
         if (w == ws)
             continue;
-        if (ws_label(w) != named)
+        if (ws_place(w) != named)
         {
-            named = ws_label(w);
+            named = ws_place(w);
             space_name(w, desk_text[n]);
             desk_app[n++] = (AESPD *)(LONG)ws_grouped(w)->ws_num;
         }
@@ -663,7 +833,7 @@ static void desk_entry(WORD n, OBJECT *from, char *text, UWORD state)
  */
 static void desk_menu(OBJECT *tree)
 {
-    OBJECT  *root = desk_tree;
+    OBJECT  *root;
     GRECT   t;
     LONG    addr, buflen, linelen;
     WORD    themenus, dabox, i, k, n, len, width, lines;
@@ -675,10 +845,25 @@ static void desk_menu(OBJECT *tree)
     dabox = tree[themenus].ob_head;
     ob_actxywh(tree, dabox, &t);
 
+    for (i = 0, n = 8; i < totpds; i++)
+        if (is_app(pd_index(i)))
+            n++;
+#if CONF_WITH_WORKSPACES
+    {
+        WSPACE *w;
+
+        for (w = ws_nth(1); w; w = w->ws_next)
+            n++;
+    }
+#endif
+    if (n > desk_room)                      /* some more, for the next time */
+        desk_grow(n + n / 2);
+    root = desk_tree;
+
     list_apps(DESK_TITLELEN-3, desk_room);
     desk_nall = desk_napps;
 #if CONF_WITH_WORKSPACES
-    list_others(DESK_TITLELEN-3, desk_room + SPACES);
+    list_others(DESK_TITLELEN-3, desk_room);
 #endif
 
     width = t.g_w / gl_wchar;
@@ -715,7 +900,7 @@ static void desk_menu(OBJECT *tree)
     if (desk_napps + D.g_accreg)
         desk_entry(n++, &tree[dabox+2], NULL, NORMAL);
 
-    k = min(desk_napps, lines - 2 - D.g_accreg);
+    k = desk_napps;
     for (i = 0; i < k; i++)
         desk_entry(n++, NULL, desk_text[i], (desk_app[i] == gl_mnppd) ? CHECKED
                     : ((UBYTE)desk_text[i][0] == HIDDEN_MARK) ? DISABLED : NORMAL);
@@ -728,12 +913,10 @@ static void desk_menu(OBJECT *tree)
     len = min(width, (WORD)sizeof(dashes) - 1);
     memset(dashes, '-', len);
     dashes[len] = '\0';
-    for (i = desk_napps, k = 0; (i < desk_nall) && (n <= lines); i++)
+    for (i = desk_napps, k = 0; i < desk_nall; i++)
     {
         if ((ULONG)desk_app[i] < WS_NUMBERS)
         {
-            if (n >= lines - 1)
-                break;
             desk_other[k++] = i;        /* a line, that cannot be chosen */
             desk_entry(n++, NULL, dashes, DISABLED);
         }
@@ -742,8 +925,7 @@ static void desk_menu(OBJECT *tree)
     }
 #endif
 
-    desk_tree[n-1].ob_flags |= LASTOB;
-    root->ob_height = (n - 1) * gl_hchar;
+    roll_set(desk_tree, n - 1, min(3, n - 1), n - 1, NIL, lines);
 }
 
 
@@ -777,16 +959,13 @@ static WORD menu_pulldown(OBJECT *tree, WORD ititle, OBJECT **pmtree)
  *  and says how much memory is free.  It is a tree of our own, as the Desk menu
  *  is; there is one only, as the menu can be down in one workspace only.
  */
-#if CONF_WITH_LAYERS
-#define WSM_LINES   64
-#else
-#define WSM_LINES   40
-#endif
+#define WSM_LINES   40                  /* room for more is made when it is needed */
 #define WSM_WIDTH   22                  /* characters */
 
-static OBJECT   wsm_tree[1+WSM_LINES];
-static char     wsm_text[WSM_LINES][WSM_WIDTH+1];
-static WSPICK   wsm_pick[WSM_LINES];    /* op is WSM_NONE: nothing to choose */
+static OBJECT   *wsm_tree;              /* 1 + wsm_room + the arrows */
+static char     (*wsm_text)[WSM_WIDTH+1];
+static WSPICK   *wsm_pick;              /* op is WSM_NONE: nothing to choose */
+static WORD     wsm_room;
 static WORD     wsm_n;
 static OBJECT   wsm_title;              /* the title, for do_chg() */
 static char     wsm_name[DESK_TITLELEN+2];
@@ -920,7 +1099,7 @@ static void place_bar(WSPACE *w)
     WSPACE *mine = ws, *place_ws;
     WORD i;
 
-    for (i = 1; i < WS_NUMBERS; i++)    /* (if it is still there) */
+    for (i = 1; i <= ws_most(); i++)    /* (if it is still there) */
         if ((place_ws = ws_nth(i)) != NULL && (!w || (place_ws == w)) && !place_ws->ws_vs.vs_tos)
         {
             ws_use(place_ws);
@@ -1244,11 +1423,44 @@ WORD mn_idle(MOBLK *titles, MOBLK *leave, MOBLK *other)
 }
 
 
+static BOOL wsm_grow(WORD n)
+{
+    static OBJECT few_line[1+WSM_LINES+2];
+    static char few_words[WSM_LINES][WSM_WIDTH+1];
+    static WSPICK few_pick[WSM_LINES];
+    char *p;
+
+    if (!wsm_room)
+    {
+        wsm_tree = few_line;
+        wsm_text = few_words;
+        wsm_pick = few_pick;
+        wsm_room = WSM_LINES;
+    }
+    if (n <= wsm_room)
+        return TRUE;
+    n += n / 2;
+    p = dos_alloc_anyram((n + 3L) * sizeof(OBJECT) + n * (LONG)(sizeof(WSPICK) + WSM_WIDTH + 1));
+    if (!p)
+        return FALSE;                   /* then the end of it is not there */
+    if (wsm_tree != few_line)
+        dos_free(wsm_tree);
+    wsm_tree = (OBJECT *)p;
+    p += (n + 3L) * sizeof(OBJECT);
+    wsm_pick = (WSPICK *)p;
+    p += n * (LONG)sizeof(WSPICK);
+    wsm_text = (char (*)[WSM_WIDTH+1])p;
+    wsm_room = n;
+
+    return TRUE;
+}
+
+
 static WORD wsm_line(const char *text, WORD op, WORD num, AESPD *app)
 {
     OBJECT *obj;
 
-    if (wsm_n >= WSM_LINES)
+    if (wsm_n >= wsm_room)
         return 0;
     strlcpy(wsm_text[wsm_n], text, WSM_WIDTH+1);
     wsm_pick[wsm_n].op = op;
@@ -1270,20 +1482,6 @@ static WORD wsm_line(const char *text, WORD op, WORD num, AESPD *app)
 }
 
 
-static void wsm_number(char *d, LONG value)
-{
-    char buf[12];
-    WORD n = 0;
-
-    do
-        buf[n++] = '0' + value % 10;
-    while ((value /= 10) > 0);
-    while (n > 0)
-        *d++ = buf[--n];
-    *d = '\0';
-}
-
-
 /* so many KB, in the unit that is easy to read: 4111 KB, 57.3 MB, 2.9 GB */
 static void wsm_free(char *d, LONG kb)
 {
@@ -1299,7 +1497,7 @@ static void wsm_free(char *d, LONG kb)
             kb = 1;
             tenths = 0;
         }
-        wsm_number(d, kb);
+        mn_number(d, kb);
         d += strlen(d);
         *d++ = '.';
         *d++ = '0' + tenths;
@@ -1309,14 +1507,14 @@ static void wsm_free(char *d, LONG kb)
     if (kb >= 10L * 1024)
     {
         tenths = (kb % 1024) * 10 / 1024;
-        wsm_number(d, kb / 1024);
+        mn_number(d, kb / 1024);
         d += strlen(d);
         *d++ = '.';
         *d++ = '0' + tenths;
         strcpy(d, _(" MB free"));
         return;
     }
-    wsm_number(d, kb);
+    mn_number(d, kb);
     strcat(d, _(" KB free"));
 }
 
@@ -1324,14 +1522,21 @@ static void wsm_free(char *d, LONG kb)
 static void wsm_build(void)
 {
     static const char dashes[] = "----------------------";
-    OBJECT  *root = wsm_tree;
+    OBJECT  *root;
     WSPACE  *w;
     AESPD   *p;
     char    text[40];
     LONG    addr, buflen, linelen;
-    WORD    i, num, lines, need, count, mine, front, unused;
+    WORD    i, num, lines, count, mine, front, unused, here = NIL, last;
     BOOL    launcher = ws_launcher() != NULL;
-    WORD    named = 0;                  /* the label of the group that has its line */
+    WORD    named = 0;                  /* the place of the group that has its line */
+
+    ws_info(&count, &mine, &front, &unused);
+    for (i = 0, num = 2 * count + 24; i < totpds; i++)
+        if (is_app(pd_index(i)))
+            num++;
+    wsm_grow(num);
+    root = wsm_tree;
 
     bzero(root, sizeof(OBJECT));
     root->ob_next = root->ob_head = root->ob_tail = NIL;
@@ -1348,22 +1553,16 @@ static void wsm_build(void)
     linelen = (LONG)((root->ob_width + 2*MENU_THICKNESS + 30) / 16) * 2 * gl_nplanes * gl_hchar;
     if (!gl_layers)                     /* (else what is below is not saved) */
         lines = min(lines, buflen / linelen - 1);
-    lines = min(lines, WSM_LINES);
 
-    ws_info(&count, &mine, &front, &unused);
-    need = count + (lay_can() || ws->ws_small ? 17 : 12);  /* the rest of the menu, and all workspaces */
-    if (launcher)
-        need++;
     for (w = space_after(NULL); w; w = space_after(w))
     {
         num = w->ws_num;
         if (ws_group(w))
         {
             /* one line with the name of all of them; then each screen with its programs */
-            if (ws_label(w) != named)
+            if (ws_place(w) != named)
             {
-                named = ws_label(w);
-                need++;
+                named = ws_place(w);
                 space_name(w, text);
                 wsm_line(text, WSM_SHOW, ws_grouped(w)->ws_num, NULL);
             }
@@ -1373,15 +1572,12 @@ static void wsm_build(void)
                 strcat(text, " !");
             i = wsm_line(text, WSM_SHOW, num, NULL);
             if (i && (w == ws))
-                wsm_tree[i].ob_state |= CHECKED;
+                wsm_tree[here = i].ob_state |= CHECKED;
             for (i = 0; i < totpds; i++)
             {
                 p = pd_index(i);
                 if (!is_app(p) || (ws_of(p) != w) || (p == ws_desktop(w)))
                     continue;
-                if (need >= lines)
-                    break;
-                need++;
                 text[0] = text[1] = ' ';
                 app_name(p, text + 2, WSM_WIDTH - 3);
                 wsm_line(text, WSM_SHOW, num, p);
@@ -1393,10 +1589,9 @@ static void wsm_build(void)
             strcat(text, " !");
         i = wsm_line(text, WSM_SHOW, num, NULL);
         if (i && (w == ws))
-            wsm_tree[i].ob_state |= CHECKED;
-        if (w->ws_small && (need < lines))
+            wsm_tree[here = i].ob_state |= CHECKED;
+        if (w->ws_small)
         {
-            need++;
             i = wsm_line(_("    In a window"), WSM_SMALL, num, NULL);
             if (i && !lay_small(w, 3))
                 wsm_tree[i].ob_state |= CHECKED;
@@ -1408,15 +1603,13 @@ static void wsm_build(void)
             p = pd_index(i);
             if (!is_app(p) || (ws_of(p) != w) || (p == ws_desktop(w)))
                 continue;
-            if (need >= lines)
-                break;
-            need++;
             text[0] = text[1] = ' ';
             app_name(p, text + 2, WSM_WIDTH - 3);
             wsm_line(text, WSM_SHOW, num, p);
         }
     }
 
+    last = wsm_n;
     i = wsm_line(dashes, WSM_NONE, 0, NULL);
     wsm_tree[i].ob_state |= DISABLED;
     if (launcher)
@@ -1470,8 +1663,16 @@ static void wsm_build(void)
     wsm_free(text + 2, (ULONG)ws_freemem() / 1024);
     wsm_line(text, WSM_NONE, 0, NULL);
 
-    wsm_tree[wsm_n].ob_flags |= LASTOB;
-    root->ob_height = wsm_n * gl_hchar;
+    roll_set(wsm_tree, wsm_n, 1, last, here, lines);
+}
+
+
+/* the line of the menu that the mouse is on */
+static WORD wsm_at(const WORD *rets)
+{
+    WORD item = ob_find(wsm_tree, ROOT, 1, rets[0], rets[1]);
+
+    return (item > ROOT) ? item : 1;
 }
 
 
@@ -1485,7 +1686,7 @@ void mn_wsdo(WSPICK *pick)
     GRECT   box;
     MOBLK   leave, enter, other;
     LONG    buparm = 0x00010101L;
-    WORD    rets[6], item = NIL, last = NIL;
+    WORD    rets[6], item = NIL, last = NIL, arrow = 0;
     WORD    title;
     UWORD   which;
     BOOL    down = FALSE;               /* the menu */
@@ -1509,6 +1710,7 @@ void mn_wsdo(WSPICK *pick)
         /* where are we? */
         last = item;
         item = NIL;
+        arrow = 0;
         if (inside(rets[0], rets[1], &ws->ws_mtitle) && ws->ws_mtitle.g_w)
         {
             if (!down)
@@ -1525,11 +1727,11 @@ void mn_wsdo(WSPICK *pick)
         }
         else if (down && inside(rets[0], rets[1], &box))
         {
-            item = 1 + (rets[1] - box.g_y) / gl_hchar;
-            item = min(item, wsm_n);
+            item = wsm_at(rets);
             ob_actxywh(wsm_tree, item, &leave.m_gr);
             leave.m_out = TRUE;
-            if ((wsm_pick[item-1].op == WSM_NONE) || (wsm_tree[item].ob_state & DISABLED))
+            arrow = roll_arrow(wsm_tree, item);
+            if (!arrow && ((wsm_pick[item-1].op == WSM_NONE) || (wsm_tree[item].ob_state & DISABLED)))
                 item = NIL;
             buparm = (button & 0x0001) ? 0x00010100L : 0x00010101L;
         }
@@ -1564,7 +1766,11 @@ void mn_wsdo(WSPICK *pick)
             if (!inside(rets[0], rets[1], &other.m_gr))
                 which |= MU_M3;
         }
-        which = ev_multi(which, &leave, &enter, &other, 0x0L, buparm, NULL, rets);
+        if (arrow && !(wsm_tree[item].ob_state & DISABLED))
+            which |= MU_TIMER;
+        which = ev_multi(which, &leave, &enter, &other, ROLL_TIME, buparm, NULL, rets);
+        if (arrow && (which == MU_TIMER))
+            roll_on(arrow);
 
         if (which & MU_BUTTON)
         {
@@ -1582,7 +1788,14 @@ void mn_wsdo(WSPICK *pick)
             }
             if (gl_mint && down)        /* what the click was on: the mouse may have been elsewhere */
             {
-                item = inside(rets[0], rets[1], &box) ? min(1 + (rets[1] - box.g_y) / gl_hchar, wsm_n) : NIL;
+                item = inside(rets[0], rets[1], &box) ? wsm_at(rets) : NIL;
+                arrow = roll_arrow(wsm_tree, item);
+                if (arrow)
+                {
+                    if (button & 0x0001)
+                        roll_on(arrow * (roll.rows - 1));
+                    continue;
+                }
                 if ((item != NIL) && ((wsm_pick[item-1].op == WSM_NONE) || (wsm_tree[item].ob_state & DISABLED)))
                     item = NIL;
             }
@@ -1673,6 +1886,8 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
             main_rect = cur_item;
             buparm = (button & 0x0001) ? 0x00010100L : 0x00010101L;
             leave_flag = TRUE;
+            if (roll_arrow(mtree, cur_item) && !(mtree[cur_item].ob_state & DISABLED))
+                mnu_flags |= MU_TIMER;
             break;
         default:    /* INTITLE_STATE */
             main_rect = cur_title;
@@ -1705,8 +1920,13 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
 
         /* wait for something */
         mn_onlybar = gl_mint && (menu_state == START_STATE);
-        ev_which = ev_multi(mnu_flags, &p1mor, &p2mor, &p3mor, 0x0L, buparm, NULL, rets);
+        ev_which = ev_multi(mnu_flags, &p1mor, &p2mor, &p3mor, ROLL_TIME, buparm, NULL, rets);
         mn_onlybar = FALSE;
+        if ((mnu_flags & MU_TIMER) && (ev_which == MU_TIMER))
+        {
+            roll_on(roll_arrow(mtree, cur_item));
+            continue;
+        }
 
         /*
          * if it's a button. first check if we are still in the initial state.
@@ -1738,6 +1958,10 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
 
                 if ((there != NIL) && (there != cur_menu) && ((title == NIL) || (title == THEACTIVE)))
                 {
+                    WORD arrow = roll_arrow(mtree, there);
+
+                    if (arrow && !(button & 0x0001))
+                        continue;
                     if (there != cur_item)
                     {
                         menu_select(mtree, cur_item, there, FALSE);
@@ -1745,6 +1969,11 @@ WORD mn_do(WORD *ptitle, WORD *pitem, OBJECT **ptree)
                         cur_item = there;
                     }
                     menu_state = INITEM_STATE;
+                    if (arrow)              /* a screenful */
+                    {
+                        roll_on(arrow * (roll.rows - 1));
+                        continue;
+                    }
                     break;
                 }
             }

@@ -172,6 +172,22 @@ BOOL aq_redraws(AESPD *p, WORD wh, GRECT *pt)
 }
 
 
+/* a reader waiting: as aqueue() does for a write */
+static void aq_wake(AESPD *p)
+{
+    EVB *e = p->p_qdq;
+
+    if (!e || !p->p_qindex)
+        return;
+    e->e_flag |= NOCANCEL;
+    p->p_qdq = e->e_link;
+    if (e->e_link)
+        e->e_link->e_pred = e->e_pred;
+    doq(FALSE, p, (QPB *)e->e_parm);
+    azombie(e, 1);
+}
+
+
 /*
  * post a 16-byte message to process p without waiting (MiNT mode:
  * messages sent by the AES itself, also from the dispatcher, where
@@ -181,7 +197,6 @@ BOOL aq_redraws(AESPD *p, WORD wh, GRECT *pt)
 BOOL aq_post(AESPD *p, WORD *msg)
 {
     QPB m;
-    EVB *e;
 
     if ((msg[0] == WM_REDRAW) && merge_redraw(p, msg))
         return TRUE;
@@ -196,16 +211,7 @@ BOOL aq_post(AESPD *p, WORD *msg)
     m.qpb_buf = (LONG)msg;
     doq(TRUE, p, &m);
 
-    /* a reader waiting: as aqueue() does for a write */
-    if ((e = p->p_qdq) != NULL)
-    {
-        e->e_flag |= NOCANCEL;
-        p->p_qdq = e->e_link;
-        if (e->e_link)
-            e->e_link->e_pred = e->e_pred;
-        doq(FALSE, p, (QPB *)e->e_parm);
-        azombie(e, 1);
-    }
+    aq_wake(p);
 
     return TRUE;
 }
@@ -221,6 +227,7 @@ BOOL aq_renew(AESPD *p, WORD *msg)
         if (*(WORD *)(p->p_qaddr + i) == msg[0])
         {
             memcpy(p->p_qaddr + i, msg, 16);
+            aq_wake(p);
             return TRUE;
         }
 

@@ -317,10 +317,22 @@ void lay_lift(const GRECT *t, const char *text, LONG len)
 
 /* ---- a screen that is dragged down: there one sees the workspace behind it ---- */
 
-BOOL lay_drag(WSPACE *w)
+static LONG drag(LONG what, WSPACE *w)
 {
-    return there() && lay_nf(feature + MV_DRAG, 1L, w->ws_vs.vs_base, (LONG)w->ws_width,
-                             (LONG)w->ws_height, (LONG)w->ws_nplanes, (LONG)w->ws_num, (LONG)ws_front->ws_num);
+    return there() ? lay_nf(feature + MV_DRAG, what, w->ws_vs.vs_base, (LONG)w->ws_width,
+                            (LONG)w->ws_height, (LONG)w->ws_nplanes, (LONG)w->ws_num) : 0;
+}
+
+
+WORD lay_drag(WSPACE *w)
+{
+    return (WORD)drag(1L, w);
+}
+
+
+BOOL lay_add(WSPACE *w)
+{
+    return !drag(5L, w) && drag(4L, w);
 }
 
 
@@ -339,12 +351,10 @@ void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below)
 }
 
 
-/* another one is shown now: if it has been dragged down before, w is what is behind it */
+/* this one is shown now: that is the one on top, unless there was a click on what one saw of it */
 void lay_rear(WSPACE *w)
 {
-    if (w && there())
-        lay_nf(feature + MV_DRAG, 3L, w->ws_vs.vs_base, (LONG)w->ws_width,
-               (LONG)w->ws_height, (LONG)w->ws_nplanes, (LONG)w->ws_num, (LONG)ws_front->ws_num);
+    drag(3L, w);
 }
 
 
@@ -367,11 +377,11 @@ LONG lay_caption(const char *text)
 void lay_nodrag(WSPACE *w)
 {
     if (there())
-        lay_nf(feature + MV_DRAG, 0L, w->ws_vs.vs_base);
+        lay_nf(feature + MV_DRAG, 0L, w->ws_vs.vs_base, (LONG)w->ws_num);
 }
 
 
-/* 0, or 0x100 | the number of the workspace that the click is for: see lay_small() */
+/* 0, or 0x10000 | the number of the workspace that the click is for (see lay_small()); 0x20000: ws_behind() */
 LONG lay_behind(void)
 {
     return there() ? lay_nf(feature + MV_DRAG, 2L) : 0;
@@ -412,7 +422,7 @@ WORD lay_small(WSPACE *w, WORD front)
         return FALSE;
     }
 
-    return (WORD)lay_nf(feature + MV_SMALL, (LONG)w->ws_num, (LONG)(w->ws_small | (w->ws_vs.vs_tos ? 0x100 : 0) | (w->ws_full ? 0x200 : 0)),
+    return (WORD)lay_nf(feature + MV_SMALL, (LONG)w->ws_num, (LONG)(w->ws_small | (w->ws_vs.vs_tos ? 0x10000L : 0) | (w->ws_full ? 0x20000L : 0)),
                   (LONG)front, b->ws_vs.vs_base, MAKE_ULONG(b->ws_width, b->ws_height), (LONG)b->ws_nplanes,
                   w->ws_name, w->ws_nplanes >= 16 ? w->ws_vs.vs_base : 0L, lay_font(),
                   w->ws_vs.vs_base, MAKE_ULONG(w->ws_width, w->ws_height), (LONG)w->ws_nplanes);
@@ -436,20 +446,21 @@ typedef struct
     LONG at, extent;            /* the window */
 } TILE;
 
-#define TILES   200
+#define TILES   10000
 #define LABEL   96
+
+static LONG tiles;                  /* lay_spread(): room for so many, and after them their names */
 
 /* its number or name, and the programs in it */
 static TILE *spread_ws(TILE *t, TILE *end, WSPACE *w)
 {
-    static char name[WS_NUMBERS-1][LABEL];
     AESPD *p;
     char *d;
     WORD i, k, n = 0;
 
-    if ((t == end) || (w->ws_num >= WS_NUMBERS))
+    if (t == end)
         return t;
-    d = name[w->ws_num - 1];
+    d = (char *)(end + 1) + (t - (end - tiles)) * LABEL;    /* see lay_spread() */
     if (w->ws_name[0])
     {
         strlcpy(d, w->ws_name, LABEL - 4);
@@ -463,8 +474,8 @@ static TILE *spread_ws(TILE *t, TILE *end, WSPACE *w)
     }
     else
     {
-        strcpy(d, "Workspace 1");
-        d[10] = '0' + w->ws_num;
+        strcpy(d, "Workspace ");
+        mn_number(d + 10, ws_label(w));
     }
     for (i = 0; i < totpds; i++)
     {
@@ -594,16 +605,34 @@ AESPD *lay_tasks(void)
  */
 BOOL lay_spread(BOOL spaces, AESPD *only, const GRECT *icon, WSPACE **pw, AESPD **owner, WORD *window)
 {
-    static TILE list[TILES];
-    TILE *t = list, *end = list + TILES;
+    TILE *list, *t, *end;
     WSPACE *w, *mine = ws;
-    WORD num, wh;
+    WORD num, wh, most = ws_most();
     LONG ret;
     GRECT r;
 
     if (!there())
         return FALSE;
-    for (num = 1; num < WS_NUMBERS; num++)
+    /* so many can there be at most */
+    for (num = 1, tiles = 1; num <= most; num++)
+    {
+        w = ws_nth(num);
+        if (!w)
+            continue;
+        tiles++;
+        if (!spaces && w->ws_layers)
+            for (wh = 1; wh < w->ws_nwin; wh++)
+                if (w->ws_win[wh].w_flags & VF_INUSE)
+                    tiles++;
+    }
+    if (tiles > TILES)
+        tiles = TILES;
+    list = dos_alloc_anyram((tiles + 1) * (LONG)sizeof(TILE) + tiles * LABEL);
+    if (!list)
+        return FALSE;
+    t = list;
+    end = list + tiles;
+    for (num = 1; num <= most; num++)
     {
         w = ws_nth(num);
         if (!w)
@@ -632,27 +661,32 @@ BOOL lay_spread(BOOL spaces, AESPD *only, const GRECT *icon, WSPACE **pw, AESPD 
         }
         ws_use(mine);
     }
-    if ((t == list) || !lay_nf(feature + MV_SPREAD, 1L, list, (LONG)(t - list), lay_font(),
-                                icon ? (LONG)icon->g_x : 0L, icon ? (LONG)icon->g_y : 0L, icon ? (LONG)icon->g_w : 0L, icon ? (LONG)icon->g_h : 0L))
-        return FALSE;
-    do
+    ret = (t == list) ? 0 : lay_nf(feature + MV_SPREAD, 1L, list, (LONG)(t - list), lay_font(),
+                                icon ? (LONG)icon->g_x : 0L, icon ? (LONG)icon->g_y : 0L, icon ? (LONG)icon->g_w : 0L, icon ? (LONG)icon->g_h : 0L);
+    if (ret)
+        do
+        {
+            ev_timer(20L);
+            ret = lay_nf(feature + MV_SPREAD, 2L);
+        } while (!ret);
+    if (ret > 0)
     {
-        ev_timer(20L);
-        ret = lay_nf(feature + MV_SPREAD, 2L);
-    } while (!ret);
-    if (ret < 0)
+        num = list[ret-1].number;
+        wh = list[ret-1].id;
+    }
+    dos_free(list);
+    if (ret <= 0)
         return FALSE;
 
-    t = &list[ret - 1];
-    w = ws_nth(t->number);
+    w = ws_nth(num);
     *pw = w;
     *owner = NULL;
-    *window = t->id;
-    if (w && (t->id >= 0))
+    *window = wh;
+    if (w && (wh >= 0))
     {
         ws_use(w);                  /* it may have been closed meanwhile */
-        if (gl_win[t->id].w_flags & VF_INUSE)
-            *owner = gl_win[t->id].w_owner;
+        if (gl_win[wh].w_flags & VF_INUSE)
+            *owner = gl_win[wh].w_owner;
         ws_use(mine);
     }
 

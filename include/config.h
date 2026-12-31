@@ -1684,7 +1684,11 @@
  * VDI configuration
  */
 #ifndef NUM_VDI_HANDLES
-# define NUM_VDI_HANDLES 128    /* maximum number of open workstations */
+# if defined(TARGET_1024)
+#  define NUM_VDI_HANDLES 8000  /* SpriNTtoMac: as many workspaces and programs as there is memory for */
+# else
+#  define NUM_VDI_HANDLES 128   /* maximum number of open workstations */
+# endif
 #endif
 
 

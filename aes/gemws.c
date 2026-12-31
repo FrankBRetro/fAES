@@ -128,10 +128,28 @@ static BOOL direct;                 /* ws_vdi(): this call is ws_show()'s */
  * processes take theirs from, so they may have to stay for a while when the
  * workspace is closed.
  */
-static EVB *mgr_evb[MAX_WS];
-#define LEN_WALL        64
+typedef struct mgrevb
+{
+    struct mgrevb *next;
+    WORD    num;                    /* its workspace */
+    EVB     evb[EVBS_PER_PD];
+} MGREVB;
+static MGREVB *mgr_evb;
+
 #if CONF_WITH_LAYERS
-static char ws_wall[MAX_WS][LEN_WALL];          /* WSO_WALL */
+/* WSO_WALL: the first ones have a name also before they are opened, as the desktop saves those */
+static char ws_wall[9][LEN_WALL];
+
+static char *wall_of(WORD n)
+{
+    WSPACE *w;
+
+    if (n <= 9)
+        return ws_wall[n-1];
+    w = ws_nth(n);
+
+    return w ? w->ws_wall : NULL;
+}
 #endif
 
 /*
@@ -215,7 +233,7 @@ void ws_init(void)
     can_do = FALSE;
     direct = FALSE;
     want_open = want_clean = FALSE;
-    bzero(mgr_evb, sizeof(mgr_evb));
+    mgr_evb = NULL;
 }
 
 
@@ -392,8 +410,6 @@ WSPACE *ws_caller(void)
  *
  * w->ws_set is the number of the group, 0: it is alone.  w->ws_part is its place there, 0 to 3.
  */
-static WORD set_last[MAX_WS+1];     /* for each group: the number of the one that was shown last */
-
 /* the one of w's block that has this place, or NULL */
 static WSPACE *ws_partof(const WSPACE *w, WORD part)
 {
@@ -421,12 +437,12 @@ const char *ws_group(const WSPACE *w)
 }
 
 /* where the block is that w belongs to: its lowest number */
-static WORD ws_place(const WSPACE *w)
+WORD ws_place(const WSPACE *w)
 {
     WSPACE *q;
     WORD i, n = w->ws_num;
 
-    if (ws_group(w))
+    if (w->ws_set && ws_group(w))
         for (i = 0; i < 4; i++)
             if ((q = ws_partof(w, i)) != NULL)
                 n = min(n, q->ws_num);
@@ -464,9 +480,14 @@ static WSPACE *ws_row(const WSPACE *w, BOOL below)
 /* one of a block is wanted, but not said which: the one that was there last */
 WSPACE *ws_grouped(WSPACE *w)
 {
-    WSPACE *q = ws_group(w) ? ws_nth(set_last[w->ws_set]) : NULL;
+    WSPACE *q;
 
-    return (q && (q->ws_set == w->ws_set)) ? q : w;
+    if (ws_group(w))
+        for (q = &ws_first; q; q = q->ws_next)
+            if ((q->ws_set == w->ws_set) && q->ws_last)
+                return q;
+
+    return w;
 }
 
 /* from w one screen to the left, right, up or down on the map, or NULL */
@@ -504,6 +525,18 @@ WSPACE *ws_nth(WORD n)
 }
 
 
+WORD ws_most(void)
+{
+    WSPACE *w;
+    WORD n = 1;
+
+    for (w = &ws_first; w; w = w->ws_next)
+        n = max(n, w->ws_num);
+
+    return n;
+}
+
+
 /* AES processes that programs of workspace w have */
 static WORD ws_programs(WSPACE *w)
 {
@@ -535,7 +568,7 @@ WORD ws_info(WORD *count, WORD *mine, WORD *front, WORD *unused)
         (*count)++;
     *mine = ws->ws_num;
     *front = ws_front->ws_num;
-    for (n = 1; (n <= MAX_WS) && ws_nth(n); n++)
+    for (n = 1; (n <= *count) && ws_nth(n); n++)
         ;
     *unused = (can_do && (n <= MAX_WS)) ? n : 0;
 
@@ -1387,8 +1420,6 @@ failed:
  * somebody plays events: whoever waits for the end of that is in the one
  * that would go.
  */
-static WSPACE *ws_behind(void);
-
 /* to those who have asked for it: so a program need not wake up to see whether anybody looks */
 static void ws_say(WSPACE *w, WORD shown)
 {
@@ -1758,7 +1789,13 @@ BOOL ws_show(WSPACE *w)
     lay_small(w, 1);                /* before the screen changes */
     ws_front = w;
     if (w->ws_set)
-        set_last[w->ws_set] = w->ws_num;
+    {
+        WSPACE *q;
+
+        for (q = &ws_first; q; q = q->ws_next)
+            if (q->ws_set == w->ws_set)
+                q->ws_last = (q == w);
+    }
     if (w->ws_theme != old->ws_theme)
         lay_theme(w->ws_theme ? w->ws_theme - 1 : gl_setting[AIS_THEME]);
     spr_vscreen(VS_FRONT, &w->ws_vs);
@@ -1833,7 +1870,7 @@ BOOL ws_show(WSPACE *w)
     direct = FALSE;
 
     lay_small(old, 0);
-    lay_rear(ws_behind());
+    lay_rear(w);
 
 #if !CONF_WITH_LAYERS
     if (w->ws_vs.vs_tos)
@@ -1946,18 +1983,22 @@ static void ws_go(WSPACE *w)
 }
 
 
-/* the next one that SpriNTtoMac can show behind the one in front, or NULL */
-static WSPACE *ws_behind(void)
+/*
+ * SpriNTtoMac: there is nothing yet behind the last of the screens that lie one behind the
+ * other.  The next one that can be shown there comes there; FALSE if they are all in use
+ */
+static BOOL ws_behind(void)
 {
     WSPACE *w = ws_front;
 
-    if (!mac_mode(w->ws_vmode))
-        return NULL;
     do                              /* (it has the last picture of an ST screen) */
+    {
         w = w->ws_next ? w->ws_next : &ws_first;
-    while ((w != ws_front) && !mac_mode(w->ws_vmode) && !w->ws_small);
+        if ((w != ws_front) && (mac_mode(w->ws_vmode) || w->ws_small) && lay_add(w))
+            return TRUE;
+    } while (w != ws_front);
 
-    return (w != ws_front) ? w : NULL;
+    return FALSE;
 }
 
 
@@ -1998,6 +2039,7 @@ BOOL ws_button(WORD new)
     static BOOL held;               /* it moves the screen, or shows the one behind */
     WSPACE *w = ws_front;
     GRECT t;
+    WORD n;
 
     /*
      * SpriNTtoMac: the menu bar pulls the screen down, as on the Amiga.  The Mac
@@ -2017,7 +2059,9 @@ BOOL ws_button(WORD new)
         if (where)
         {
             held = TRUE;            /* ('button' does not know of this one) */
-            ws_go(ws_nth(where & 0xff));
+            if (where & 0x20000L)
+                ws_behind();
+            ws_go(ws_nth((WORD)where));
             return TRUE;
         }
     }
@@ -2072,8 +2116,12 @@ BOOL ws_button(WORD new)
     {
         if (w->ws_small)
             return held = lay_small(w, 5);
-        w = ws_behind();
-        held = w && lay_drag(w);
+        if (!mac_mode(w->ws_vmode))
+            return FALSE;
+        n = lay_drag(w);
+        if ((n == 2) && ws_behind())
+            n = lay_drag(w);
+        held = (n == 1);
         return held;
     }
 
@@ -2659,6 +2707,7 @@ static WORD open_one(WORD mode)
     AESPD *p, *me = rlr;
     WSPACE *mine = ws, *q;
     WORD i, n, dummy;
+    MGREVB *evb;
     LONG textlen;
     WORD planes = 0;
 
@@ -2706,11 +2755,14 @@ static WORD open_one(WORD mode)
     w->ws_planes = planes;
     w->ws_num = n;
 
-    if (!mgr_evb[n-1])
+    for (evb = mgr_evb; evb && (evb->num != n); evb = evb->next)
+        ;
+    if (!evb && (evb = dos_alloc_anyram(sizeof(MGREVB))) != NULL)
     {
-        mgr_evb[n-1] = dos_alloc_anyram(EVBS_PER_PD * sizeof(EVB));
-        if (mgr_evb[n-1])
-            ev_init(mgr_evb[n-1], EVBS_PER_PD);
+        ev_init(evb->evb, EVBS_PER_PD);
+        evb->num = n;
+        evb->next = mgr_evb;
+        mgr_evb = evb;
     }
     i = 0;
     if (screen_size(mode))
@@ -2718,7 +2770,7 @@ static WORD open_one(WORD mode)
     else                            /* ST high: there is only one */
         w->ws_mem = dos_alloc_stram(32000L + 256);
     w->ws_vs.vs_pal = dos_alloc_anyram(hw_size());
-    if (!mgr_evb[n-1] || !w->ws_mem || !w->ws_vs.vs_pal || !wm_room(w))
+    if (!evb || !w->ws_mem || !w->ws_vs.vs_pal || !wm_room(w))
     {
         if (w->ws_vs.vs_pal)
             dos_free(w->ws_vs.vs_pal);
@@ -2871,6 +2923,7 @@ static void close_one(WSPACE *w)
 BOOL ws_service(void)
 {
     WSPACE *w, *next;
+    MGREVB *evb, **link;
     WORD n;
     BOOL done = FALSE;
 
@@ -2917,12 +2970,14 @@ BOOL ws_service(void)
         }
     }
 
-    for (n = 0; n < MAX_WS; n++)
-        if (mgr_evb[n] && !ws_nth(n+1) && ev_remove(mgr_evb[n], EVBS_PER_PD))
+    for (link = &mgr_evb; (evb = *link) != NULL; )
+        if (!ws_nth(evb->num) && ev_remove(evb->evb, EVBS_PER_PD))
         {
-            dos_free(mgr_evb[n]);
-            mgr_evb[n] = NULL;
+            *link = evb->next;
+            dos_free(evb);
         }
+        else
+            link = &evb->next;
 
     return done;
 }
@@ -3567,14 +3622,18 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             return to->ws_num;
         }
     case WSO_WALL:                      /* also for one that is not open yet */
-        ret = (n & 0xff) ? (n & 0xff) : ws->ws_num;
-        if (!pcmd || (ret > MAX_WS))
-            return 0;
-        if (!(n & 0x100))
-            strcpy((char *)pcmd, ws_wall[ret-1]);
-        else if (strcmp(ws_wall[ret-1], pcmd))
         {
-            strlcpy(ws_wall[ret-1], pcmd, LEN_WALL);
+        char *wall;
+
+        ret = (n & 0x3fff) ? (n & 0x3fff) : ws->ws_num;
+        wall = wall_of(ret);
+        if (!pcmd || !wall)
+            return 0;
+        if (!(n & 0x4000))
+            strcpy((char *)pcmd, wall);
+        else if (strcmp(wall, pcmd))
+        {
+            strlcpy(wall, pcmd, LEN_WALL);
             bzero(msg, sizeof(msg));
             msg[0] = MS_PICTURE;
             msg[1] = from_whom();
@@ -3585,7 +3644,8 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             if (ws_launcher())
                 aq_post(ws_launcher(), msg);
         }
-        return 0x100 | ret;
+        return 0x4000 | ret;
+        }
 #endif
     case WSO_NAME:
         w = n ? ws_nth(n) : ws;
@@ -3604,13 +3664,12 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             if (!w)
                 break;
         }
-        for (before = 1, i = 0; (before <= MAX_WS) && (before <= 16); before++)
+        for (before = 0, i = 0; before < (n ? 16 : 4); before++)
         {
-            w = ws_nth(before);
-            if (!w || !((n >> (before - 1)) & 1) || (i > 3))
+            w = ws_nth(n ? before + 1 : ptail ? ((const WORD *)ptail)[before] : 0);
+            if (!w || (n && !((n >> before) & 1)) || (i > 3))
                 continue;
-            if (i == 0)
-                set_last[ret] = before;
+            w->ws_last = (i == 0);
             w->ws_set = ret;
             w->ws_part = i++;
             strlcpy(w->ws_name, pcmd ? pcmd : "", sizeof(w->ws_name));
@@ -4385,7 +4444,7 @@ static LONG do_workspace(WORD argc, char arg[MAX_ARG][LEN_ARG])
 
     if (is(arg[0], "WORKSPACES"))
     {
-        for (i = 1; i <= MAX_WS; i++)
+        for (n = ws_most(), i = 1; i <= n; i++)
         {
             w = ws_nth(i);
             if (!w)

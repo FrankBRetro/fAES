@@ -38,7 +38,8 @@ void lay_through(const FDB *src, WORD x, WORD y, const GRECT *t, WORD solid);
 void lay_frame(WORD wh, const WORD *where);
 void lay_lift(const GRECT *t, const char *text, LONG len);
 void lay_born(WORD pid);       /* it is hidden with its program, or shown again */
-BOOL lay_drag(WSPACE *w);       /* the screen goes with the mouse; w is behind it */
+WORD lay_drag(WSPACE *w);       /* the screen goes with the mouse; 2: there has to be one behind it first: */
+BOOL lay_add(WSPACE *w);        /* w comes there, if it is not in use yet */
 void lay_nodrag(WSPACE *w);
 void lay_rear(WSPACE *w);
 void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below);
@@ -72,7 +73,8 @@ static __inline__ WORD lay_aim(WORD id) { return id; }
 #define lay_can()           FALSE
 #define lay_end(base)
 #define lay_move(wh, x, y, last)
-#define lay_drag(w)         FALSE
+#define lay_drag(w)         0
+#define lay_add(w)          FALSE
 #define lay_nodrag(w)
 #define lay_rear(w)
 #define lay_robot(what, a, b, ms)   (-1L)
