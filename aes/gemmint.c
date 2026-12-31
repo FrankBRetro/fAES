@@ -1413,7 +1413,7 @@ void mint_limits(LONG limit, WORD nice)
 WORD mint_launch(char *path, char *name, const char *tail, const char *env, const char *dir,
                  BOOL isacc)
 {
-    char olddir[LEN_ZPATH];
+    char olddir[130];      /* MiNT: up to 128 */
     WORD i, slot, olddrv = 0;
     LONG pid, limit;
     AESPD *p;

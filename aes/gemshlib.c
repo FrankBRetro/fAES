@@ -733,7 +733,7 @@ static WORD sh_mint_write(WORD doex, WORD isgem, WORD isover, const char *pcmd, 
         mint_limits(limit, nice);
         if (isover && ptail && ptail[0] && !(doex & SHW_XENV))
             return sh_argv(path, ptail, dir, isacc);
-        if (ptail && ((UBYTE)ptail[0] > 126))   /* only possible with ARGV */
+        if (ptail && ((UBYTE)ptail[0] > ((doex & SHW_XENV) ? 127 : 126)))  /* 127: ARGV, in the caller's environment */
             return 0;
         return mint_launch(path, sh_name(path), ptail ? ptail : "", env, dir, isacc);
 
