@@ -490,18 +490,31 @@ WSPACE *ws_grouped(WSPACE *w)
     return w;
 }
 
-/* from w one screen to the left, right, up or down on the map, or NULL */
-static WSPACE *ws_neighbour(const WSPACE *w, WORD dx, WORD dy)
+WORD ws_round;                  /* the next ws_show() goes on from the last one to the first (1), or back (-1) */
+
+/* from w one screen to the left, right, up or down on the map, or NULL.  round: after the last one comes the first */
+static WSPACE *ws_neighbour(const WSPACE *w, WORD dx, WORD dy, BOOL round)
 {
     WSPACE *q;
     WORD part = w->ws_part;
     BOOL block = ws_group(w) != NULL;
 
+    ws_round = 0;
     if (dx)
         return (block && ((part & 1) == (dx < 0))) ? ws_partof(w, part ^ 1) : NULL;
     if (block && (((part & 2) != 0) == (dy < 0)) && ((q = ws_partof(w, part ^ 2)) != NULL))
         return q;
     q = ws_row(w, dy > 0);
+    if (!q && round && dy)
+    {
+        WSPACE *more;
+
+        for (q = (WSPACE *)w; (more = ws_row(q, dy < 0)) != NULL; )     /* the one at the other end */
+            q = more;
+        if ((q == w) && !block)
+            return NULL;
+        ws_round = (dy > 0) ? 1 : -1;
+    }
     if (q && ws_group(q))               /* into it: at the left, from above its first row, from below the second */
     {
         WSPACE *in = ws_partof(q, (dy > 0) ? 0 : 2);
@@ -1506,8 +1519,6 @@ void ws_deskcame(void)
 }
 
 
-BOOL ws_round;                  /* the next ws_show() goes on from the last one to the first */
-
 #if !CONF_WITH_LAYERS
 /*
  * The mouse goes there, too: who goes on pushing at the edge of the screen gets to the neighbour,
@@ -1527,7 +1538,7 @@ static void ws_pushed(LONG where)
 {
     WORD dx = HIWORD(where), dy = LOWORD(where);
     BOOL key = FAR(dx, 2) || FAR(dy, 2);
-    WSPACE *w = ws_neighbour(ws_front, dx, dy);
+    WSPACE *w = ws_neighbour(ws_front, dx, dy, key);
 
     if (!w || button || ws_front->ws_ctmown || (!key && (w->ws_vmode != ws_front->ws_vmode)))
         return;
@@ -1739,9 +1750,9 @@ static void ws_slide(WSPACE *old, WSPACE *w)
     WORD from = old->ws_part, num = w->ws_part;
 
     if (!old->ws_set || (old->ws_set != w->ws_set))
-        slide_one(old, w, TRUE, !ws_round && (ws_place(w) < ws_place(old)));
+        slide_one(old, w, TRUE, ws_round ? (ws_round < 0) : (ws_place(w) < ws_place(old)));
     else if ((from ^ num) != 3)
-        slide_one(old, w, (from ^ num) == 2, num < from);
+        slide_one(old, w, (from ^ num) == 2, ws_round ? (ws_round < 0) : (num < from));
     else if (!slide_across(old, w))
     {
         WSPACE *by = ws_partof(old, from ^ 1);
@@ -1810,7 +1821,7 @@ BOOL ws_show(WSPACE *w)
 #else
     ws_slide(old, w);
 #endif
-    ws_round = FALSE;
+    ws_round = 0;
     lay_small(w, 1);                /* before the screen changes */
     ws_front = w;
     if (w->ws_set)
@@ -2533,7 +2544,7 @@ BOOL ws_key(WORD key, WORD shift)
         if (now - arrow > 60)
         {
             w = ws_neighbour(ws_front, ((scan == 0x73) || (scan == 0x4b)) ? -1 : ((scan == 0x74) || (scan == 0x4d)) ? 1 : 0,
-                            (scan == 0x48) ? -1 : (scan == 0x50) ? 1 : 0);
+                            (scan == 0x48) ? -1 : (scan == 0x50) ? 1 : 0, TRUE);
             if (w)
                 ws_go(w);
         }

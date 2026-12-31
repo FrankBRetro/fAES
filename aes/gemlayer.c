@@ -353,7 +353,9 @@ void lay_slide(WSPACE *old, WSPACE *w, BOOL jump)
             below = q->ws_vs.vs_base;
     }
     else
-        dy = (!ws_round && (ws_place(w) < ws_place(old))) ? -1 : 1;
+        dy = (ws_place(w) < ws_place(old)) ? -1 : 1;
+    if (ws_round && !dx)
+        dy = ws_round;
     if (jump || !gl_setting[AIS_FLY])
         dx = dy = 0;
     lay_nf(feature + MV_SLIDE, (LONG)w->ws_num, (LONG)dx, (LONG)dy, beside, below, MAKE_ULONG(w->ws_width, w->ws_height));

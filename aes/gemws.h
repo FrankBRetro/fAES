@@ -216,7 +216,7 @@ extern WSPACE *ws_front;
 WORD ws_place(const WSPACE *w); /* the lowest number in its group */
 #if CONF_WITH_LAYERS
 extern BOOL ws_jump;
-extern BOOL ws_round;
+extern WORD ws_round;
 #endif
 WORD ws_most(void);             /* the highest number that there is */
 #else
