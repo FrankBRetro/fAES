@@ -336,19 +336,18 @@ BOOL lay_add(WSPACE *w)
 }
 
 
-/* from old to w: the picture glides that way.  down 0: two screens of a block (across it passes over the
- * others, too); 1, -1: another workspace, below or above it */
-void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below, WORD down)
+/* a workspace in a window: what is seen is the one below it */
+static WSPACE *seen(WSPACE *w)
 {
-    WORD to = w->ws_part, from = old->ws_part;
+    return (w->ws_small && !lay_small(w, 3)) ? ws_nth(w->ws_small) : w;
+}
 
-    if (!there() || !gl_setting[AIS_FLY] || (old->ws_nplanes != 32) || (w->ws_vmode != old->ws_vmode)
-     || old->ws_small || w->ws_small || old->ws_vs.vs_tos || w->ws_vs.vs_tos)
-        return;
-    lay_nf(feature + MV_SLIDE, old->ws_vs.vs_base,
-           (beside && (beside->ws_vmode == w->ws_vmode)) ? beside->ws_vs.vs_base : 0L,
-           (below && (below->ws_vmode == w->ws_vmode)) ? below->ws_vs.vs_base : 0L,
-           down ? 0L : (LONG)((to & 1) - (from & 1)), down ? (LONG)down : (LONG)((to >> 1) - (from >> 1)), MAKE_ULONG(w->ws_width, w->ws_height));
+
+/* from old to w.  up: w comes up over the other one, else that goes down */
+void lay_slide(WSPACE *old, WSPACE *w, BOOL up)
+{
+    if (there() && gl_setting[AIS_FLY] && (seen(old) != seen(w)))
+        lay_nf(feature + MV_SLIDE, (LONG)w->ws_num, (LONG)up);
 }
 
 
@@ -356,6 +355,20 @@ void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below, WORD down)
 void lay_rear(WSPACE *w)
 {
     drag(3L, w);
+}
+
+
+/* the depth gadget of w: the number of the workspace that is to be shown, or 0 (w has come to the front) */
+WORD lay_depth(WSPACE *w)
+{
+    return there() ? (WORD)lay_nf(feature + MV_DRAG, 6L, (LONG)w->ws_num) : 0;
+}
+
+
+/* the one behind all others */
+WORD lay_last(void)
+{
+    return there() ? (WORD)lay_nf(feature + MV_DRAG, 7L) : 0;
 }
 
 

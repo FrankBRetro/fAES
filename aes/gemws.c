@@ -411,7 +411,7 @@ WSPACE *ws_caller(void)
  * w->ws_set is the number of the group, 0: it is alone.  w->ws_part is its place there, 0 to 3.
  */
 /* the one of w's block that has this place, or NULL */
-static WSPACE *ws_partof(const WSPACE *w, WORD part)
+WSPACE *ws_partof(const WSPACE *w, WORD part)
 {
     WSPACE *q;
 
@@ -1741,11 +1741,14 @@ static void ws_slide(WSPACE *old, WSPACE *w)
 
 #if CONF_WITH_LAYERS
 BOOL ws_jump;                   /* the next ws_show() comes from a picture of it: it does not glide */
+static BOOL ws_sinks;           /* the one in front goes to the back: it goes down */
 #endif
+
+static WSPACE *want_ws;         /* the one to show, once the menu has been put away */
 
 BOOL ws_show(WSPACE *w)
 {
-    WSPACE *old = ws_front, *mine = ws;
+    WSPACE *old = ws_front, *mine = ws, *q;
     WORD i, x, y;
 
     if (!w || (w == old))
@@ -1781,14 +1784,17 @@ BOOL ws_show(WSPACE *w)
         if (old->ws_nhide == 0)
             vdi(HIDE_CUR, 0, 0);
     }
+    if (lay_there())                /* all of them lie one behind the other, those that are new behind the others */
+        for (q = &ws_first; q; q = q->ws_next)
+            lay_add(q);
+
     old->ws_leftx = x = xrat;
     old->ws_lefty = y = yrat;
 
 #if CONF_WITH_LAYERS
-    if (old->ws_set && (old->ws_set == w->ws_set))
-        lay_slide(old, w, ws_partof(old, old->ws_part ^ 1), ws_partof(old, old->ws_part ^ 2), 0);
-    else if (!ws_jump)              /* up or down on the map, as on an STE */
-        lay_slide(old, w, NULL, NULL, (ws_place(w) < ws_place(old)) ? -1 : 1);
+    if (!ws_jump)
+        lay_slide(old, w, !ws_sinks);
+    ws_sinks = FALSE;
     ws_jump = FALSE;
 #else
     ws_slide(old, w);
@@ -1797,8 +1803,6 @@ BOOL ws_show(WSPACE *w)
     ws_front = w;
     if (w->ws_set)
     {
-        WSPACE *q;
-
         for (q = &ws_first; q; q = q->ws_next)
             if (q->ws_set == w->ws_set)
                 q->ws_last = (q == w);
@@ -1878,6 +1882,7 @@ BOOL ws_show(WSPACE *w)
 
     lay_small(old, 0);
     lay_rear(w);
+    want_ws = NULL;
 
 #if !CONF_WITH_LAYERS
     if (w->ws_vs.vs_tos)
@@ -1930,7 +1935,6 @@ void ws_again(void)
 
 
 /* the one after the one that is shown */
-static WSPACE *want_ws;         /* the one to show, once the menu has been put away */
 
 /* the next workspace, where a block is one.  If there is no other its screens come one after the other */
 static WSPACE *after_front(void)
@@ -1953,9 +1957,27 @@ static WSPACE *after_front(void)
     return ws_grouped(w);
 }
 
+/* the gadget.  On SpriNTtoMac the screens lie one on top of the other, as on the Amiga, and it sends the
+ * one in front to the back; or it brings the active one to the front.  Then there is nothing to show */
+static WSPACE *ws_depth(void)
+{
+#if CONF_WITH_LAYERS
+    WORD n;
+
+    if (lay_there())
+    {
+        n = lay_depth(ws_front);
+        ws_sinks = (n != 0);
+        return n ? ws_nth(n) : NULL;
+    }
+#endif
+    return after_front();
+}
+
+
 BOOL ws_next(void)
 {
-    return ws_show(after_front());
+    return ws_show(ws_depth());
 }
 
 
@@ -1969,11 +1991,8 @@ BOOL ws_leaving(void)
 /* the screen manager has done with a menu */
 void ws_menudone(void)
 {
-    WSPACE *w = want_ws;
-
-    want_ws = NULL;
-    if (w)
-        ws_show(w);
+    if (want_ws && ws_show(want_ws))    /* (else it has another chance when the button comes up) */
+        want_ws = NULL;
 }
 
 
@@ -2056,7 +2075,11 @@ BOOL ws_button(WORD new)
     if (held)
     {
         if (new == 0)
+        {
             held = FALSE;
+            if (want_ws && (want_ws != w))
+                ws_go(want_ws);
+        }
         return TRUE;
     }
     if (new && !button && ws_first.ws_next)
@@ -2085,7 +2108,7 @@ BOOL ws_button(WORD new)
                 t.g_x = w->ws_mtitle.g_x;
             }
             if (inside(xrat, yrat, &t) && ws_first.ws_next)
-                ws_go(after_front());
+                ws_go(ws_depth());
         }
         return TRUE;
     }
@@ -2498,6 +2521,11 @@ BOOL ws_key(WORD key, WORD shift)
 
         if (now - arrow > 60)
         {
+#if CONF_WITH_LAYERS
+            if (lay_there())            /* down, right: this one to the back; up, left: the last one to the front */
+                w = ((scan == 0x74) || (scan == 0x4d) || (scan == 0x50)) ? ws_depth() : ws_nth(lay_last());
+            else
+#endif
             w = ws_neighbour(ws_front, ((scan == 0x73) || (scan == 0x4b)) ? -1 : ((scan == 0x74) || (scan == 0x4d)) ? 1 : 0,
                             (scan == 0x48) ? -1 : (scan == 0x50) ? 1 : 0);
             if (w)
@@ -2637,6 +2665,8 @@ static void free_one(WSPACE *w)
         ws_use(ws_front == w ? &ws_first : ws_front);
     }
     lay_nodrag(w);
+    if (want_ws == w)
+        want_ws = NULL;
     lay_small(w, -1);
     lay_end(w->ws_vs.vs_base);
     spr_vscreen(VS_FORGET, &w->ws_vs);
@@ -3666,6 +3696,8 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         ws_use(mine);
         return 1;
     case WSO_GROUP:
+        if (lay_there())                /* there they lie one on top of the other */
+            return 0;
         for (ret = 1; ret < MAX_WS; ret++)          /* a number that nobody has */
         {
             for (w = &ws_first; w && (w->ws_set != ret); w = w->ws_next)

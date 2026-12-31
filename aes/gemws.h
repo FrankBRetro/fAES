@@ -317,6 +317,7 @@ void ws_use(WSPACE *w);
 WSPACE *ws_of(AESPD *p);
 WSPACE *ws_caller(void);
 WSPACE *ws_nth(WORD n);
+WSPACE *ws_partof(const WSPACE *w, WORD part);  /* of the same block */
 const char *ws_group(const WSPACE *w);      /* the name of the group that it is a part of, or NULL */
 WSPACE *ws_grouped(WSPACE *w);              /* the part of its group that was shown last, or itself */
 WORD ws_label(const WSPACE *w);             /* its number for the user: a group is one */

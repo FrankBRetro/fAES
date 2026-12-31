@@ -191,10 +191,13 @@ static struct
     WORD    first, last;        /* what moves */
     WORD    rows;               /* so many of it are seen, */
     WORD    top;                /* from this one on */
+    WORD    at;                 /* the column of the arrows */
 } roll;
 
 #define ROLL_TIME   40L         /* ms for each line */
 #define ROLL_LEAST  6
+
+static char roll_arrows[2][DESK_TITLELEN];      /* up, down */
 
 /* where the lines are */
 static void roll_place(void)
@@ -227,6 +230,9 @@ static void roll_place(void)
     }
     tree[before].ob_next = ROOT;
     tree[ROOT].ob_tail = before;
+    /* no arrow where there is no more */
+    roll_arrows[0][roll.at] = (roll.top > 0) ? 1 : ' ';
+    roll_arrows[1][roll.at] = (roll.top < most) ? 2 : ' ';
     tree[roll.n+1].ob_state = (roll.top > 0) ? NORMAL : DISABLED;
     tree[roll.n+2].ob_state = (roll.top < most) ? NORMAL : DISABLED;
 }
@@ -238,7 +244,6 @@ static void roll_place(void)
  */
 static void roll_set(OBJECT *tree, WORD n, WORD first, WORD last, WORD show, WORD lines)
 {
-    static char arrow[2][DESK_TITLELEN];
     OBJECT *obj;
     WORD i, at, high = n;
 
@@ -261,12 +266,12 @@ static void roll_set(OBJECT *tree, WORD n, WORD first, WORD last, WORD show, WOR
             obj = tree + n + 1 + i;
             *obj = tree[n];
             at = min(tree[ROOT].ob_width / gl_wchar / 2 - 1, DESK_TITLELEN - 2);
-            memset(arrow[i], ' ', at);
-            arrow[i][at] = i + 1;           /* up, down */
-            arrow[i][at+1] = '\0';
+            memset(roll_arrows[i], ' ', at + 1);
+            roll_arrows[i][at+1] = '\0';
+            roll.at = at;
             obj->ob_type = G_STRING;
             obj->ob_flags = NONE;
-            obj->ob_spec = (LONG)arrow[i];
+            obj->ob_spec = (LONG)roll_arrows[i];
             obj->ob_next = obj->ob_head = obj->ob_tail = NIL;
             ob_add(tree, ROOT, n + 1 + i);
         }

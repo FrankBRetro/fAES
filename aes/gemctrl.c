@@ -946,9 +946,19 @@ void ws_chosen(WSPICK *pick)
             WORD window;
 
             if (ws->ws_small)       /* the picture is that of the large one */
+            {
+#if CONF_WITH_LAYERS
+                ws_jump = TRUE;
+#endif
                 ws_show(ws_nth(ws->ws_small));
+            }
             if (!lay_spread(pick->op == WSM_ALLWS, (pick->op == WSM_ITSWIN) ? pick->app : NULL, NULL, &w, &p, &window))
+            {
+#if CONF_WITH_LAYERS
+                ws_jump = TRUE;
+#endif
                 ws_show(back);
+            }
             else
             {
 #if CONF_WITH_LAYERS

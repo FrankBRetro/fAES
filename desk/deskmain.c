@@ -2977,11 +2977,11 @@ BOOL deskmain(void)
     {
         shel_write(9, 1, 0, NULL, NULL);
 #if CONF_DESK_STANDALONE
-        static char title[] = "  Desktop  ";
+        static char title[16] = "  Desktop";
         WORD mine;
 
         if (has_workspaces(&mine) && (mine > 1))
-            title[10] = '0' + mine;
+            sprintf(title, "  Desktop %d", mine);
         menu_register(gl_apid, title);
         port_open();
         ask_installed();
