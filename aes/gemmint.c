@@ -47,6 +47,7 @@
 #include "gemasm.h"
 #include "geminput.h"
 #include "gemmint.h"
+#include "gemshlib.h"
 #include "gemlayer.h"
 #include "gemgraf.h"
 #include "gemwmlib.h"
@@ -548,6 +549,7 @@ void mint_init(void)
         LONG where = spr_resched();     /* an older one does not have it */
 
         gl_sprint = TRUE;
+        sh_ownenv();
         gl_threads = spr_thread_self() > 0;
         resched = (where > 0) ? (volatile WORD *)where : NULL;
         whoruns = (resched && (resched[1] == WORDS_MAGIC)) ? resched + 2 : NULL;

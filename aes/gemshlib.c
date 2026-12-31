@@ -192,9 +192,35 @@ static WORD env_len(const char *env)
 }
 
 
+/*
+ * The environment in a piece of memory of its own: shel_envrn() gives programs a pointer into it,
+ * so they must be able to read it when memory is protected.  Now it can also be changed.
+ */
+#define MX_READABLE 0x40                /* MiNT: others may read it */
+static char *newenv;
+
+BOOL sh_ownenv(void)
+{
+    WORD size = env_len(ad_envrn);
+
+    if (newenv)
+        return TRUE;
+    if (size > ENV_SIZE)
+        return FALSE;
+    newenv = gl_mint ? (char *)Mxalloc((LONG)ENV_SIZE, MX_PREFTTRAM | MX_READABLE) : dos_alloc_anyram((LONG)ENV_SIZE);
+    if ((LONG)newenv <= 0)
+        newenv = NULL;
+    if (!newenv)
+        return FALSE;
+    memcpy(newenv, ad_envrn, size);
+    ad_envrn = newenv;
+
+    return TRUE;
+}
+
+
 static WORD sh_aesenv(WORD what, WORD len, char *buf)
 {
-    static char newenv[ENV_SIZE];
     char *p, *next;
     WORD size = env_len(ad_envrn), n, m;
 
@@ -205,13 +231,8 @@ static WORD sh_aesenv(WORD what, WORD len, char *buf)
     case 1:
         for (n = 0; buf[n] && (buf[n] != '='); n++)
             ;
-        if (!n || !buf[n] || (size > ENV_SIZE))
+        if (!n || !buf[n] || !sh_ownenv())
             return 0;
-        if (ad_envrn != newenv)
-        {
-            memcpy(newenv, ad_envrn, size);
-            ad_envrn = newenv;
-        }
         for (p = newenv; *p; p = next)
         {
             next = p + strlen(p) + 1;

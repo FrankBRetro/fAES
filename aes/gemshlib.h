@@ -33,6 +33,7 @@ char *sh_name(char *ppath);
 #define LEN_ROOT 48
 void sh_root(char *out, const char *name);
 void sh_envrn(char **ppath, const char *psrch);
+BOOL sh_ownenv(void);
 
 WORD sh_find(char *pspec);
 BOOL sh_sdcheck(void);       /* MiNT mode */
