@@ -488,8 +488,14 @@ static const char *sh_envlist(const char *var, const char *def)
  *    changes; shel_write(4, 0) by the caller aborts.
  *
  *  The accessories are not waited for: they stay until the AES ends.
+ *
+ *  Ours: a complete shutdown with isover = 2, as our desktop and the launcher
+ *  ask for it, is not refused because of a program that does not know AP_TERM.
+ *  That one gets it all the same, and WM_CLOSED for each of its windows, so it
+ *  can ask about what has not been saved.  STREX's REXXD would never end: it is
+ *  ended when all others have gone, who may still want to tell it so.
  */
-#define SD_MAX      16                  /* applications told to terminate */
+#define SD_MAX      40                  /* applications told to terminate */
 #define SD_TIMEOUT  (20*200L)           /* in 200 Hz ticks: 20 s */
 
 static struct {
@@ -514,6 +520,37 @@ static BOOL sd_isapp(AESPD *p)
     if (!(p->p_flags & AP_OPEN) || (p->p_flags & AP_ACC))
         return FALSE;
     return (p->p_pid == 0) || ((p->p_pid >= gl_poolfirst) && (p->p_mintpid >= 0));
+}
+
+static BOOL sd_isdaemon(AESPD *p)
+{
+    return strncmp(p->p_name, "REXXD   ", AP_NAMELEN) == 0;
+}
+
+/* as if the user had closed all its windows */
+static void sd_close(AESPD *p)
+{
+    WORD i, msg[8];
+#if CONF_WITH_WORKSPACES
+    WSPACE *mine = ws;
+
+    if (p->p_ws)
+        ws_use(p->p_ws);
+#endif
+
+    for (i = 1; i < gl_nwin; i++)
+    {
+        if (!(gl_win[i].w_flags & VF_ISOPEN) || (gl_win[i].w_owner != p))
+            continue;
+        bzero(msg, sizeof(msg));
+        msg[0] = WM_CLOSED;
+        msg[1] = rlr->p_pid;
+        msg[3] = i;
+        aq_post(p, msg);
+    }
+#if CONF_WITH_WORKSPACES
+    ws_use(mine);
+#endif
 }
 
 static void sd_finish(BOOL ok, WORD apid, WORD err)
@@ -555,7 +592,7 @@ static WORD sd_start(WORD mode, WORD isgem, WORD isover)
 {
     WORD i, reason;
     AESPD *p;
-    BOOL full;
+    BOOL full, all = (mode == SHW_SHUTDOWN) && (isgem == 2) && (isover == 2);
 
     if (mode == SHW_SHUTDOWN)
     {
@@ -576,7 +613,7 @@ static WORD sd_start(WORD mode, WORD isgem, WORD isover)
     for (i = 0; i < totpds; i++)
     {
         p = pd_index(i);
-        if ((p != rlr) && sd_isapp(p) && !(p->p_flags & AP_APTERM))
+        if (!all && (p != rlr) && sd_isapp(p) && !(p->p_flags & AP_APTERM))
             return 0;
     }
 
@@ -602,6 +639,8 @@ static WORD sd_start(WORD mode, WORD isgem, WORD isover)
             sd.pd[sd.n++] = p;
         }
         aq_term(p, reason);
+        if (all && !(p->p_flags & AP_APTERM))
+            sd_close(p);
     }
 
     full = (mode == SHW_RESCHNG) || (isgem == 2);
@@ -617,7 +656,7 @@ static WORD sd_start(WORD mode, WORD isgem, WORD isover)
  */
 BOOL sh_sdcheck(void)
 {
-    WORD i, left = -1;
+    WORD i, left = -1, daemon = -1;
 
     if (!sd.mode)
         return FALSE;
@@ -626,7 +665,18 @@ BOOL sh_sdcheck(void)
         left = 0;
     for (i = 0; i < sd.n; i++)
         if ((sd.pd[i]->p_mintpid == sd.pid[i]) && mint_alive(sd.pid[i]))
-            left = sd.pd[i]->p_pid;
+        {
+            if (sd_isdaemon(sd.pd[i]))
+                daemon = i;
+            else
+                left = sd.pd[i]->p_pid;
+        }
+    if ((left < 0) && (daemon >= 0))
+    {
+        if (sd.mode == SHW_SHUTDOWN)
+            mint_term(sd.pid[daemon]);
+        left = sd.pd[daemon]->p_pid;
+    }
 
     if ((left >= 0) && (sd_ticks() - sd.deadline < 0))
         return FALSE;                   /* not yet */

@@ -607,6 +607,8 @@ typedef struct mform
  * program WM_TOPPED all the same, which then has nothing to do.
  * + 32: while it is the active one it covers those with + 8, too: for all of the screen.
  * + 16: it is seen on top of every workspace, also of those with an ST's screen.
+ * + 64: windows that are opened keep clear of it, at the left or the right of the screen: they
+ * get WM_MOVED, or WM_SIZED if there is not enough room.
  * Word 2: 0x01RR, word 3: 0xGGBB: its colour while the window is the active one; word 2
  * is 0: as in the control panel.  wind_set() returns 0 if it has no effect now.
  */

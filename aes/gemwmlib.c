@@ -225,6 +225,9 @@ static void w_obadd(OBJECT olist[], WORD parent, WORD child)
 
 
 #if CONF_WITH_WORKSPACES
+/* so far from the dock is a window that has to keep clear of it */
+#define CLEAR_OF    4
+
 /* WF_TAB + 8, where windows are layers: it is above all others, and never the active one */
 static BOOL w_floats(WORD wh)
 {
@@ -2809,6 +2812,61 @@ static void own_frame(WORD wh, GRECT *pt)
 /*
  *  Opens a window from a created but closed state
  */
+#if CONF_WITH_LAYERS
+/*
+ * A window that has just been opened does not stay below the dock (WF_TAB + 64), if there is
+ * room beside it.  Its program is asked to do that, as if the user had moved it: some only
+ * know where their window is from what they have opened, and from these messages
+ */
+static void keep_clear(WORD wh)
+{
+    WINDOW *pw = &gl_win[wh];
+    GRECT t, d;
+    WORD i, left, right, msg[8];
+
+    if (!gl_layers || !(pw->w_kind & MOVER) || w_floats(wh) || (pw->w_tab[0] & 32))
+        return;
+    for (i = W_TREE[ROOT].ob_head; (i != NIL) && (i != ROOT); i = W_TREE[i].ob_next)
+        if ((gl_win[i].w_tab[0] & 64) && !(gl_win[i].w_flags & VF_HIDDEN))
+            break;
+    if ((i == NIL) || (i == ROOT))
+        return;
+
+    w_getsize(WS_CURR, i, &d);
+    w_getsize(WS_CURR, wh, &t);
+    if ((t.g_x >= d.g_x + d.g_w) || (t.g_x + t.g_w <= d.g_x) || (t.g_y >= d.g_y + d.g_h) || (t.g_y + t.g_h <= d.g_y))
+        return;
+    /* the side of it that has more room */
+    left = gl_rfull.g_x;
+    right = gl_rfull.g_x + gl_rfull.g_w;
+    if (d.g_x - left >= right - d.g_x - d.g_w)
+        right = d.g_x - CLEAR_OF;
+    else
+        left = d.g_x + d.g_w + CLEAR_OF;
+    if (right - left < gl_rfull.g_w / 2)
+        return;
+
+    bzero(msg, sizeof(msg));
+    msg[0] = WM_MOVED;
+    if (t.g_w > right - left)
+    {
+        if (pw->w_kind & SIZER)
+        {
+            t.g_w = right - left;
+            msg[0] = WM_SIZED;
+        }
+        else if (t.g_x == left)
+            return;                 /* it is as far away as it can be */
+    }
+    t.g_x = max(left, min(t.g_x, right - t.g_w));
+    msg[1] = rlr->p_pid;
+    msg[3] = wh;
+    rc_copy(&t, (GRECT *)&msg[4]);
+    aq_post(pw->w_owner, msg);
+}
+#endif
+
+
 BOOL wm_open(WORD w_handle, GRECT *pt)
 {
     WINDOW *pwin;
@@ -2838,6 +2896,9 @@ BOOL wm_open(WORD w_handle, GRECT *pt)
     if (!w_floats(w_handle))
         tell_top(WM_UNTOPPED, oldtop);
     w_setsize(WS_PREV, w_handle, &t);
+#if CONF_WITH_LAYERS
+    keep_clear(w_handle);
+#endif
 
     wm_update(END_UPDATE);
 
