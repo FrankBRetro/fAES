@@ -3784,8 +3784,12 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         /* the desktop has another picture, say, while a program shows its own background: later */
         if (gl_layers && *(OBJECT **)pinwds && gl_newdesk && (pwin->w_owner != rlr) && (rlr == ws_desktop(ws)))
         {
+            BOOL first = !rlr->p_newdesk;
+
             rlr->p_newdesk = *(OBJECT **)pinwds;
             rlr->p_newroot = pinwds[2];
+            if (first)
+                ws_deskcame();
             w_drawdesk(&gl_rfull);
             break;
         }
@@ -3794,8 +3798,14 @@ BOOL wm_set(WORD w_handle, WORD w_field, WORD *pinwds)
         gl_newdesk = *(OBJECT **) pinwds;
         gl_newroot = pinwds[2];
 #if CONF_WITH_WORKSPACES
-        rlr->p_newdesk = gl_newdesk;
-        rlr->p_newroot = gl_newroot;
+        {
+            BOOL first = gl_newdesk && !rlr->p_newdesk && (rlr == ws_desktop(ws));
+
+            rlr->p_newdesk = gl_newdesk;
+            rlr->p_newroot = gl_newroot;
+            if (first)
+                ws_deskcame();
+        }
         if (!gl_newdesk && wm_olddesk() && gl_layers)
             w_drawdesk(&gl_rfull);    /* form_dial() does not do it where windows are layers */
 #endif

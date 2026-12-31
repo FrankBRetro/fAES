@@ -258,8 +258,8 @@ static void space_name(WSPACE *w, char *text)
     strcpy(text, "  Workspace 1");
     if (num > 9)
     {
-        text[12] = '1';
-        text[13] = '0' + num - 10;
+        text[12] = '0' + num / 10;
+        text[13] = '0' + num % 10;
         text[14] = '\0';
     }
     else
@@ -707,7 +707,8 @@ static void desk_menu(OBJECT *tree)
     lines = (gl_height - t.g_y - MENU_THICKNESS) / gl_hchar;
     gsx_mret(&addr, &buflen);
     linelen = (LONG)((root->ob_width + 2*MENU_THICKNESS + 30) / 16) * 2 * gl_nplanes * gl_hchar;
-    lines = min(lines, buflen / linelen - 1);
+    if (!gl_layers)                     /* (else what is below is not saved) */
+        lines = min(lines, buflen / linelen - 1);
 
     n = 1;
     desk_entry(n++, &tree[dabox+1], NULL, NORMAL);
@@ -776,7 +777,11 @@ static WORD menu_pulldown(OBJECT *tree, WORD ititle, OBJECT **pmtree)
  *  and says how much memory is free.  It is a tree of our own, as the Desk menu
  *  is; there is one only, as the menu can be down in one workspace only.
  */
+#if CONF_WITH_LAYERS
+#define WSM_LINES   64
+#else
 #define WSM_LINES   40
+#endif
 #define WSM_WIDTH   22                  /* characters */
 
 static OBJECT   wsm_tree[1+WSM_LINES];
@@ -846,8 +851,11 @@ static struct
     AESPD   *app;                       /* NULL: free */
     WSPACE  *where;
     WORD    w, h;
+    BOOL    all;                        /* an accessory's: in each workspace, whichever it is in itself */
     ULONG   *pic;                       /* a copy, that we have allocated */
 } place[NUM_PLACES];
+
+#define PLACE_HERE(n)   (place[n].app && (place[n].all || (place[n].where == ws)))
 
 
 /* the rectangle of number n in the current workspace; FALSE: not there */
@@ -855,11 +863,11 @@ static BOOL place_rect(WORD n, GRECT *t)
 {
     WORD i;
 
-    if (!place[n].app || (place[n].where != ws) || !ws->ws_mplaces.g_w)
+    if (!PLACE_HERE(n) || !ws->ws_mplaces.g_w)
         return FALSE;
     rc_copy(&ws->ws_mplaces, t);
     for (i = 0; i < n; i++)
-        if (place[i].app && (place[i].where == ws))
+        if (PLACE_HERE(i))
             t->g_w -= place[i].w;
     t->g_x += t->g_w - place[n].w;
     t->g_w = place[n].w;
@@ -906,16 +914,16 @@ static void place_forget(WORD n)
 }
 
 
-/* its menu bar again: there is one more, or one less */
+/* its menu bar again: there is one more, or one less.  NULL: that of each workspace */
 static void place_bar(WSPACE *w)
 {
-    WSPACE *mine = ws;
+    WSPACE *mine = ws, *place_ws;
     WORD i;
 
-    for (i = 1; i < 10; i++)            /* (if it is still there) */
-        if ((ws_nth(i) == w) && !w->ws_vs.vs_tos)
+    for (i = 1; i < WS_NUMBERS; i++)    /* (if it is still there) */
+        if ((place_ws = ws_nth(i)) != NULL && (!w || (place_ws == w)) && !place_ws->ws_vs.vs_tos)
         {
-            ws_use(w);
+            ws_use(place_ws);
             mn_again();
             ws_use(mine);
         }
@@ -931,7 +939,7 @@ void mn_noplace(AESPD *p)
         if (place[i].app == p)
         {
             place_forget(i);
-            place_bar(place[i].where);
+            place_bar(place[i].all ? NULL : place[i].where);
         }
 }
 
@@ -985,7 +993,7 @@ WORD mn_place(WORD w, const ULONG *pic)
             return 0;
         place[n].w = 0;
     }
-    if ((place[n].w != w) || (place[n].where != ws) || (place[n].h != h))
+    if ((place[n].w != w) || (!place[n].all && (place[n].where != ws)) || (place[n].h != h))
     {
         if (place[n].pic)
             dos_free(place[n].pic);
@@ -996,16 +1004,38 @@ WORD mn_place(WORD w, const ULONG *pic)
         place[n].w = w;
         place[n].h = h;
         place[n].where = ws;
+        place[n].all = (rlr->p_flags & AP_ACC) != 0;
         place[n].app = rlr;
         memcpy(place[n].pic, pic, size);
-        place_bar(ws);
+        place_bar(place[n].all ? NULL : ws);
         return h;
     }
     memcpy(place[n].pic, pic, size);
-    if (ws->ws_mntree)
+    if (place[n].all && (ws != ws_front) && !ws_front->ws_vs.vs_tos)
+    {
+        WSPACE *mine = ws;
+
+        ws_use(ws_front);               /* the others get it when they are shown */
+        if (ws->ws_mntree)
+            place_draw(n);
+        ws_use(mine);
+    }
+    else if (ws->ws_mntree)
         place_draw(n);
 
     return h;
+}
+
+
+/* the current workspace comes to the front: these may have changed meanwhile */
+void mn_places(void)
+{
+    WORD n;
+
+    if (ws->ws_mntree && !ws->ws_mndown)
+        for (n = 0; n < NUM_PLACES; n++)
+            if (place[n].all)
+                place_draw(n);
 }
 
 
@@ -1029,6 +1059,13 @@ BOOL mn_placehit(WORD x, WORD y, WORD buttons)
             msg[5] = t.g_w;
             msg[6] = x;
             msg[7] = t.g_y + t.g_h + 1; /* the line under the bar */
+            if (place[i].all && (ws_of(place[i].app) != ws_front))
+            {                           /* what it opens now has to be here, unless it has a window there */
+                ws = ws_of(place[i].app);
+                if (wm_highest(place[i].app) == NIL)
+                    place[i].app->p_ws = ws_front;
+                ws = ws_front;
+            }
             aq_post(place[i].app, msg);
             hit = TRUE;
         }
@@ -1102,7 +1139,7 @@ static void wsm_layout(OBJECT *tree)
     if (!lay_can())
         return;
     for (i = 0, chars = 0; i < NUM_PLACES; i++)
-        if (place[i].app && (place[i].where == ws))
+        if (PLACE_HERE(i))
             chars += place[i].w;
     if (chars && (ws->ws_mtitle.g_x - chars > gl_width - room - gl_wbox + gl_wchar))
         r_set(&ws->ws_mplaces, ws->ws_mtitle.g_x - chars, 0, chars, gl_hbox - 1);
@@ -1292,7 +1329,7 @@ static void wsm_build(void)
     AESPD   *p;
     char    text[40];
     LONG    addr, buflen, linelen;
-    WORD    i, num, lines, need, count, mine, front, unused, found;
+    WORD    i, num, lines, need, count, mine, front, unused;
     BOOL    launcher = ws_launcher() != NULL;
     WORD    named = 0;                  /* the label of the group that has its line */
 
@@ -1309,7 +1346,8 @@ static void wsm_build(void)
     lines = (gl_height - gl_hbox - MENU_THICKNESS) / gl_hchar;
     gsx_mret(&addr, &buflen);
     linelen = (LONG)((root->ob_width + 2*MENU_THICKNESS + 30) / 16) * 2 * gl_nplanes * gl_hchar;
-    lines = min(lines, buflen / linelen - 1);
+    if (!gl_layers)                     /* (else what is below is not saved) */
+        lines = min(lines, buflen / linelen - 1);
     lines = min(lines, WSM_LINES);
 
     ws_info(&count, &mine, &front, &unused);
@@ -1321,8 +1359,7 @@ static void wsm_build(void)
         num = w->ws_num;
         if (ws_group(w))
         {
-            /* one line for all of them; then their programs, where one goes to by a click, and
-             * the check mark is at the one that is shown */
+            /* one line with the name of all of them; then each screen with its programs */
             if (ws_label(w) != named)
             {
                 named = ws_label(w);
@@ -1330,29 +1367,24 @@ static void wsm_build(void)
                 space_name(w, text);
                 wsm_line(text, WSM_SHOW, ws_grouped(w)->ws_num, NULL);
             }
-            for (i = 0, found = 0; i < totpds; i++)
+            strcpy(text, "   Screen 1");         /* as it lies: 1 and 2, below them 3 and 4 */
+            text[10] = '1' + w->ws_part;
+            if (w->ws_ocnt)
+                strcat(text, " !");
+            i = wsm_line(text, WSM_SHOW, num, NULL);
+            if (i && (w == ws))
+                wsm_tree[i].ob_state |= CHECKED;
+            for (i = 0; i < totpds; i++)
             {
                 p = pd_index(i);
                 if (!is_app(p) || (ws_of(p) != w) || (p == ws_desktop(w)))
                     continue;
-                if (found && (need >= lines))
+                if (need >= lines)
                     break;
-                if (found++)
-                    need++;
+                need++;
                 text[0] = text[1] = ' ';
                 app_name(p, text + 2, WSM_WIDTH - 3);
-                front = wsm_line(text, WSM_SHOW, num, p);
-                if (front && (w == ws) && (found == 1))
-                    wsm_tree[front].ob_state |= CHECKED;
-            }
-            if (!found)
-            {
-                strcpy(text, ws_desktop(w) ? "    Desktop" : "    Screen 1");
-                if (!ws_desktop(w))
-                    text[11] = '1' + w->ws_part;
-                i = wsm_line(text, WSM_SHOW, num, NULL);
-                if (i && (w == ws))
-                    wsm_tree[i].ob_state |= CHECKED;
+                wsm_line(text, WSM_SHOW, num, p);
             }
             continue;
         }

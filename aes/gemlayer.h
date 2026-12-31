@@ -41,6 +41,7 @@ void lay_born(WORD pid);       /* it is hidden with its program, or shown again 
 BOOL lay_drag(WSPACE *w);       /* the screen goes with the mouse; w is behind it */
 void lay_nodrag(WSPACE *w);
 void lay_rear(WSPACE *w);
+void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below);
 LONG lay_robot(WORD what, LONG a, LONG b, LONG ms);     /* the mouse for scripts */
 LONG lay_caption(const char *text);             /* over all of the picture; 2: the user is tired of it */
 LONG lay_behind(void);

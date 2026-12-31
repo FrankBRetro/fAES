@@ -311,7 +311,7 @@ const char *ws_group(const WSPACE *w);      /* the name of the group that it is 
 WSPACE *ws_grouped(WSPACE *w);              /* the part of its group that was shown last, or itself */
 WORD ws_label(const WSPACE *w);             /* its number for the user: a group is one */
 #if CONF_WITH_LAYERS
-#define WS_NUMBERS  10                      /* their numbers are less */
+#define WS_NUMBERS  21                      /* their numbers are less */
 #else
 #define WS_NUMBERS  15
 #endif
@@ -320,6 +320,7 @@ void ws_scriptgone(AESPD *p);
 WORD ws_info(WORD *count, WORD *mine, WORD *front, WORD *unused);
 BOOL ws_vdi(WORD **pb);                         /* called from gemdosif.S */
 BOOL ws_show(WSPACE *w);
+void ws_deskcame(void);                         /* the caller is a desktop, and is ready */
 BOOL ws_key(WORD key, WORD shift);
 AESPD *ws_tasks(void);
 void ws_tiles(void);

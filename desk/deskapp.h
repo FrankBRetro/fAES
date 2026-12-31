@@ -86,7 +86,7 @@ WORD app_icontype(WORD index, CICON **pcolour);     /* G_CICON or G_ICON for g_i
 /*
  * configuration parameters
  */
-#define NUM_ANODES  112L        /* # of application nodes */
+#define NUM_ANODES  240L        /* # of application nodes */
 #define SIZE_BUFF   8192L       /* size of buffer used to store ANODE text */
 
 

@@ -2099,7 +2099,7 @@ WORD hndl_msg(void)
         break;
 #if CONF_WITH_WALLPAPER
     case MS_PICTURE:
-        wall_background();
+        wall_chosen();
         do_wredraw(DESKWH, &G.g_desk);
         break;
 #endif

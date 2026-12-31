@@ -13,6 +13,7 @@
 void aqueue(WORD isqwrite, EVB *e, LONG lm);
 BOOL aq_redraws(AESPD *p, WORD wh, GRECT *pt);
 BOOL aq_post(AESPD *p, WORD *msg);
+BOOL aq_renew(AESPD *p, WORD *msg);
 void aq_term(AESPD *p, WORD reason);
 
 #endif

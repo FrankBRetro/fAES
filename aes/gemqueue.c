@@ -211,6 +211,23 @@ BOOL aq_post(AESPD *p, WORD *msg)
 }
 
 
+/* only the last message of this kind matters: it takes the place of one that p has not read yet.  With
+ * a queue of 8, and four workspaces opened at once, the one about the last got lost */
+BOOL aq_renew(AESPD *p, WORD *msg)
+{
+    WORD i;
+
+    for (i = 0; i + 16 <= p->p_qindex; i += 16)
+        if (*(WORD *)(p->p_qaddr + i) == msg[0])
+        {
+            memcpy(p->p_qaddr + i, msg, 16);
+            return TRUE;
+        }
+
+    return aq_post(p, msg);
+}
+
+
 /*
  * tell process p with AP_TERM to end.  This must not get lost: if there is no
  * room in its queue, it is sent when p has read a message (ev_mesag()).

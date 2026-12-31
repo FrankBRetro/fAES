@@ -226,6 +226,24 @@ void wall_background(void)
 }
 
 
+/*
+ * A program has chosen the picture of this workspace.  For the first one it is as if that
+ * had been done in our dialog: so it is saved with the desktop, too.
+ */
+void wall_chosen(void)
+{
+    char name[LEN_NAME];
+
+    if (wall_can() && (own(name) == 1) && name[0] && (find(name) >= 0))
+    {
+        strcpy(wanted, name);
+        kind = THIS_ONE;
+        shel_write(SHW_WORKSPACE, WSO_WALL, 0x100, "", NULL);
+    }
+    wall_background();
+}
+
+
 /* the AES tells Apps, whose windows look the same */
 static void tell_solid(void)
 {

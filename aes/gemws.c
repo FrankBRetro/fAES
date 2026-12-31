@@ -1175,6 +1175,7 @@ static BOOL learn(WSPACE *w)
         volatile UBYTE *mfp = (volatile UBYTE *)0xfffffa00L;
         UBYTE imra, imrb;
         LONG etv = *(LONG *)0x400, screen = V_BAS_AD;
+        ULONG one = 0;
 
         mine = base + nwords;
         now = mine + nwords;
@@ -1198,12 +1199,16 @@ static BOOL learn(WSPACE *w)
         put_words(base);
 
         open_rom_vdi(w->ws_vmode, w->ws_vs.vs_base);
+        if (HAS_VIDEL)
+            one = HW_PALETTE[1];
         get_words(mine);
         w->ws_vs.vs_rez = Getrez();
         w->ws_vs.vs_mode = HAS_VIDEL ? w->ws_vmode : -1;
         put_words(base);
         wait_vbl();                 /* the BIOS sets some colours there */
         hw_copy(HW_PALETTE, w->ws_vs.vs_pal);
+        if (HAS_VIDEL && !(w->ws_vmode & 0x07))     /* two colours: those of the other one again, with red */
+            ((ULONG *)w->ws_vs.vs_pal)[1] = one;
 
         V_BAS_AD = screen;
         Setscreen(-1L, (ws_front->ws_vs.vs_tos && ws_front->ws_vs.vs_phys) ? ws_front->ws_vs.vs_phys : ws_front->ws_vs.vs_base, -1, 0);
@@ -1439,7 +1444,18 @@ static void ws_launch(WSPACE *w)
     msg[1] = from_whom();
     msg[5] = w->ws_num;
     msg[6] = (ws_desktop(w) != NULL) || desk_comes(w);
-    aq_post(p, msg);
+    aq_renew(p, msg);
+}
+
+
+/* there was a workspace with only the launcher, and somebody has started a desktop in it: the launcher
+ * takes its own background away, or one would not see what the desktop has */
+void ws_deskcame(void)
+{
+    AESPD *p = ws_launcher();
+
+    if (p && (ws_of(p) == ws))
+        ws_launch(ws);
 }
 
 
@@ -1733,7 +1749,10 @@ BOOL ws_show(WSPACE *w)
     old->ws_leftx = x = xrat;
     old->ws_lefty = y = yrat;
 
-#if !CONF_WITH_LAYERS
+#if CONF_WITH_LAYERS
+    if (old->ws_set && (old->ws_set == w->ws_set))
+        lay_slide(old, w, ws_partof(old, old->ws_part ^ 1), ws_partof(old, old->ws_part ^ 2));
+#else
     ws_slide(old, w);
 #endif
     lay_small(w, 1);                /* before the screen changes */
@@ -1824,6 +1843,9 @@ BOOL ws_show(WSPACE *w)
 #endif
     /* the pointer may be over something else now */
     mchange(MAKE_ULONG(xrat, yrat));
+#if CONF_WITH_LAYERS
+    mn_places();
+#endif
     ws_use(mine);
     ws_say(old, 0);
     ws_say(w, 1);
@@ -3379,7 +3401,11 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
                 return 0;
             }
         }
+#if CONF_WITH_LAYERS
+        if (ws_front == w)              /* the dock is also beside a desktop */
+#else
         if ((ws_front == w) && (pcmd != sh_desktop))
+#endif
             ws_launch(w);
         return n;
     case WSO_SHOW:
@@ -3578,7 +3604,7 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             if (!w)
                 break;
         }
-        for (before = 1, i = 0; before <= MAX_WS; before++)
+        for (before = 1, i = 0; (before <= MAX_WS) && (before <= 16); before++)
         {
             w = ws_nth(before);
             if (!w || !((n >> (before - 1)) & 1) || (i > 3))

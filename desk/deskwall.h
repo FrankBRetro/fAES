@@ -19,7 +19,8 @@
 void *wall_named(const char *name, FDB *pic, WORD w, WORD h);
 BOOL wall_can(void);
 LONG wall_native(LONG what, LONG a, LONG b, LONG c, const void *d, LONG e);            /* this screen can have one */
-void wall_background(void);     /* put it into the desktop's tree */
+void wall_background(void);
+void wall_chosen(void);     /* put it into the desktop's tree */
 void wall_glass(WORD handle);   /* one of our windows is new */
 char *wall_read(char *pcurr);   /* the line of EMUDESK.INF, behind #J ... */
 char *wall_write(char *pcurr);  /* ... and all of it */

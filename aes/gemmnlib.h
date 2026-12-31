@@ -90,6 +90,7 @@ WORD mn_idle(MOBLK *titles, MOBLK *leave, MOBLK *other);
 WORD mn_place(WORD w, const ULONG *pic);
 AESPD *mn_whose(WORD n, GRECT *t);
 void mn_noplace(AESPD *p);
+void mn_places(void);
 BOOL mn_placehit(WORD x, WORD y, WORD buttons);
 void mn_wsdo(WSPICK *pick);
 #endif

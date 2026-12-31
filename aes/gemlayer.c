@@ -52,6 +52,7 @@
 #define MV_BORN     58
 #define MV_LIFT     60
 #define MV_FRAME    63
+#define MV_SLIDE    109
 #define MV_SMOOTH   103
 #define MV_BEHIND   107
 #define MV_THEME    101             /* 64 to 100 are taken */
@@ -323,6 +324,21 @@ BOOL lay_drag(WSPACE *w)
 }
 
 
+/* from old to w, two screens of a block: the picture glides that way.  Across it passes over the others, too */
+void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below)
+{
+    WORD to = w->ws_part, from = old->ws_part;
+
+    if (!there() || !gl_setting[AIS_FLY] || (old->ws_nplanes != 32) || (w->ws_vmode != old->ws_vmode)
+     || old->ws_small || w->ws_small || old->ws_vs.vs_tos || w->ws_vs.vs_tos)
+        return;
+    lay_nf(feature + MV_SLIDE, old->ws_vs.vs_base,
+           (beside && (beside->ws_vmode == w->ws_vmode)) ? beside->ws_vs.vs_base : 0L,
+           (below && (below->ws_vmode == w->ws_vmode)) ? below->ws_vs.vs_base : 0L,
+           (LONG)((to & 1) - (from & 1)), (LONG)((to >> 1) - (from >> 1)), MAKE_ULONG(w->ws_width, w->ws_height));
+}
+
+
 /* another one is shown now: if it has been dragged down before, w is what is behind it */
 void lay_rear(WSPACE *w)
 {
@@ -426,12 +442,12 @@ typedef struct
 /* its number or name, and the programs in it */
 static TILE *spread_ws(TILE *t, TILE *end, WSPACE *w)
 {
-    static char name[9][LABEL];
+    static char name[WS_NUMBERS-1][LABEL];
     AESPD *p;
     char *d;
     WORD i, k, n = 0;
 
-    if ((t == end) || (w->ws_num > 9))
+    if ((t == end) || (w->ws_num >= WS_NUMBERS))
         return t;
     d = name[w->ws_num - 1];
     if (w->ws_name[0])
@@ -587,7 +603,7 @@ BOOL lay_spread(BOOL spaces, AESPD *only, const GRECT *icon, WSPACE **pw, AESPD 
 
     if (!there())
         return FALSE;
-    for (num = 1; num < 10; num++)
+    for (num = 1; num < WS_NUMBERS; num++)
     {
         w = ws_nth(num);
         if (!w)
