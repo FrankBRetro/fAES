@@ -1309,6 +1309,34 @@ static void hctl_desktop(void)
 }
 
 
+#if CONF_WITH_LAYERS
+/* SpriNTtoMac: a long press on the gadget or the menu bar: all workspaces, one behind the other */
+static void choose_deck(void)
+{
+    WSPACE *back = ws, *w;
+    AESPD *p;
+    WORD window;
+    GRECT r;
+
+    if (!ws_long())
+        return;
+    if (ws->ws_small)                   /* the picture is that of the large one */
+    {
+        ws_jump = TRUE;
+        ws_show(ws_nth(ws->ws_small));
+    }
+    r.g_x = back->ws_num;
+    r.g_y = 0;
+    r.g_w = r.g_h = -2;                 /* (no icon has that) */
+    if (!lay_spread(TRUE, NULL, &r, &w, &p, &window))
+        w = back;
+    ws_jump = TRUE;
+    ws_show(w);
+    ws_jump = FALSE;
+}
+#endif
+
+
 /*
  * Internal process context used to control the screen for use by
  * the menu manager, and the window manager.
@@ -1390,6 +1418,11 @@ void ctlmgr(void)
 
             if (p)
                 go_there(p, NIL);
+            continue;
+        }
+        if ((ev_which & MU_MESAG) && (msgbuf[0] == MS_DECK))
+        {
+            choose_deck();
             continue;
         }
 #endif

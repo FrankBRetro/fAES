@@ -315,24 +315,12 @@ void lay_lift(const GRECT *t, const char *text, LONG len)
 }
 
 
-/* ---- a screen that is dragged down: there one sees the workspace behind it ---- */
+/* ---- which one is shown ---- */
 
 static LONG drag(LONG what, WSPACE *w)
 {
     return there() ? lay_nf(feature + MV_DRAG, what, w->ws_vs.vs_base, (LONG)w->ws_width,
                             (LONG)w->ws_height, (LONG)w->ws_nplanes, (LONG)w->ws_num) : 0;
-}
-
-
-WORD lay_drag(WSPACE *w)
-{
-    return (WORD)drag(1L, w);
-}
-
-
-BOOL lay_add(WSPACE *w)
-{
-    return !drag(5L, w) && drag(4L, w);
 }
 
 
@@ -343,32 +331,39 @@ static WSPACE *seen(WSPACE *w)
 }
 
 
-/* from old to w.  up: w comes up over the other one, else that goes down */
-void lay_slide(WSPACE *old, WSPACE *w, BOOL up)
+/* from old to w: the picture glides over the map, as on an STE.  jump: it only changes; but always the old
+ * one stays until the new one is ready.  Across it passes over the other two screens of a block */
+void lay_slide(WSPACE *old, WSPACE *w, BOOL jump)
 {
-    if (there() && gl_setting[AIS_FLY] && (seen(old) != seen(w)))
-        lay_nf(feature + MV_SLIDE, (LONG)w->ws_num, (LONG)up);
+    WSPACE *q;
+    WORD dx = 0, dy;
+    LONG beside = 0, below = 0;
+
+    if (!there() || (seen(old) == seen(w)))
+        return;
+    if (ws_group(old) && (old->ws_set == w->ws_set))
+    {
+        dx = (w->ws_part & 1) - (old->ws_part & 1);
+        dy = (w->ws_part >> 1) - (old->ws_part >> 1);
+        q = ws_partof(old, old->ws_part ^ 1);
+        if (dx && dy && q && (q->ws_nplanes == 32) && (q->ws_vmode == w->ws_vmode))
+            beside = q->ws_vs.vs_base;
+        q = ws_partof(old, old->ws_part ^ 2);
+        if (dx && dy && q && (q->ws_nplanes == 32) && (q->ws_vmode == w->ws_vmode))
+            below = q->ws_vs.vs_base;
+    }
+    else
+        dy = (!ws_round && (ws_place(w) < ws_place(old))) ? -1 : 1;
+    if (jump || !gl_setting[AIS_FLY])
+        dx = dy = 0;
+    lay_nf(feature + MV_SLIDE, (LONG)w->ws_num, (LONG)dx, (LONG)dy, beside, below, MAKE_ULONG(w->ws_width, w->ws_height));
 }
 
 
-/* this one is shown now: that is the one on top, unless there was a click on what one saw of it */
+/* this one is shown now */
 void lay_rear(WSPACE *w)
 {
     drag(3L, w);
-}
-
-
-/* the depth gadget of w: the number of the workspace that is to be shown, or 0 (w has come to the front) */
-WORD lay_depth(WSPACE *w)
-{
-    return there() ? (WORD)lay_nf(feature + MV_DRAG, 6L, (LONG)w->ws_num) : 0;
-}
-
-
-/* the one behind all others */
-WORD lay_last(void)
-{
-    return there() ? (WORD)lay_nf(feature + MV_DRAG, 7L) : 0;
 }
 
 
@@ -395,7 +390,7 @@ void lay_nodrag(WSPACE *w)
 }
 
 
-/* 0, or 0x10000 | the number of the workspace that the click is for (see lay_small()); 0x20000: ws_behind() */
+/* 0, or 0x10000 | the number of the workspace that the click is for (see lay_small()) */
 LONG lay_behind(void)
 {
     return there() ? lay_nf(feature + MV_DRAG, 2L) : 0;
@@ -514,6 +509,11 @@ static TILE *spread_ws(TILE *t, TILE *end, WSPACE *w)
     t->size = MAKE_ULONG(w->ws_width, w->ws_height);
     t->planes = w->ws_nplanes;
     t->name = d;
+    if (ws_group(w))                /* one card of the deck for all of them, each at its place */
+    {
+        t->at = MAKE_ULONG(w->ws_set, w->ws_part);
+        t->extent = MAKE_ULONG(w->ws_last ? 1 : 0, 0);
+    }
 
     return t + 1;
 }

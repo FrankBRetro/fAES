@@ -38,13 +38,9 @@ void lay_through(const FDB *src, WORD x, WORD y, const GRECT *t, WORD solid);
 void lay_frame(WORD wh, const WORD *where);
 void lay_lift(const GRECT *t, const char *text, LONG len);
 void lay_born(WORD pid);       /* it is hidden with its program, or shown again */
-WORD lay_drag(WSPACE *w);       /* the screen goes with the mouse; 2: there has to be one behind it first: */
-BOOL lay_add(WSPACE *w);        /* w comes there, if it is not in use yet */
 void lay_nodrag(WSPACE *w);
 void lay_rear(WSPACE *w);
-void lay_slide(WSPACE *old, WSPACE *w, BOOL up);
-WORD lay_depth(WSPACE *w);
-WORD lay_last(void);
+void lay_slide(WSPACE *old, WSPACE *w, BOOL jump);
 LONG lay_robot(WORD what, LONG a, LONG b, LONG ms);     /* the mouse for scripts */
 LONG lay_caption(const char *text);             /* over all of the picture; 2: the user is tired of it */
 LONG lay_behind(void);
@@ -76,12 +72,8 @@ static __inline__ WORD lay_aim(WORD id) { return id; }
 #define lay_there()         FALSE
 #define lay_end(base)
 #define lay_move(wh, x, y, last)
-#define lay_drag(w)         0
-#define lay_add(w)          FALSE
 #define lay_nodrag(w)
 #define lay_rear(w)
-#define lay_depth(w)        0
-#define lay_last()          0
 #define lay_robot(what, a, b, ms)   (-1L)
 #define lay_caption(text)   (-1L)
 #define lay_behind()        0L

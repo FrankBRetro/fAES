@@ -955,6 +955,22 @@ static BOOL mac_mode(WORD mode)
 
 static LONG screen_alloc(WORD mode, LONG size)
 {
+#if CONF_WITH_LAYERS
+    /* SpriNTtoMac: memory beyond 2 GB is no good for a screen, as Setscreen() takes a "negative" address for
+     * none.  It only comes from there while a program is loaded, which has all that is below: a moment later
+     * there is enough */
+    WORD i;
+
+    for (i = 0; mac_mode(mode) && (i < 100); i++)
+    {
+        LONG a = (LONG)dos_alloc_anyram(size);
+
+        if (a >= 0)
+            return a;
+        dos_free((void *)a);
+        mint_nap();
+    }
+#endif
     return (LONG)(mac_mode(mode) ? dos_alloc_anyram(size) : dos_alloc_stram(size));
 }
 
@@ -1490,6 +1506,8 @@ void ws_deskcame(void)
 }
 
 
+BOOL ws_round;                  /* the next ws_show() goes on from the last one to the first */
+
 #if !CONF_WITH_LAYERS
 /*
  * The mouse goes there, too: who goes on pushing at the edge of the screen gets to the neighbour,
@@ -1721,7 +1739,7 @@ static void ws_slide(WSPACE *old, WSPACE *w)
     WORD from = old->ws_part, num = w->ws_part;
 
     if (!old->ws_set || (old->ws_set != w->ws_set))
-        slide_one(old, w, TRUE, ws_place(w) < ws_place(old));
+        slide_one(old, w, TRUE, !ws_round && (ws_place(w) < ws_place(old)));
     else if ((from ^ num) != 3)
         slide_one(old, w, (from ^ num) == 2, num < from);
     else if (!slide_across(old, w))
@@ -1740,15 +1758,14 @@ static void ws_slide(WSPACE *old, WSPACE *w)
 
 
 #if CONF_WITH_LAYERS
-BOOL ws_jump;                   /* the next ws_show() comes from a picture of it: it does not glide */
-static BOOL ws_sinks;           /* the one in front goes to the back: it goes down */
+BOOL ws_jump;                   /* the next ws_show() comes from a picture of it: nothing is to wait */
 #endif
 
 static WSPACE *want_ws;         /* the one to show, once the menu has been put away */
 
 BOOL ws_show(WSPACE *w)
 {
-    WSPACE *old = ws_front, *mine = ws, *q;
+    WSPACE *old = ws_front, *mine = ws;
     WORD i, x, y;
 
     if (!w || (w == old))
@@ -1784,25 +1801,22 @@ BOOL ws_show(WSPACE *w)
         if (old->ws_nhide == 0)
             vdi(HIDE_CUR, 0, 0);
     }
-    if (lay_there())                /* all of them lie one behind the other, those that are new behind the others */
-        for (q = &ws_first; q; q = q->ws_next)
-            lay_add(q);
-
     old->ws_leftx = x = xrat;
     old->ws_lefty = y = yrat;
 
 #if CONF_WITH_LAYERS
-    if (!ws_jump)
-        lay_slide(old, w, !ws_sinks);
-    ws_sinks = FALSE;
+    lay_slide(old, w, ws_jump);
     ws_jump = FALSE;
 #else
     ws_slide(old, w);
 #endif
+    ws_round = FALSE;
     lay_small(w, 1);                /* before the screen changes */
     ws_front = w;
     if (w->ws_set)
     {
+        WSPACE *q;
+
         for (q = &ws_first; q; q = q->ws_next)
             if (q->ws_set == w->ws_set)
                 q->ws_last = (q == w);
@@ -1942,6 +1956,7 @@ static WSPACE *after_front(void)
     WSPACE *w = ws_row(ws_front, TRUE);
     WORD i;
 
+    ws_round = !w;                      /* the first one comes after the last one: the picture goes on the same way */
     if (!w)
     {
         w = &ws_first;                  /* the one above all: number 1 is always there */
@@ -1957,27 +1972,9 @@ static WSPACE *after_front(void)
     return ws_grouped(w);
 }
 
-/* the gadget.  On SpriNTtoMac the screens lie one on top of the other, as on the Amiga, and it sends the
- * one in front to the back; or it brings the active one to the front.  Then there is nothing to show */
-static WSPACE *ws_depth(void)
-{
-#if CONF_WITH_LAYERS
-    WORD n;
-
-    if (lay_there())
-    {
-        n = lay_depth(ws_front);
-        ws_sinks = (n != 0);
-        return n ? ws_nth(n) : NULL;
-    }
-#endif
-    return after_front();
-}
-
-
 BOOL ws_next(void)
 {
-    return ws_show(ws_depth());
+    return ws_show(after_front());
 }
 
 
@@ -2009,25 +2006,6 @@ static void ws_go(WSPACE *w)
 }
 
 
-/*
- * SpriNTtoMac: there is nothing yet behind the last of the screens that lie one behind the
- * other.  The next one that can be shown there comes there; FALSE if they are all in use
- */
-static BOOL ws_behind(void)
-{
-    WSPACE *w = ws_front;
-
-    do                              /* (it has the last picture of an ST screen) */
-    {
-        w = w->ws_next ? w->ws_next : &ws_first;
-        if ((w != ws_front) && (mac_mode(w->ws_vmode) || w->ws_small) && lay_add(w))
-            return TRUE;
-    } while (w != ws_front);
-
-    return FALSE;
-}
-
-
 /* TRUE if the mouse is in the menu bar, where there is no title, and no menu is down */
 static BOOL ws_onbar(void)
 {
@@ -2051,6 +2029,47 @@ static void tile_chosen(WORD wh);
 #endif
 
 
+static BOOL long_press;         /* the button went down on the gadget or the bar, and is still down */
+static BOOL long_taken;         /* that was for the deck */
+
+#if CONF_WITH_LAYERS
+static LONG long_since;
+
+#define LONG_PRESS  70L         /* 200ths of a second */
+
+/* SpriNTtoMac: the screen manager sees how long it takes.  FALSE: there is no deck now */
+static BOOL long_begins(WSPACE *w)
+{
+    WORD msg[8];
+
+    if (!lay_there() || !ws_first.ws_next || (!mac_mode(w->ws_vmode) && !w->ws_small) || w->ws_vs.vs_tos
+     || (w->ws_small && !lay_small(w, 3)) || w->ws_ctlpd->p_qindex
+     || (w->ws_spb.sy_tas && (w->ws_spb.sy_owner != w->ws_ctlpd)))
+        return FALSE;
+    long_press = TRUE;
+    long_since = *(volatile LONG *)0x4baL;
+    bzero(msg, sizeof(msg));
+    msg[0] = MS_DECK;
+    aq_post(w->ws_ctlpd, msg);
+
+    return TRUE;
+}
+
+/* for the screen manager: TRUE if it was long, and then the button does nothing else */
+BOOL ws_long(void)
+{
+    while (long_press)
+    {
+        if (*(volatile LONG *)0x4baL - long_since >= LONG_PRESS)
+            return long_taken = TRUE;
+        ev_timer(20L);
+    }
+
+    return FALSE;
+}
+#endif
+
+
 /*
  * A mouse button, before anybody gets it: a click on the gadget in the corner
  * shows the next workspace.  While a dialog is open the menu's title does the
@@ -2062,15 +2081,15 @@ static void tile_chosen(WORD wh);
 BOOL ws_button(WORD new)
 {
     static BOOL ours;
-    static BOOL held;               /* it moves the screen, or shows the one behind */
+    static BOOL held;               /* nobody else gets this click */
     WSPACE *w = ws_front;
     GRECT t;
-    WORD n;
+
+    if (new == 0)
+        long_press = FALSE;
 
     /*
-     * SpriNTtoMac: the menu bar pulls the screen down, as on the Amiga.  The Mac
-     * does the rest until the button comes up.  A click on the one behind it
-     * brings that to the front.
+     * SpriNTtoMac: a click on a workspace that is seen in a window brings that to the front
      */
     if (held)
     {
@@ -2089,8 +2108,6 @@ BOOL ws_button(WORD new)
         if (where)
         {
             held = TRUE;            /* ('button' does not know of this one) */
-            if (where & 0x20000L)
-                ws_behind();
             ws_go(ws_nth((WORD)where));
             return TRUE;
         }
@@ -2107,8 +2124,8 @@ BOOL ws_button(WORD new)
                 t.g_w += t.g_x - w->ws_mtitle.g_x;
                 t.g_x = w->ws_mtitle.g_x;
             }
-            if (inside(xrat, yrat, &t) && ws_first.ws_next)
-                ws_go(ws_depth());
+            if (!long_taken && inside(xrat, yrat, &t) && ws_first.ws_next)
+                ws_go(after_front());
         }
         return TRUE;
     }
@@ -2134,6 +2151,7 @@ BOOL ws_button(WORD new)
     if ((new != 1) || button || !w->ws_mcycle.g_w)
         return FALSE;
     want_ws = NULL;
+    long_taken = FALSE;
     if (w->ws_msmall.g_w && inside(xrat, yrat, &w->ws_msmall))
     {
         lay_small(w, 2);
@@ -2142,18 +2160,11 @@ BOOL ws_button(WORD new)
     }
     ours = inside(xrat, yrat, &w->ws_mcycle)
         || (w->ws_ocnt && w->ws_mtitle.g_w && inside(xrat, yrat, &w->ws_mtitle));
-    if (!ours && ws_first.ws_next && !inside(xrat, yrat, &w->ws_mtitle) && ws_onbar())
-    {
-        if (w->ws_small)
-            return held = lay_small(w, 5);
-        if (!mac_mode(w->ws_vmode))
-            return FALSE;
-        n = lay_drag(w);
-        if ((n == 2) && ws_behind())
-            n = lay_drag(w);
-        held = (n == 1);
-        return held;
-    }
+#if CONF_WITH_LAYERS
+    /* held for a moment, here or on a free place of the bar: the deck */
+    if ((ours || (ws_first.ws_next && !inside(xrat, yrat, &w->ws_mtitle) && ws_onbar())) && long_begins(w) && !ours)
+        return held = TRUE;
+#endif
 
     return ours;
 }
@@ -2521,11 +2532,6 @@ BOOL ws_key(WORD key, WORD shift)
 
         if (now - arrow > 60)
         {
-#if CONF_WITH_LAYERS
-            if (lay_there())            /* down, right: this one to the back; up, left: the last one to the front */
-                w = ((scan == 0x74) || (scan == 0x4d) || (scan == 0x50)) ? ws_depth() : ws_nth(lay_last());
-            else
-#endif
             w = ws_neighbour(ws_front, ((scan == 0x73) || (scan == 0x4b)) ? -1 : ((scan == 0x74) || (scan == 0x4d)) ? 1 : 0,
                             (scan == 0x48) ? -1 : (scan == 0x50) ? 1 : 0);
             if (w)
@@ -3696,8 +3702,6 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
         ws_use(mine);
         return 1;
     case WSO_GROUP:
-        if (lay_there())                /* there they lie one on top of the other */
-            return 0;
         for (ret = 1; ret < MAX_WS; ret++)          /* a number that nobody has */
         {
             for (w = &ws_first; w && (w->ws_set != ret); w = w->ws_next)
@@ -5079,7 +5083,7 @@ static LONG run_command(const char *cmd)
             strlcpy(name, (*cmd == '-') ? "" : cmd, LEN_WALL);
             for (d = name + strlen(name); (d > name) && (d[-1] <= ' '); )
                 *--d = '\0';
-            ws_write(WSO_WALL, 0x100, name, NULL);
+            ws_write(WSO_WALL, 0x4000, name, NULL);
         }
         return RC_OK;
     }

@@ -216,6 +216,7 @@ extern WSPACE *ws_front;
 WORD ws_place(const WSPACE *w); /* the lowest number in its group */
 #if CONF_WITH_LAYERS
 extern BOOL ws_jump;
+extern BOOL ws_round;
 #endif
 WORD ws_most(void);             /* the highest number that there is */
 #else
@@ -348,6 +349,7 @@ BOOL ws_next(void);
 BOOL ws_leaving(void);
 void ws_menudone(void);
 BOOL ws_button(WORD new);
+BOOL ws_long(void);
 LONG ws_freemem(void);
 AESPD *ws_desktop(WSPACE *w);
 AESPD *ws_launcher(void);       /* or NULL */
@@ -359,6 +361,7 @@ AESPD *ws_launcher(void);       /* or NULL */
 BOOL ws_stage(WSPACE *w);           /* it stays to be seen below what is for all workspaces: WSO_STAGE */
 #define MS_PICTURE   0x5760     /* to a desktop and the launcher: word 5: this one has another picture: WSO_WALL */
 #define MS_TASKS     0x5761     /* to the screen manager: Alternate-Tab */
+#define MS_DECK      0x5769     /* the button is down on the gadget or the bar, see ws_long() */
 #define MS_TILES     0x5762     /* to the screen manager: word 3: this window was chosen from all, or NIL */
 #define MS_FOCUS     0x5763     /* to the screen manager: another program is active, see app_focus() */
 #define MS_WORKSPACE 0x5753     /* to a desktop: word 3: 0: open a workspace, 1: close its own */
