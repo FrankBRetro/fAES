@@ -931,20 +931,22 @@ BOOL ws_newcolours(void)
 }
 
 
-/* all of them if old is NULL, or has others */
+/* all of them if old is NULL, or has others.  With fewer planes than the hardware has several
+ * pens of the ROM are one of ours, and each of these needs its colour */
 static void set_palette(WSPACE *w, WSPACE *old)
 {
-    WORD i;
+    WORD i, n = w->ws_planes ? pl_pens(w) : w->ws_ncolors;
 
     if (!w->ws_palette)
         return;
-    if (old && (!old->ws_palette || (old->ws_vmode != w->ws_vmode)))
+    if (old && (!old->ws_palette || (old->ws_vmode != w->ws_vmode) || (old->ws_ncolors != w->ws_ncolors)))
         old = NULL;
-    for (i = 0; i < w->ws_ncolors; i++)
+    for (i = 0; i < n; i++)
     {
-        WORD *pal = w->ws_palette + 3 * i;
+        WORD pen = w->ws_planes ? pl_pen(w, i) : i;
+        WORD *pal = w->ws_palette + 3 * pen;
 
-        if (old && memcmp(pal, old->ws_palette + 3 * i, 3 * sizeof(WORD)) == 0)
+        if (old && memcmp(pal, old->ws_palette + 3 * pen, 3 * sizeof(WORD)) == 0)
             continue;
         intin[0] = i;
         memcpy(intin + 1, pal, 3 * sizeof(WORD));
@@ -2879,15 +2881,20 @@ static WORD open_one(WORD mode)
     init_3d();
     wm_colours(ws_first.ws_tcol, ws_first.ws_bcol);
     copy_rsc(e);
-    if (w->ws_ncolors == ws_first.ws_ncolors)
+    if (w->ws_ncolors <= ws_first.ws_ncolors)
     {
         /* the colours the user has chosen */
         BOOL sys = sys_known && ws_first.ws_mnppd && (ws_first.ws_mnppd != ws_desktop(&ws_first));
 
         memcpy(w->ws_palette, sys ? sys_palette : ws_first.ws_palette, 3L * sizeof(WORD) * w->ws_ncolors);
-        memcpy(w->ws_vs.vs_pal, sys ? sys_hw : ws_first.ws_vs.vs_pal, hw_size());
-        if (w->ws_planes)
-            pl_palette(w, TRUE);
+        if (w->ws_ncolors < ws_first.ws_ncolors)
+            w->ws_newpal = TRUE;        /* the registers have another order: from the VDI when it is shown */
+        else
+        {
+            memcpy(w->ws_vs.vs_pal, sys ? sys_hw : ws_first.ws_vs.vs_pal, hw_size());
+            if (w->ws_planes)
+                pl_palette(w, TRUE);
+        }
     }
     else
     {

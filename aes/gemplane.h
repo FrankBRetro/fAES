@@ -18,6 +18,8 @@ void pl_opening(WSPACE *w, WORD **pb, WORD *keep);
 void pl_opened(WSPACE *w, WORD **pb, const WORD *keep);
 void pl_closed(WORD handle);
 void pl_palette(WSPACE *w, BOOL same);
+WORD pl_pens(WSPACE *w);
+WORD pl_pen(WSPACE *w, WORD i);
 #endif
 
 #endif

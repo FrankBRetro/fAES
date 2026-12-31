@@ -212,18 +212,38 @@ void pl_palette(WSPACE *w, BOOL same)
 }
 
 
-/* vs_color() while it is shown: for all pens of the ROM that look the same */
-static void set_color(WSPACE *w, WORD **pb)
+/* how many pens the ROM has there */
+WORD pl_pens(WSPACE *w)
+{
+    return 1 << hwplanes(w);
+}
+
+
+/* which one of the workspace's pens looks like the ROM's pen i */
+WORD pl_pen(WSPACE *w, WORD i)
 {
     static const UBYTE map4[4] = { 0, 3, 1, 2 };        /* pen -> pixel */
     static const UBYTE map16[16] = { 0, 15, 1, 2, 4, 6, 3, 5, 7, 8, 9, 10, 12, 14, 11, 13 };
     const UBYTE *map = (hwplanes(w) == 4) ? map16 : map4;
+    WORD me, n = 1 << w->ws_planes;
+
+    for (me = 0; me < n - 1; me++)
+        if ((map[i] & (n - 1)) == pixel(me, n))
+            break;
+
+    return me;
+}
+
+
+/* vs_color() while it is shown: for all pens of the ROM that look the same */
+static void set_color(WSPACE *w, WORD **pb)
+{
     WORD *in = pb[1], me = in[0], i, n = 1 << w->ws_planes;
 
     if ((me < 0) || (me >= n))
         return;
     for (i = (1 << hwplanes(w)) - 1; i >= 0; i--)
-        if ((map[i] & (n - 1)) == pixel(me, n))
+        if (pl_pen(w, i) == me)
         {
             in[0] = i;
             rom(pb);
