@@ -53,6 +53,7 @@
 #include "desksupp.h"
 #include "deskins.h"
 #include "deskinf.h"
+#include "deskclip.h"
 #include "deskwall.h"
 #include "deskdir.h"
 #include "deskrsrc.h"
@@ -654,6 +655,9 @@ static void men_update(void)
             pn_count(pw, &nsel, &napp);
     }
     nwin = win_count();     /* number of open windows */
+#if CONF_WITH_WALLPAPER
+    clip_enable(tree, (G.g_cwin == DESKWH) ? 0 : nsel, nwin > 0);
+#endif
 
     /* disable "Delete" iff either trash or printer is selected */
     if (ntrash)
@@ -1023,6 +1027,10 @@ static WORD do_filemenu(WORD item)
     pw = win_ontop();
 
     curr = win_isel(G.g_screen, G.g_croot, 0);
+#if CONF_WITH_WALLPAPER
+    if (clip_item(item, pw))
+        return FALSE;
+#endif
     switch(item)
     {
     case OPENITEM:
@@ -1571,6 +1579,14 @@ static WORD lookup_ascii_shortcut(WORD ascii, WORD *itemptr)
             return FILEMENU;
         }
     }
+#if CONF_WITH_WALLPAPER
+    n = clip_shortcut(tree, ascii);
+    if (n >= 0)
+    {
+        *itemptr = n;
+        return FILEMENU;
+    }
+#endif
 
     return -1;
 }
@@ -2711,6 +2727,9 @@ void install_shortcuts(void)
             *p = ' ';
         }
     }
+#if CONF_WITH_WALLPAPER
+    clip_shortcuts(tree);
+#endif
 }
 
 
@@ -2727,6 +2746,11 @@ static WORD desk_xlate_fix(void)
 
     /* translate strings in objects */
     xlate_obj_array(desk_rs_obj, RS_NOBS);
+
+#if CONF_WITH_WALLPAPER
+    /* SpriNTtoMac: a menu with cut, copy and paste, in an array of its own */
+    desk_rs_trees[ADMENU] = clip_menu(desk_rs_trees[ADMENU]);
+#endif
 
     /* copies menu item strings to RAM */
     if (copy_menu_items() < 0)
@@ -2755,6 +2779,11 @@ static WORD desk_xlate_fix(void)
     {
         rsrc_obfix(desk_rs_obj, i);
     }
+#if CONF_WITH_WALLPAPER
+    if (clip_first)
+        for (i = 0; i < clip_first + CLIP_ITEMS; i++)
+            rsrc_obfix(desk_rs_trees[ADMENU], i);
+#endif
 
 #if CONF_WITH_3D_OBJECTS
     adjust_3d_positions();

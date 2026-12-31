@@ -744,14 +744,33 @@ static const struct
     { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_FULLER, TG_ICON, TG_DEPTH, TG_NONE }, TE_CNTR },    /* GEM */
     { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_FULLER, TG_ICON, TG_NONE, TG_NONE }, TE_CNTR },     /* BeOS, Haiku */
     { { TG_DEPTH, TG_NONE, TG_NONE }, { TG_CLOSER, TG_FULLER, TG_ICON, TG_NONE }, TE_LEFT },    /* Windows 95 */
-    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_DEPTH, TG_FULLER, TG_ICON, TG_NONE }, TE_LEFT },    /* Amiga 1.3 */
-    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_DEPTH, TG_FULLER, TG_ICON, TG_NONE }, TE_LEFT },    /* Amiga 3 */
+    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_DEPTH, TG_FULLER, TG_NONE, TG_NONE }, TE_LEFT },    /* Amiga 1.3 */
+    { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_DEPTH, TG_FULLER, TG_NONE, TG_NONE }, TE_LEFT },    /* Amiga 3 */
     { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_ICON, TG_FULLER, TG_DEPTH, TG_NONE }, TE_CNTR },    /* Classic Mac */
     { { TG_CLOSER, TG_NONE, TG_NONE }, { TG_ICON, TG_FULLER, TG_DEPTH, TG_NONE }, TE_CNTR },    /* Platinum */
     { { TG_CLOSER, TG_ICON, TG_FULLER }, { TG_DEPTH, TG_NONE, TG_NONE, TG_NONE }, TE_CNTR },    /* Aqua */
     { { TG_ICON, TG_NONE, TG_NONE }, { TG_CLOSER, TG_FULLER, TG_DEPTH, TG_NONE }, TE_CNTR },    /* NeXTSTEP */
     { { TG_DEPTH, TG_CLOSER, TG_NONE }, { TG_FULLER, TG_ICON, TG_NONE, TG_NONE }, TE_CNTR }     /* RISC OS */
 };
+
+
+/*
+ * How wide the place of a gadget in the title bar is.  On the Amiga they were wider than high,
+ * but for the closer of 3; 1.3 had two for the depth: to the back, and to the front.  The Mac
+ * has the same numbers: theme_wide() of host/theme.c
+ */
+static WORD title_wide(WORD theme, WORD tg)
+{
+    WORD cell;
+
+    if ((theme != TH_AMIGA1) && (theme != TH_AMIGA3))
+        return adj_wbox;
+    cell = mul_div(adj_hbox, (theme == TH_AMIGA1) ? 24 : 22, 20);
+    if (theme == TH_AMIGA1)
+        return (tg == TG_CLOSER) ? cell + 4 : (tg == TG_DEPTH) ? 2 * cell + 5 : cell;
+
+    return (tg == TG_CLOSER) ? cell * 3 / 4 : cell;
+}
 
 
 /* the theme of a window: what its program wants, else what the user has chosen */
@@ -783,6 +802,13 @@ static WORD theme_bar(WORD theme)
 }
 
 
+/* a size box without any bars: it is at the right then, but on the Amiga 3 below */
+static BOOL sizer_low(WORD theme, UWORD kind)
+{
+    return (theme == TH_AMIGA3) && (kind & SIZER) && !(kind & (VGADGETS | HGADGETS));
+}
+
+
 /*
  * Many have a frame around the work area and the bars: how wide it is at the left, the top, the
  * right and the bottom.  Only BeOS has it below the title, too; on the Amiga the bars are in it
@@ -795,9 +821,11 @@ static WORD theme_edge(WORD theme, UWORD kind, GRECT *pt)
     r_set(pt, n, (theme == TH_HAIKU) ? n : 0, n, n);
     if ((theme == TH_AMIGA1) || (theme == TH_AMIGA3))
     {
-        if ((kind & VGADGETS) || ((kind & SIZER) && !(kind & HGADGETS)))
+        BOOL low = sizer_low(theme, kind);
+
+        if ((kind & VGADGETS) || ((kind & SIZER) && !(kind & HGADGETS) && !low))
             pt->g_w = 0;
-        if (kind & HGADGETS)
+        if ((kind & HGADGETS) || low)
             pt->g_h = 0;
     }
 
@@ -824,6 +852,59 @@ BOOL wm_hasedge(WORD wh)
 }
 
 
+/* has it one gadget to the back and another one to the front, side by side? */
+BOOL wm_twodepths(WORD wh)
+{
+    return theme_of(wh) == TH_AMIGA1;
+}
+
+
+/*
+ * The gadget that is pressed at the moment, for a theme: 1 closer, 2 fuller, 3 iconifier, 4 depth,
+ * 5 the second one of these, 6 to 9 the arrows up, down, left and right.  gadget 0: none
+ */
+static WORD press_wh, press_what;
+
+WORD wm_pressed(WORD wh)
+{
+    return (wh == press_wh) ? press_what : 0;
+}
+
+
+void wm_press(WORD wh, WORD gadget)
+{
+    static const UBYTE known[10] = { 0, W_CLOSER, W_FULLER, W_SMALLER, W_BOTTOMER, 0, W_UPARROW, W_DNARROW, W_LFARROW, W_RTARROW };
+    WORD i, what = 0, where[5];
+
+    if (!gl_layers)
+        return;
+    for (i = 1; gadget && (i < 10); i++)
+        if (known[i] == gadget)
+            what = i;
+    if ((what == 4) && wm_twodepths(wh))
+    {
+        wm_gadgets(wh, where);
+        if (W_ACTIVE[W_BOTTOMER].ob_x >= where[4] + where[0])
+            what = 5;
+    }
+    if ((wm_pressed(wh) != what) && theme_of(wh))
+    {
+        press_wh = wh;
+        press_what = what;
+        lay_sync();
+    }
+}
+
+
+/* one without a gadget to iconify it: with Control that is the one for the depth */
+BOOL wm_noicon(WORD wh)
+{
+    WORD theme = theme_of(wh);
+
+    return (theme == TH_AMIGA1) || (theme == TH_AMIGA3);
+}
+
+
 BOOL wm_haspairs(WORD wh)
 {
     return theme_arrows(theme_of(wh)) == ARROWS_PAIRS;
@@ -842,7 +923,7 @@ static BOOL is_tab(WORD wh)
 static WORD has_gadgets(WORD wh, WORD width)
 {
     WINDOW *pw = &gl_win[wh];
-    WORD n = 0;
+    WORD n = 0, k;
 
     if (pw->w_kind & CLOSER)
     {
@@ -862,7 +943,13 @@ static WORD has_gadgets(WORD wh, WORD width)
      */
     if (gl_mint && gl_setting[AIS_GADGETS] && (pw->w_kind & (NAME | MOVER)) && !(pw->w_flags & VF_ICON)
      && ((width >= 7 * adj_wbox) || is_tab(wh)))
-        n |= (1 << TG_ICON) | ((theme_of(wh) != TH_HAIKU) ? (1 << TG_DEPTH) : 0);   /* BeOS had none */
+    {
+        k = theme_of(wh);
+        if (k != TH_HAIKU)              /* BeOS had none */
+            n |= 1 << TG_DEPTH;
+        if ((k != TH_AMIGA1) && (k != TH_AMIGA3))       /* there: Control and the depth */
+            n |= 1 << TG_ICON;
+    }
 
     return n;
 }
@@ -883,7 +970,7 @@ WORD wm_tab(WORD wh)
     n = has_gadgets(wh, cur.g_w);
     for (i = 0; i < 4; i++)
         if (n & (1 << i))
-            w += adj_wbox;
+            w += title_wide(theme_of(wh), i);
 
     return min(w, cur.g_w);
 }
@@ -897,7 +984,7 @@ WORD wm_gadgets(WORD wh, WORD *where)
 {
     WORD i, k, n = theme_of(wh), width = wm_tab(wh), has = has_gadgets(wh, width), x;
 
-    where[0] = adj_wbox;
+    where[0] = title_wide(n, TG_FULLER);
     for (i = 0; i < 4; i++)
         where[1 + i] = -1;
     for (i = 0, x = 0; i < 3; i++)
@@ -906,7 +993,7 @@ WORD wm_gadgets(WORD wh, WORD *where)
         if ((k != TG_NONE) && (has & (1 << k)))
         {
             where[1 + k] = x;
-            x += adj_wbox;
+            x += title_wide(n, k);
         }
     }
     for (i = 0, x = width; i < 4; i++)
@@ -914,7 +1001,7 @@ WORD wm_gadgets(WORD wh, WORD *where)
         k = looks[n].right[i];
         if ((k != TG_NONE) && (has & (1 << k)))
         {
-            x -= adj_wbox;
+            x -= title_wide(n, k);
             where[1 + k] = x;
         }
     }
@@ -1044,20 +1131,22 @@ void w_bldactive(WORD w_handle)
             if (where[1 + i] < 0)
                 continue;
             w_setcolor(pw, object[i], istop);
-            w_adjust(W_TITLE, object[i], where[1 + i] + ADJ3DSTD, t.g_y + ADJ3DSTD, gl_wbox, gl_hbox);
-            tempw -= adj_wbox;
+            tempw -= title_wide(look, i);
+            w_adjust(W_TITLE, object[i], where[1 + i] + ADJ3DSTD, t.g_y + ADJ3DSTD,
+                     gl_wbox + title_wide(look, i) - adj_wbox, gl_hbox);
             /* the name begins after those on the left */
             if (where[1 + i] == t.g_x)
-                t.g_x += adj_wbox;
+                t.g_x += title_wide(look, i);
         }
         for (i = 0; i < 4; i++)         /* (they are not in this order) */
             if ((where[1 + i] >= 0) && (where[1 + i] == t.g_x) && (t.g_x < W_ACTIVE[W_TITLE].ob_width / 2))
-                t.g_x += adj_wbox;
+                t.g_x += title_wide(look, i);
         gl_aname.te_just = looks[look].just;
         if (gl_aname.te_just == TE_LEFT)
         {
-            t.g_x += gl_wchar / 2;      /* not right at the edge, or at a gadget */
-            tempw -= gl_wchar / 2;
+            i = (look == TH_AMIGA3) ? gl_wchar : gl_wchar / 2;  /* not right at the edge, or at a gadget */
+            t.g_x += i;
+            tempw -= i;
         }
 #else
         if (kind & CLOSER)
@@ -1161,7 +1250,14 @@ void w_bldactive(WORD w_handle)
     }
     /* if we have a SIZER but no bars, we draw a vertical bar */
     if ((!havevbar && !havehbar) && (kind & SIZER))
+    {
+#if CONF_WITH_WORKSPACES
+        if (sizer_low(theme_of(w_handle), kind))
+            havehbar = TRUE;
+        else
+#endif
         havevbar = TRUE;
+    }
 
     /* do work area */
     t.g_x = t.g_y = 1;      /* allow a 1-pixel border */
@@ -3853,7 +3949,14 @@ static void calc(WORD theme, WORD wtype, UWORD kind, WORD x, WORD y, WORD w, WOR
         havevbar &= ~SIZER;
         havehbar &= ~SIZER;
         if (!havevbar && !havehbar)
+        {
+# if CONF_WITH_WORKSPACES
+            if (sizer_low(theme, kind))
+                havehbar |= SIZER;
+            else
+# endif
             havevbar |= SIZER;
+        }
     }
 
     if (havevbar)

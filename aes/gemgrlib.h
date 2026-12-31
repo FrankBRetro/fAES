@@ -26,6 +26,7 @@ void gr_movebox(WORD w, WORD h, WORD srcx, WORD srcy, WORD dstx, WORD dsty);
 BOOL gr_animates(void);
 void gr_growbox(GRECT *po, GRECT *pt);
 void gr_shrinkbox(GRECT *po, GRECT *pt);
+BOOL gr_stilldn(BOOL out, WORD x, WORD y, WORD w, WORD h);
 WORD gr_watchbox(OBJECT *tree, WORD obj, WORD instate, WORD outstate);
 BOOL gr_slidewhere(OBJECT *tree, WORD parent, WORD obj, GRECT *c, GRECT *t);
 WORD gr_slidevalue(GRECT *c, GRECT *t, BOOL xy_adjust, WORD isvert);

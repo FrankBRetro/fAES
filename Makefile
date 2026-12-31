@@ -837,7 +837,7 @@ EMUDESK_PRG = EMUDESK.PRG
 endif
 TOCLEAN += EMUDESK.PRG $(DESKPRG_DIR)/*.o $(DESKPRG_DIR)/langs_desk.c emudesk.map
 
-DESKPRG_DESK_SRC = deskstart.S $(filter-out deskstart.S,$(desk_src)) deskext.c deskwall.c desksvg.c deskcicn.c deskdrop.c
+DESKPRG_DESK_SRC = deskstart.S $(filter-out deskstart.S,$(desk_src)) deskext.c deskwall.c desksvg.c deskclip.c deskcicn.c deskdrop.c
 DESKPRG_UTIL_SRC = doprintf.c gemdos.c intmath.c langs.c memmove.S memset.S \
                    miscasm.S miscutil.c nls.c optimize.c optimopt.S \
                    rectfunc.c string.c stringasm.S

@@ -141,7 +141,7 @@ void lay_sync(void)
         p[14] = (wh == gl_wtop) ? gl_win[wh].w_tab[1] : 0;
         p[15] = p[14] ? gl_win[wh].w_tab[2] : 0;
         p[16] = wm_gadgets(wh, &p[17]) | ((wh == gl_wtop) ? 0x100 : 0)
-              | ((gl_win[wh].w_tab[0] & 4) ? 0x200 : 0) | ((gl_win[wh].w_tab[0] & 16) ? 0x400 : 0);
+              | ((gl_win[wh].w_tab[0] & 4) ? 0x200 : 0) | ((gl_win[wh].w_tab[0] & 16) ? 0x400 : 0) | (wm_pressed(wh) << 11);
         p += ENTRY - 2;
     }
     for (i = 0; i < gl_ndlg; i++)

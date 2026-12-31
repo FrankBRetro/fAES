@@ -81,6 +81,10 @@ void wm_allagain(void);
 #endif
 BOOL wm_hasedge(WORD wh);
 BOOL wm_haspairs(WORD wh);
+BOOL wm_twodepths(WORD wh);
+BOOL wm_noicon(WORD wh);
+void wm_press(WORD wh, WORD gadget);
+WORD wm_pressed(WORD wh);
 #if CONF_WITH_WORKSPACES
 void wm_arrive(WORD wh, const WINDOW *was, const GRECT *pt);
 void wm_resized(WORD which);        /* NIL: all: they have another theme */

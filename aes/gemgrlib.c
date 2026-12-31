@@ -46,7 +46,7 @@
  *  the mouse is down.  Block until the mouse moves into or out of the
  *  specified rectangle.
  */
-static BOOL gr_stilldn(BOOL out, WORD x, WORD y, WORD w, WORD h)
+BOOL gr_stilldn(BOOL out, WORD x, WORD y, WORD w, WORD h)
 {
     WORD    rets[6];
     MOBLK   tmpmoblk;

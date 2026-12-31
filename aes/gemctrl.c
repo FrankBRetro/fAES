@@ -386,6 +386,37 @@ static BOOL drag_told(WORD wh, WORD message, GRECT *limits, WORD wmin, WORD hmin
 }
 #endif
 
+/* a gadget of a window is pressed, or not any more: it is drawn there, and a theme is told */
+static void show_gadget(WORD wh, WORD gadget, WORD state)
+{
+    WORD aim = lay_aim(wh);
+
+    ob_change(gl_awind, gadget, state, TRUE);
+    lay_aim(aim);
+#if CONF_WITH_WORKSPACES
+    wm_press(wh, (state & SELECTED) ? gadget : 0);
+#endif
+}
+
+
+/* as gr_watchbox() */
+static BOOL watch_gadget(WORD wh, WORD gadget, WORD selected, WORD normal)
+{
+    BOOL out = FALSE;
+    GRECT t;
+
+    gsx_sclip(&gl_rscreen);
+    ob_actxywh(gl_awind, gadget, &t);
+    do
+    {
+        show_gadget(wh, gadget, out ? normal : selected);
+        out = !out;
+    } while (gr_stilldn(out, t.g_x, t.g_y, t.g_w, t.g_h));
+
+    return out;
+}
+
+
 static void hctl_window(WORD w_handle, WORD mx, WORD my)
 {
     GRECT   t, f;
@@ -397,6 +428,7 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
     WORD    cpt, message;
     WORD    gadget, normal, selected;
     BOOL    told = FALSE;       /* the program knows it already */
+    BOOL    alone = FALSE;
 #if CONF_WITH_3D_OBJECTS
     BOOL    opaque = FALSE;
 #endif
@@ -426,6 +458,25 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
             ct_wait();
         return;
     }
+
+#if CONF_WITH_WORKSPACES
+    /* the Amiga's gadget to the back does that with any window */
+    if (gl_mint && (w_handle != gl_wtop) && wm_twodepths(w_handle))
+    {
+        w_bldactive(w_handle);
+        if (ob_find(gl_awind, W_BOX, MAX_DEPTH, mx, my) == W_BOTTOMER)
+        {
+            ob_actxywh(gl_awind, W_BOTTOMER, &f);
+            if (mx < f.g_x + f.g_w / 2)
+            {
+                wm_depth(w_handle);
+                while (button & 0x0001)
+                    ct_wait();
+                return;
+            }
+        }
+    }
+#endif
 
     if (w_handle != gl_wtop)
     {
@@ -487,7 +538,7 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
         FALLTHROUGH;
 #endif
     case W_FULLER:
-        if (gr_watchbox(gl_awind, gadget, selected, normal))
+        if (watch_gadget(w_handle, gadget, selected, normal))
         {
             message = (cpt == W_CLOSER) ? WM_CLOSED : WM_FULLED;
 #if !CONF_WITH_3D_OBJECTS
@@ -497,15 +548,38 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
         break;
     case W_BOTTOMER:
     case W_SMALLER:
-        if (!gr_watchbox(gl_awind, gadget, selected, normal))
+#if CONF_WITH_WORKSPACES
+        if ((cpt == W_BOTTOMER) && wm_twodepths(w_handle))
+        {
+            OBJECT *ob = &gl_awind[W_BOTTOMER];
+
+            /* only the one that was meant */
+            opaque = mx >= f.g_x + f.g_w / 2;
+            if (opaque)
+                ob->ob_x += ob->ob_width / 2 + 1;
+            ob->ob_width = ob->ob_width / 2 - 2;
+            ob_actxywh(gl_awind, gadget, &f);
+            gsx_sclip(&f);
+        }
+#endif
+        if (!watch_gadget(w_handle, gadget, selected, normal))
             break;
-        ob_change(gl_awind, gadget, normal, TRUE);
+        show_gadget(w_handle, gadget, normal);
+#if CONF_WITH_WORKSPACES
+        if ((cpt == W_BOTTOMER) && (kstate & K_CTRL) && wm_noicon(w_handle))
+        {
+            cpt = W_SMALLER;
+            alone = TRUE;               /* Control is for all of them elsewhere */
+        }
+        if ((cpt == W_BOTTOMER) && opaque)
+            return;                     /* it is in front already */
+#endif
         if (cpt == W_BOTTOMER)
             wm_depth(w_handle);
         else if (kind & SMALLER)        /* the program does it itself */
         {
             wm_iconplace(&t);
-            ct_msgup((kstate & K_CTRL) ? WM_ALLICONIFY : WM_ICONIFY, pwin->w_owner,
+            ct_msgup(((kstate & K_CTRL) && !alone) ? WM_ALLICONIFY : WM_ICONIFY, pwin->w_owner,
                      w_handle, t.g_x, t.g_y, t.g_w, t.g_h);
         }
         else
@@ -530,7 +604,7 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
                 opaque = TRUE;          /* it would be drawn where it was */
             else
 #endif
-            ob_change(gl_awind, gadget, selected, TRUE);
+            show_gadget(w_handle, gadget, selected);
             /* prevent the mover gadget from being moved completely offscreen */
             r_set(&f, 0, gl_hbox, gl_rscreen.g_w+w-gl_wbox-6-2*ADJ3DSTD, MAX_COORDINATE);
 #else
@@ -576,7 +650,7 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
             if (told)
                 opaque = TRUE;
             else
-                ob_change(gl_awind, gadget, selected, TRUE);
+                show_gadget(w_handle, gadget, selected);
 #endif
             w_getsize(WS_WORK, w_handle, &t);
             t.g_x -= x;
@@ -643,12 +717,12 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
 #endif
 #if CONF_WITH_3D_OBJECTS
         if ((gadget != W_HSLIDE) && (gadget != W_VSLIDE))
-            ob_change(gl_awind, gadget, selected, TRUE);
+            show_gadget(w_handle, gadget, selected);
 #endif
         handle_arrow_msg(w_handle, cpt);
 #if CONF_WITH_3D_OBJECTS
         if ((gadget != W_HSLIDE) && (gadget != W_VSLIDE))
-            ob_change(gl_awind, gadget, normal, TRUE);
+            show_gadget(w_handle, gadget, normal);
 #endif
         return;
         break;
@@ -677,7 +751,7 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
         }
 #endif
 #if CONF_WITH_3D_OBJECTS
-        ob_change(gl_awind, gadget, selected, TRUE);
+        show_gadget(w_handle, gadget, selected);
 #endif
         message = (cpt == W_HELEV) ? WM_HSLID : WM_VSLID;
         /*
@@ -693,7 +767,7 @@ static void hctl_window(WORD w_handle, WORD mx, WORD my)
 #else
     if (!opaque)
 #endif
-        ob_change(gl_awind, gadget, normal, TRUE);
+        show_gadget(w_handle, gadget, normal);
 
     ct_msgup(message, pwin->w_owner, w_handle, x, y, w, h);
 }
