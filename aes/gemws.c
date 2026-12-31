@@ -1739,6 +1739,10 @@ static void ws_slide(WSPACE *old, WSPACE *w)
 #endif
 
 
+#if CONF_WITH_LAYERS
+BOOL ws_jump;                   /* the next ws_show() comes from a picture of it: it does not glide */
+#endif
+
 BOOL ws_show(WSPACE *w)
 {
     WSPACE *old = ws_front, *mine = ws;
@@ -1782,7 +1786,10 @@ BOOL ws_show(WSPACE *w)
 
 #if CONF_WITH_LAYERS
     if (old->ws_set && (old->ws_set == w->ws_set))
-        lay_slide(old, w, ws_partof(old, old->ws_part ^ 1), ws_partof(old, old->ws_part ^ 2));
+        lay_slide(old, w, ws_partof(old, old->ws_part ^ 1), ws_partof(old, old->ws_part ^ 2), 0);
+    else if (!ws_jump)              /* up or down on the map, as on an STE */
+        lay_slide(old, w, NULL, NULL, (ws_place(w) < ws_place(old)) ? -1 : 1);
+    ws_jump = FALSE;
 #else
     ws_slide(old, w);
 #endif
@@ -3618,7 +3625,9 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
 
             if (!pcmd || !ws->ws_layers || !lay_spread(TRUE, NULL, (const GRECT *)pcmd, &to, &p, &ret) || !to)
                 return 0;
+            ws_jump = TRUE;
             ws_show(to);
+            ws_jump = FALSE;
             return to->ws_num;
         }
     case WSO_WALL:                      /* also for one that is not open yet */

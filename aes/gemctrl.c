@@ -949,10 +949,19 @@ void ws_chosen(WSPICK *pick)
                 ws_show(ws_nth(ws->ws_small));
             if (!lay_spread(pick->op == WSM_ALLWS, (pick->op == WSM_ITSWIN) ? pick->app : NULL, NULL, &w, &p, &window))
                 ws_show(back);
-            else if (p)
-                go_there(p, window);
             else
-                ws_show(w);
+            {
+#if CONF_WITH_LAYERS
+                ws_jump = TRUE;     /* one has just seen it: there is no way to go */
+#endif
+                if (p)
+                    go_there(p, window);
+                else
+                    ws_show(w);
+#if CONF_WITH_LAYERS
+                ws_jump = FALSE;
+#endif
+            }
         }
         break;
     case WSM_SMALL:

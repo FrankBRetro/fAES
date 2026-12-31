@@ -42,7 +42,7 @@ WORD lay_drag(WSPACE *w);       /* the screen goes with the mouse; 2: there has 
 BOOL lay_add(WSPACE *w);        /* w comes there, if it is not in use yet */
 void lay_nodrag(WSPACE *w);
 void lay_rear(WSPACE *w);
-void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below);
+void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below, WORD down);
 LONG lay_robot(WORD what, LONG a, LONG b, LONG ms);     /* the mouse for scripts */
 LONG lay_caption(const char *text);             /* over all of the picture; 2: the user is tired of it */
 LONG lay_behind(void);

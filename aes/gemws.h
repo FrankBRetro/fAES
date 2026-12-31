@@ -214,6 +214,9 @@ struct wspace
 extern WSPACE *ws;
 extern WSPACE *ws_front;
 WORD ws_place(const WSPACE *w); /* the lowest number in its group */
+#if CONF_WITH_LAYERS
+extern BOOL ws_jump;
+#endif
 WORD ws_most(void);             /* the highest number that there is */
 #else
 extern WSPACE ws_only;          /* no pointer to follow: as fast as before */

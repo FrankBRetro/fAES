@@ -336,8 +336,9 @@ BOOL lay_add(WSPACE *w)
 }
 
 
-/* from old to w, two screens of a block: the picture glides that way.  Across it passes over the others, too */
-void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below)
+/* from old to w: the picture glides that way.  down 0: two screens of a block (across it passes over the
+ * others, too); 1, -1: another workspace, below or above it */
+void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below, WORD down)
 {
     WORD to = w->ws_part, from = old->ws_part;
 
@@ -347,7 +348,7 @@ void lay_slide(WSPACE *old, WSPACE *w, WSPACE *beside, WSPACE *below)
     lay_nf(feature + MV_SLIDE, old->ws_vs.vs_base,
            (beside && (beside->ws_vmode == w->ws_vmode)) ? beside->ws_vs.vs_base : 0L,
            (below && (below->ws_vmode == w->ws_vmode)) ? below->ws_vs.vs_base : 0L,
-           (LONG)((to & 1) - (from & 1)), (LONG)((to >> 1) - (from >> 1)), MAKE_ULONG(w->ws_width, w->ws_height));
+           down ? 0L : (LONG)((to & 1) - (from & 1)), down ? (LONG)down : (LONG)((to >> 1) - (from >> 1)), MAKE_ULONG(w->ws_width, w->ws_height));
 }
 
 
