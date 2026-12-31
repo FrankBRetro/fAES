@@ -71,6 +71,7 @@ static __inline__ WORD lay_aim(WORD id) { return id; }
 #define lay_glasses(wh, list, count)    FALSE
 #define lay_room()          FALSE
 #define lay_can()           FALSE
+#define lay_there()         FALSE
 #define lay_end(base)
 #define lay_move(wh, x, y, last)
 #define lay_drag(w)         0

@@ -561,14 +561,14 @@ static WORD ws_programs(WSPACE *w)
 WORD ws_info(WORD *count, WORD *mine, WORD *front, WORD *unused)
 {
     WSPACE *w;
-    WORD n;
+    WORD n, many = 0;
 
-    *count = 0;
     for (w = &ws_first; w; w = w->ws_next)
-        (*count)++;
+        many++;
+    *count = many;                  /* (who does not want to know passes the same place for all) */
     *mine = ws->ws_num;
     *front = ws_front->ws_num;
-    for (n = 1; (n <= *count) && ws_nth(n); n++)
+    for (n = 1; (n <= many) && ws_nth(n); n++)
         ;
     *unused = (can_do && (n <= MAX_WS)) ? n : 0;
 
@@ -3421,7 +3421,7 @@ WORD ws_write(WORD op, WORD n, const char *pcmd, const char *ptail)
             w->ws_full = !rlr->p_small;
             rlr->p_small = FALSE;
             w->ws_small = (ws->ws_small && !mac_mode(ws->ws_vmode)) ? ws->ws_small : ws->ws_num;
-            if (!lay_can() || (w->ws_width >= ws_nth(w->ws_small)->ws_width) || !lay_small(w, 0))
+            if (!lay_there() || (w->ws_width >= ws_nth(w->ws_small)->ws_width) || !lay_small(w, 0))
                 w->ws_small = 0;
             else if (pcmd && *pcmd)     /* its program is the title */
             {
