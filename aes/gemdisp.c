@@ -184,6 +184,15 @@ void forker(void)
 }
 
 
+#if CONF_WITH_WORKSPACES
+/*
+ * What was typed at a program that does not fetch its keys.  They wait here and not in the BIOS, as
+ * those for the workspaces behind them would then never be seen, and one could not get away from it
+ */
+#define KEYS_KEPT 32
+static WORD kept[KEYS_KEPT], kept_first, kept_count;
+#endif
+
 void chkkbd(void)
 {
     WORD achar, kstat;
@@ -197,15 +206,26 @@ void chkkbd(void)
     kstat = gsx_kstate();
     achar = 0;
 
+#if CONF_WITH_WORKSPACES
+    if (ws_wantskeys(ws_front))
+        achar = gsx_char();     /* returns 0 if no key available */
+    if (achar && ws_key(achar, kstat))
+        achar = kept_count = 0; /* it was to show another workspace; what waits is not for that one */
+    if (achar && (kept_count < KEYS_KEPT))
+        kept[(kept_first + kept_count++) % KEYS_KEPT] = achar;
+    achar = 0;
+
+    /* only pass one on if there's room in the buffer */
+    if (kept_count && (ws_front->ws_mowner->p_cda->c_q.c_cnt < KBD_SIZE))
+    {
+        achar = kept[kept_first];
+        kept_first = (kept_first + 1) % KEYS_KEPT;
+        kept_count--;
+    }
+#else
     /* only get a key if there's room in the buffer */
     if (ws_front->ws_mowner->p_cda->c_q.c_cnt < KBD_SIZE)
-#if CONF_WITH_WORKSPACES
-        if (ws_wantskeys(ws_front))
-#endif
         achar = gsx_char();     /* returns 0 if no key available */
-#if CONF_WITH_WORKSPACES
-    if (achar && ws_key(achar, kstat))
-        achar = 0;              /* it was to show another workspace */
 #endif
 
     if (achar || (kstat != kstate))
