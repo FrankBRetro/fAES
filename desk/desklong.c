@@ -384,7 +384,11 @@ static WORD dta_scan(DIRSCAN *ds, char *spec, WORD attr)
 
     dos_sdta(&ds->dta);
     ret = spec ? dos_sfirst(spec, attr) : dos_snext();
-    while(!ret && (ds->dta.d_fname[0] == '.'))  /* . and .. */
+    /*
+     * not . and .., and not the entries in which Windows and the Mac keep
+     * long names: Atari's GEMDOS takes those for files
+     */
+    while(!ret && ((ds->dta.d_fname[0] == '.') || ((ds->dta.d_attrib & 0x3f) == 0x0f)))
         ret = dos_snext();
     dos_sdta(save);
     ds->name = ds->dta.d_fname;

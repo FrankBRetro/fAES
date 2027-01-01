@@ -311,6 +311,9 @@ WORD pn_active(PNODE *pn, BOOL include_folders)
 #endif
         if (ds->name[0] == '.')     /* hidden, on a drive with long names */
             continue;
+        /* GEMDOS gives us hidden files too if they have the archive bit: what a Mac leaves on a disk has both */
+        if ((ds->dta.d_attrib & FA_HIDDEN) && !(pn->p_attr & FA_HIDDEN))
+            continue;
 
         /* the name, with the label after it if it is long */
         len = strlen(ds->name);
