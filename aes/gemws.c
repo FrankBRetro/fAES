@@ -1560,9 +1560,11 @@ BOOL ws_mouse(const signed char *packet)
 
     /*
      * The TOS makes movements of the mouse out of the arrow keys with Alternate, 8 dots at a time.  With
-     * Control, too, they are for the map.  While the key is held it is only one step
+     * Control, too, they are for the map.  While the key is held it is only one step.
+     * Not Kbshift(): in an interrupt the BIOS may be called only with savptr moved.  It overwrites the
+     * registers of a call that it has interrupted, which then comes back with our stack: bombs.
      */
-    if (ws_first.ws_next && gl_setting[AIS_HOTKEYS] && !ws_front->ws_vs.vs_tos && ((Kbshift(-1) & 0x0c) == 0x0c)
+    if (ws_first.ws_next && gl_setting[AIS_HOTKEYS] && !ws_front->ws_vs.vs_tos && ((gsx_kstate() & 0x0c) == 0x0c)
      && ((!dx && FAR(dy, 8)) || (!dy && FAR(dx, 8))))
     {
         LONG now = *(volatile LONG *)0x4baL;        /* _hz_200 */
