@@ -1157,19 +1157,13 @@ static void hw_copy(ULONG *from, ULONG *to)
  * is the active program there.  Some programs set others as long as theirs is the top window
  * (the themes of a terminal), so they are noted when another program takes over from it.
  */
-static WORD *sys_palette;           /* VDI values */
-static ULONG *sys_hw;               /* and the registers */
+static WORD sys_palette[3 * 256];   /* VDI values.  Not allocated: this runs in the name of any program, and */
+static ULONG sys_hw[256];           /* what that allocates goes with it.  And the registers */
 static BOOL sys_known;
 
 void ws_syscolours(void)
 {
     if ((ws != &ws_first) || (ws != ws_front) || (gl_nplanes > 8))
-        return;
-    if (!sys_palette)
-        sys_palette = dos_alloc_anyram(3L * sizeof(WORD) << gl_nplanes);
-    if (!sys_hw)
-        sys_hw = dos_alloc_anyram(hw_size());
-    if (!sys_palette || !sys_hw)
         return;
     if (sys_known && !memcmp(sys_hw, HW_PALETTE, hw_size()))
         return;
@@ -3365,7 +3359,7 @@ static char launch_group[16];
 
 static WORD ws_document(WORD n, char *path, char *app)
 {
-    static DOCUMENT *docs;              /* none as long as nobody uses it */
+    static DOCUMENT docs[DOCUMENTS];    /* not allocated: that would go with the first program that names one */
     DOCUMENT one;
     AESPD *p;
     WORD i, msg[8];
@@ -3374,7 +3368,7 @@ static WORD ws_document(WORD n, char *path, char *app)
         return 0;
     if (n > 0)
     {
-        if (!docs || !docs[n-1].path[0])
+        if (!docs[n-1].path[0])
             return 0;
         strcpy(path, docs[n-1].path);
         if (app)
@@ -3384,13 +3378,6 @@ static WORD ws_document(WORD n, char *path, char *app)
 
     if ((path[0] == '\0') || (path[1] != ':') || (strlen(path) >= LEN_DOC))
         return 0;
-    if (!docs)
-    {
-        docs = dos_alloc_anyram(DOCUMENTS * (LONG)sizeof(DOCUMENT));
-        if (!docs)
-            return 0;
-        bzero(docs, DOCUMENTS * (LONG)sizeof(DOCUMENT));
-    }
     bzero(&one, sizeof(one));
     strcpy(one.path, path);
     if (app && *app)
@@ -4258,6 +4245,13 @@ static LONG do_menu(WORD argc, char arg[MAX_ARG][LEN_ARG])
 
     if (fm_waits(gl_mnppd))
         return RC_WARN;
+    if (tree == ws->ws_bar)                 /* ours, for a program without one: it only has Quit */
+    {
+        if (!(gl_mnppd->p_flags & AP_APTERM))
+            return RC_WARN;
+        aq_term(gl_mnppd, AP_TERM);
+        return RC_OK;
+    }
 
     wm_update(BEG_UPDATE);
     do_chg(tree, btitle, SELECTED, TRUE, TRUE, TRUE);
@@ -4848,6 +4842,47 @@ static LONG do_expose(WORD argc, char arg[MAX_ARG][LEN_ARG])
 }
 
 
+/*
+ * COLOURS: the registers of the screen, in hexadecimal, as many as the workspace that is
+ * shown has colours.  A script can see whether they are the same again when it comes back
+ */
+static ULONG script_reg[16];
+
+static LONG read_regs(void)
+{
+    WORD i;
+
+    for (i = 0; i < 16; i++)
+        script_reg[i] = HAS_VIDEL ? HW_PALETTE[i] & 0xfcfc00fcUL
+                      : ((volatile UWORD *)HW_PALETTE)[i] & ((gl_ste || HAS_TT_SHIFTER) ? 0x0fff : 0x0777);    /* an ST has no fourth bit: it reads as anything */
+
+    return 0;
+}
+
+
+static LONG do_colours(void)
+{
+    WORD i, n = ws_front->ws_vdi.ws_ncolors;
+    char buf[12];
+
+    if (lay_robot(0, 0L, 0L, 0L) >= 0)
+        return RC_WARN;                     /* a Mac has others */
+    Supexec((LONG)read_regs);
+    if ((ws_front->ws_vmode == 2) && !HAS_VIDEL && !HAS_TT_SHIFTER)   /* high resolution: one bit says which way round, nothing else counts */
+    {
+        script_reg[0] &= 1;
+        n = 1;
+    }
+    for (i = 0; (i < n) && (i < 16); i++)
+    {
+        sprintf(buf, "%lx ", script_reg[i]);
+        put(buf);
+    }
+
+    return RC_OK;
+}
+
+
 /* SETTING name [value]: returns the value that it had */
 static LONG do_setting(WORD argc, char arg[MAX_ARG][LEN_ARG])
 {
@@ -5018,6 +5053,8 @@ static LONG run_command(const char *cmd)
     }
     if (is(arg[0], "MOUSE") || is(arg[0], "BUTTON") || is(arg[0], "TAP") || is(arg[0], "HOLD"))
         return do_robot(argc, arg);
+    if (is(arg[0], "COLOURS"))              /* those that the screen really has now, up to 16 of them */
+        return do_colours();
     if (is(arg[0], "DOCK"))        /* as "Programs..." in the menu at the right */
     {
         WSPICK pick;
