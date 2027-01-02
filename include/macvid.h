@@ -42,6 +42,7 @@
 #define MV_SHAPE        28          /* a list of shapes: src, extra: its length; returns 0 if it was not done */
 #define MV_TYPED        50          /* number: returns that character of what the Mac types, or 0 */
 #define MV_LETTER       102         /* a letter of the system font, finer; returns 0 if it was not done */
+#define MV_LINES        121         /* a polyline: aux, extra: its points; x1 to y2: the clipping, if sx; returns 0x10000 | line mask, or 0 if it was not done */
 #define MV_KEYUP        45          /* scan code: returns 1 if that key is not down any more */
 
 typedef struct {

@@ -1203,6 +1203,34 @@ void polyline(Vwk * vwk, Point * point, int count, WORD color)
     int i;
     Line line;
 
+#if CONF_WITH_MACVID
+    if (MAC_DRAWS)
+    {
+        MACOP op;
+        LONG done;
+
+        mac_screen(&op);
+        op.mode = vwk->wrt_mode;
+        op.sx = vwk->clip;
+        op.x1 = vwk->xmn_clip;
+        op.y1 = vwk->ymn_clip;
+        op.x2 = vwk->xmx_clip;
+        op.y2 = vwk->ymx_clip;
+        op.fg = mac_pixel(CUR_WORK->ext, color);
+        op.bg = mac_pixel(CUR_WORK->ext, 0);
+        op.mask = LN_MASK;
+        op.extra = count;
+        op.aux = point;
+        done = macvid_op(MV_LINES, &op);
+        if (done)                       /* an older SpriNTtoMac does not know it */
+        {
+            LN_MASK = done;
+            LSTLIN = TRUE;
+            return;
+        }
+    }
+#endif
+
     for (i = count-1, LSTLIN = FALSE; i > 0; i--) {
         if (i == 1)
             LSTLIN = TRUE;
