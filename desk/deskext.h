@@ -19,6 +19,29 @@
 # define CONF_DESK_STANDALONE 0
 #endif
 
+/*
+ * The desktop can also be a native program of SpriNTtoMac (its native/desk): then a pointer has 64 bits, and a word its
+ * low byte first.  What the machine reads, or has written, goes through these.  For an Atari they are nothing at all.
+ */
+#ifdef __SPRINT64__
+#include "desk64.h"
+typedef int LONG32;
+typedef unsigned int ULONG32;
+#define BE16(x)         ((UWORD)__builtin_bswap16((UWORD)(x)))
+#define BE32(x)         ((ULONG32)__builtin_bswap32((ULONG32)(x)))
+#define POINTER(hi, lo) d64_at((ULONG32)MAKE_ULONG(hi, lo))
+#define ADDRESS(p)      ((LONG)d64_address(p))
+#define TURN(p, n)      acc_turn(p, (n) / 2)        /* so many bytes of words, there and back */
+#else
+typedef LONG LONG32;
+typedef ULONG ULONG32;
+#define BE16(x)         (x)
+#define BE32(x)         (x)
+#define POINTER(hi, lo) ((void *)MAKE_ULONG(hi, lo))
+#define ADDRESS(p)      ((LONG)(p))
+#define TURN(p, n)      do { } while (0)
+#endif
+
 #if CONF_DESK_STANDALONE
 
 /* maximum points per gsx_pline() call (same limit as the AES: ptsin[20]) */

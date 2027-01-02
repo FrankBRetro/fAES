@@ -95,8 +95,13 @@ GRECT   gl_rfull;           /* the screen except the menu bar */
 WORD    contrl[12];
 WORD    intin[128];
 WORD    ptsin[20];
+#ifdef __SPRINT64__
+static WORD intout[280];    /* the library of native programs takes all that there is */
+static WORD ptsout[32];
+#else
 static WORD intout[64];
 static WORD ptsout[16];
+#endif
 
 static void *vdipb[5] = { contrl, intin, ptsin, intout, ptsout };
 
@@ -123,6 +128,10 @@ static ULONG cacr_enable;   /* CACR value to use when enabling caches */
 #endif
 
 
+#ifdef __SPRINT64__
+static FDB *vdi_from, *vdi_to;          /* of a raster call: contrl[] has no room for them */
+#endif
+
 /*
  * call the VDI: trap #2 with d0 = 0x73, d1 -> parameter block
  */
@@ -134,6 +143,9 @@ static void vdi(WORD opcode, WORD nptsin, WORD nintin)
     contrl[5] = 0;
     contrl[6] = gl_handle;
 
+#ifdef __SPRINT64__
+    d64_vdi(vdipb, vdi_from, vdi_to);
+#else
     __asm__ volatile
     (
         "move.l  %0,d1\n\t"
@@ -143,6 +155,7 @@ static void vdi(WORD opcode, WORD nptsin, WORD nintin)
     : "g"(vdipb)
     : "d0", "d1", "d2", "a0", "a1", "a2", "memory", "cc"
     );
+#endif
 }
 
 
@@ -158,12 +171,19 @@ static void vdi1(WORD opcode, WORD value)
 
 static void vdi_mfdb(WORD opcode, WORD nptsin, WORD nintin, FDB *src, FDB *dst)
 {
+#ifdef __SPRINT64__
+    vdi_from = src;
+    vdi_to = dst;
+    vdi(opcode, nptsin, nintin);
+    vdi_from = vdi_to = NULL;
+#else
     /* the MFDB pointers go in contrl[7..8] and contrl[9..10], high word first */
     contrl[7] = (WORD)((ULONG)src >> 16);
     contrl[8] = (WORD)(ULONG)src;
     contrl[9] = (WORD)((ULONG)dst >> 16);
     contrl[10] = (WORD)(ULONG)dst;
     vdi(opcode, nptsin, nintin);
+#endif
 }
 
 
@@ -672,6 +692,9 @@ struct nf_cookie {
 
 static LONG nf_mac_id(void)
 {
+#ifdef __SPRINT64__
+    return nf_id("SPRINTTOMAC");
+#else
     ULONG value;
     struct nf_cookie *nf;
 
@@ -682,6 +705,7 @@ static LONG nf_mac_id(void)
         return 0;
 
     return nf->nf_id("SPRINTTOMAC");
+#endif
 }
 
 /* 0: another system, 1: SpriNT, 2: SpriNTtoMac */
@@ -697,6 +721,9 @@ WORD which_system(void)
 
 static LONG nf_shutdown_id(void)
 {
+#ifdef __SPRINT64__
+    return nf_id("NF_SHUTDOWN");
+#else
     ULONG value;
     struct nf_cookie *nf;
 
@@ -707,6 +734,7 @@ static LONG nf_shutdown_id(void)
         return 0;
 
     return nf->nf_id("NF_SHUTDOWN");
+#endif
 }
 
 BOOL can_shutdown(void)
@@ -723,7 +751,11 @@ BOOL can_shutdown(void)
  */
 WORD cache_exists(void)
 {
+#ifdef __SPRINT64__
+    return FALSE;                   /* that is the host's business */
+#else
     return (cpu_cookie >= 20);
+#endif
 }
 
 static ULONG default_cacr(void)
@@ -741,6 +773,9 @@ LONG desk_get_cacr(void)
 {
     ULONG cacr;
 
+#ifdef __SPRINT64__
+    return 0;
+#else
     __asm__ volatile
     (
         ".dc.l   0x4e7a0002\n\t"    /* movec cacr,d0 */
@@ -752,6 +787,7 @@ LONG desk_get_cacr(void)
 
     /* if the caches are on, reuse the value the OS chose; else a safe default */
     return cacr ? cacr : default_cacr();
+#endif
 }
 
 void set_cache(WORD enable)
@@ -762,6 +798,7 @@ void set_cache(WORD enable)
     if (!cache_exists())
         return;
 
+#ifndef __SPRINT64__
     __asm__ volatile
     (
         "move.l  %0,d0\n\t"
@@ -777,6 +814,7 @@ void set_cache(WORD enable)
     : "g"(cacr), "g"(is040)
     : "d0", "cc", "memory"
     );
+#endif
 }
 #endif
 

@@ -607,7 +607,9 @@ void app_tran(WORD bi_num)
 
     lb = desk_rs_bitblk[bi_num];
 
+#ifndef __SPRINT64__                     /* there they are copied each time, and have one plane */
     gsx_trans(lb.bi_pdata, lb.bi_wb, lb.bi_hl);
+#endif
 }
 
 
@@ -670,6 +672,16 @@ static WORD setup_iconblks(const ICONBLK *ibstart, WORD count)
         memcpy(p, ibstart[i].ib_pmask, num_bytes);
     for (i = 0, p = datastart; i < count; i++, p += num_bytes)
         memcpy(p, ibstart[i].ib_pdata, num_bytes);
+
+#ifdef __SPRINT64__
+    /* the words of our own ones: the machine has the high byte first.  Those of a file are right */
+    for (i = 0; i < count; i++)
+        if (!ADDRESS(ibstart[i].ib_pmask))
+        {
+            TURN(maskstart + i * num_bytes, num_bytes);
+            TURN(datastart + i * num_bytes, num_bytes);
+        }
+#endif
 
     /*
      * Fix up the ICONBLKs
@@ -880,10 +892,10 @@ static void launcher_icon(const ICONBLK *ib, CICNDATA *to)
         for (x = 0; x < CICN_SIZE; x++)
         {
             bit = 0x8000 >> (x & 15);
-            if (!(mask[x / 16] & bit))
+            if (!(BE16(mask[x / 16]) & bit))
                 dot = 0;
             else
-                dot = (data[x / 16] & bit) ? 1 : 2 + y / 4;
+                dot = (BE16(data[x / 16]) & bit) ? 1 : 2 + y / 4;
             if (x & 1)
                 *d++ |= dot;
             else
@@ -901,7 +913,7 @@ static void setup_colour_icons(void)
     LONG size;
     WORD i, k, x, y, p, dot, words = CICN_SIZE / 16;
     UWORD value[16], dark[16], *data, *sel, *mask, bit;
-    ULONG value32[16], dark32[16];
+    ULONG32 value32[16], dark32[16];
     const UBYTE *c;
     CICON *old = G.g_cicons;        /* the same again in other colours: in the same place */
 
@@ -978,6 +990,15 @@ static void setup_colour_icons(void)
             }
         }
 
+#ifdef __SPRINT64__
+        for (k = 0; (gl_nplanes > 8) && (k < 16); k++)      /* as the machine reads them */
+        {
+            value[k] = BE16(value[k]);
+            dark[k] = BE16(dark[k]);
+            value32[k] = BE32(value32[k]);
+            dark32[k] = BE32(dark32[k]);
+        }
+#endif
         data = (UWORD *)ci->col_data;
         sel = (UWORD *)ci->sel_data;
         mask = (UWORD *)ci->col_mask;
@@ -991,12 +1012,12 @@ static void setup_colour_icons(void)
                 dot = (x & 1) ? (*c++ & 0x0f) : (*c >> 4);
                 bit = 0x8000 >> (x & 15);
                 if (dot)
-                    mask[y * words + x / 16] |= bit;
+                    mask[y * words + x / 16] |= BE16(bit);
                 if (gl_nplanes == 32)
                 {
-                    *(ULONG *)data = value32[dot];
+                    *(ULONG32 *)data = value32[dot];
                     data += 2;
-                    *(ULONG *)sel = dark32[dot];
+                    *(ULONG32 *)sel = dark32[dot];
                     sel += 2;
                 }
                 else if (gl_nplanes == 16)
@@ -1009,9 +1030,9 @@ static void setup_colour_icons(void)
                     for (p = 0; p < gl_nplanes; p++)
                     {
                         if (value[dot] & (1 << p))
-                            data[p] |= bit;
+                            data[p] |= BE16(bit);
                         if (dark[dot] & (1 << p))
-                            sel[p] |= bit;
+                            sel[p] |= BE16(bit);
                     }
                     if ((x & 15) == 15)
                     {
@@ -1084,7 +1105,21 @@ static WORD setup_mono_icons(void)
     ICONBLK *ibptr, *ib;
     WORD i, n, rc, w, h;
 
+#ifdef __SPRINT64__
+    static RSHDR head;
+
+    hdr = POINTER(global[7], global[8]);
+    if (!hdr)
+        return -1;
+    memcpy(&head, hdr, sizeof(head));
+    TURN(&head, sizeof(head));
+    ibptr = d64_icons(hdr, min(head.rsh_nib,MAX_ICONS));
+    hdr = &head;
+    if (!ibptr)
+        return -1;
+#else
     hdr = (RSHDR *)(AP_1RESV);
+#endif
     if (hdr->rsh_nib < NUM_GEM_IBLKS)   /* must have at least the minimum set */
     {
         KDEBUG(("too few user desktop mono icons (%d)\n",hdr->rsh_nib));
@@ -1096,7 +1131,9 @@ static WORD setup_mono_icons(void)
     /* get pointer to start of ICONBLKs in the resource
      * and validate their size
      */
+#ifndef __SPRINT64__
     ibptr = (ICONBLK *)((char *)hdr + hdr->rsh_iconblk);
+#endif
     w = icon_rs_iconblk[0].ib_wicon;    /* width/height from builtin */
     h = icon_rs_iconblk[0].ib_hicon;
 
@@ -1491,6 +1528,12 @@ void app_shortcut(const void *what, WORD x, WORD y)
 {
     const SHORTCUT *s = what;
     ANODE *pa;
+#ifdef __SPRINT64__
+    SHORTCUT copy = *s;
+
+    TURN(&copy, 6);
+    s = &copy;
+#endif
 
     pa = app_alloc();
     if (!pa)
@@ -2396,6 +2439,9 @@ static void set_background(void)
 #endif
 #if CONF_DESK_STANDALONE
     G.g_deskspec = G.g_screen[DROOT].ob_spec;
+#ifdef __SPRINT64__
+    G.g_screen[DROOT].ob_type = G_BOX;  /* not the picture any more: the tree is copied for the AES at once */
+#endif
     wall_background();
 #endif
 }
@@ -2665,6 +2711,20 @@ static BOOL inst_one(ANODE *pa)
 }
 
 
+#ifdef __SPRINT64__
+/* its words: as another program has them, or back */
+static void inst_turn(INSTBLOCK *b, WORD n)
+{
+    WORD i;
+
+    TURN(&b->from, 6);
+    for (i = 0; i < n; i++)
+        TURN(&b->app[i].i_remove, 10);
+}
+#else
+#define inst_turn(b, n)
+#endif
+
 BOOL app_share(WORD to, const INSTALLED *one)
 {
     INSTBLOCK *b;
@@ -2678,7 +2738,7 @@ BOOL app_share(WORD to, const INSTALLED *one)
     b = dos_alloc_anyram(sizeof(INSTBLOCK) + n * (LONG)sizeof(INSTALLED));
     if (!b)
         return FALSE;
-    b->magic = INST_MAGIC;
+    b->magic = BE32(INST_MAGIC);
     b->from = gl_apid;
     b->all = !one;
     b->count = 0;
@@ -2689,11 +2749,12 @@ BOOL app_share(WORD to, const INSTALLED *one)
             if (inst_one(pa))
                 app_describe(&b->app[b->count++], pa, pa->a_pdata);
 
+    inst_turn(b, b->count);
     bzero(msg, sizeof(msg));
     msg[0] = MS_INSTALLED;
     msg[1] = gl_apid;
-    msg[3] = HIWORD((LONG)b);
-    msg[4] = LOWORD((LONG)b);
+    msg[3] = HIWORD(ADDRESS(b));
+    msg[4] = LOWORD(ADDRESS(b));
     if (appl_write(to, sizeof(msg), msg))
         return TRUE;
     dos_free(b);
@@ -2728,8 +2789,24 @@ BOOL app_shared(const INSTBLOCK *b)
     ANODE *pa, *next, *q;
     WORD n;
 
-    if (b->magic != INST_MAGIC)
+    if (b->magic != BE32(INST_MAGIC))
         return FALSE;
+#ifdef __SPRINT64__
+    {
+        static INSTBLOCK *own;              /* not in the memory of the other one */
+        WORD k = BE16(b->count);
+        LONG size = sizeof(INSTBLOCK) + k * (LONG)sizeof(INSTALLED);
+
+        if (own)
+            dos_free(own);
+        own = dos_alloc_anyram(size);
+        if (!own)
+            return FALSE;
+        memcpy(own, b, size - sizeof(INSTALLED));
+        inst_turn(own, k);
+        b = own;
+    }
+#endif
 
     if (b->all)                         /* those that EMUDESK.INF still has */
     {

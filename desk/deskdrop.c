@@ -33,6 +33,16 @@
 #define DD_WAIT     80                  /* times 50 ms: 4 seconds for an answer */
 
 /* TRUE: so many bytes are there to be read */
+#ifdef __SPRINT64__
+#define FINSTAT(h)          d64_dos(0x105, "w", (int)(h))
+#define PIPESIGNAL(what)    (-1L)       /* a write says it */
+#define WIRE                PACKED
+#else
+#define FINSTAT(h)          trap1(0x105, h)
+#define PIPESIGNAL(what)    trap1(0x112, 13, what)
+#define WIRE
+#endif
+
 static BOOL dd_wait(WORD h, LONG n)
 {
     WORD i;
@@ -40,7 +50,7 @@ static BOOL dd_wait(WORD h, LONG n)
 
     for (i = 0; i < DD_WAIT; i++)
     {
-        have = trap1(0x105, h);         /* Finstat */
+        have = FINSTAT(h);
         if (have >= n)
             return TRUE;
         if (have < 0)
@@ -149,7 +159,7 @@ BOOL desk_drop(WORD wh, WORD src)
 {
     static char pair[2] = { 'A', 'A' };
     char name[24], like[32], *text;
-    struct { WORD len; char kind[4]; LONG size; char name[8]; } head;
+    struct { WORD len; char kind[4]; LONG32 size; char name[8]; } WIRE head;
     WORD msg[8], who, junk, i, h = -1;
     LONG n, old;
     BOOL ok = FALSE;
@@ -174,7 +184,7 @@ BOOL desk_drop(WORD wh, WORD src)
     }
     if (h >= 0)
     {
-        old = trap1(0x112, 13, 1L);     /* Psignal(SIGPIPE, SIG_IGN): the other one may hang up */
+        old = PIPESIGNAL(1L);           /* Psignal(SIGPIPE, SIG_IGN): the other one may hang up */
         bzero(msg, sizeof(msg));
         msg[0] = AP_DRAGDROP;
         msg[1] = gl_apid;
@@ -186,16 +196,16 @@ BOOL desk_drop(WORD wh, WORD src)
          && dd_wait(h, 32) && (Fread(h, 32L, like) == 32))
         {
             bzero(&head, sizeof(head));
-            head.len = sizeof(head) - 2;
+            head.len = BE16(sizeof(head) - 2);
             memcpy(head.kind, "ARGS", 4);
-            head.size = n;
+            head.size = BE32(n);
             strcpy(head.name, "Files");         /* and an empty file name after it */
             if ((Fwrite(h, sizeof(head), &head) == sizeof(head)) && dd_yes(h))
                 ok = (Fwrite(h, n, text) == n);
         }
         Fclose(h);
         if (old >= 0)
-            trap1(0x112, 13, old);
+            PIPESIGNAL(old);
     }
     dos_free(text);
 

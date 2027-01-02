@@ -120,6 +120,8 @@ WORD app_icontype(WORD index, CICON **pcolour);     /* G_CICON or G_ICON for g_i
 #define SP_PLAIN    0x40        /* not its SpIDE version: WSO_BEST */
 #define SP_COARSE   0x08        /* in EMUDESK.INF: AF_COARSE */
 
+#include "deskext.h"
+
 typedef struct _applstr ANODE;
 struct _applstr
 {
@@ -166,7 +168,7 @@ typedef struct
 
 typedef struct
 {
-    LONG magic;
+    LONG32 magic;
     WORD from;                  /* the desktop that waits for it */
     WORD all;                   /* TRUE: there are no others */
     WORD count;

@@ -72,6 +72,10 @@ static LONG             addr_out[AO_SIZE];
 
 static __inline__ WORD gem(const GEMBLK *gb)
 {
+#ifdef __SPRINT64__
+    d64_aes((void *)gb);
+    return 0;
+#else
     register WORD retval __asm__("d0");
     register WORD opcode __asm__("d0") = 200; /* AES */
     register const GEMBLK *gbreg __asm__("d1") = gb;
@@ -85,6 +89,7 @@ static __inline__ WORD gem(const GEMBLK *gb)
     );
 
     return retval;
+#endif
 }
 
 static void gem_if0(UWORD ctrlcode)
@@ -790,6 +795,15 @@ WORD wind_set(WORD w_handle, WORD w_field, ...) /* WORD w2, WORD w3, WORD w4, WO
 
     WM_HANDLE = w_handle;
     WM_WFIELD = w_field;
+#ifdef __SPRINT64__
+    if ((w_field == WF_NAME) || (w_field == WF_INFO))
+    {
+        addr_in[0] = (LONG)va_arg(ap, void *);
+        va_end(ap);
+        WM_IX = WM_IY = WM_IW = WM_IH = 0;
+        return gem_if(AES_CTRL_CODE(WIND_SET, 6, 1, 1));
+    }
+#endif
     WM_IX = va_arg(ap, int);
     WM_IY = va_arg(ap, int);
     WM_IW = va_arg(ap, int);

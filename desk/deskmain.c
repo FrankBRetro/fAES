@@ -804,7 +804,7 @@ typedef struct
     struct
     {
         WORD wb, h;
-        LONG at;
+        LONG32 at;
     } size[3];
 } ABOUT_HEADER;
 
@@ -828,15 +828,15 @@ static char *about_picture(BITBLK *bit)
     head = (ABOUT_HEADER *)mem;
     i = (gl_height >= 400) ? 2 : (gl_width >= 480) ? 1 : 0;
     if ((dos_load_file(name, size, mem) != size) || memcmp(head->magic, "TYN1", 4)
-     || (head->size[i].wb & 1) || (head->size[i].at & 1)
-     || (head->size[i].at + (LONG)head->size[i].wb * head->size[i].h > size))
+     || (BE16(head->size[i].wb) & 1) || (BE32(head->size[i].at) & 1)
+     || (BE32(head->size[i].at) + (LONG)BE16(head->size[i].wb) * BE16(head->size[i].h) > size))
     {
         dos_free(mem);
         return NULL;
     }
-    bit->bi_pdata = mem + head->size[i].at;
-    bit->bi_wb = head->size[i].wb;
-    bit->bi_hl = head->size[i].h;
+    bit->bi_pdata = mem + BE32(head->size[i].at);
+    bit->bi_wb = BE16(head->size[i].wb);
+    bit->bi_hl = BE16(head->size[i].h);
     bit->bi_x = bit->bi_y = 0;
     bit->bi_color = BLACK;
 
@@ -1527,7 +1527,11 @@ static BOOL check_alt_letter_key(WORD thechar)
     if (LOBYTE(thechar))        /* not an alt key */
         return FALSE;
 
+#ifdef __SPRINT64__
+    keytab = d64_keys();
+#else
     keytab = (KEYTAB *)Keytbl(-1, -1, -1);
+#endif
     drive = keytab->shift[HIBYTE(thechar)];
 
     /*
@@ -1731,15 +1735,19 @@ static void ask_installed(void)
 #define RES_SIZE        6000
 
 typedef struct {
-    LONG magic;
+    LONG32 magic;
     WORD version;
     WORD flags;
     WORD client;
     WORD pad;
-    LONG rc;
+    LONG32 rc;
+#ifdef __SPRINT64__
+    ULONG32 result;
+#else
     char *result;
-    LONG reslen;
-    LONG cmdlen;
+#endif
+    LONG32 reslen;
+    LONG32 cmdlen;
     char cmd[2];
 } RXSMSG;
 
@@ -1754,11 +1762,14 @@ static void port_msg(WORD to, WORD type, const void *ptr, const char *name)
     msg[1] = gl_apid;
     if (ptr)
     {
-        msg[3] = HIWORD((LONG)ptr);
-        msg[4] = LOWORD((LONG)ptr);
+        msg[3] = HIWORD(ADDRESS(ptr));
+        msg[4] = LOWORD(ADDRESS(ptr));
     }
     else
+    {
         strcpy((char *)&msg[3], name);
+        TURN(&msg[3], 10);
+    }
     appl_write(to, sizeof(msg), msg);
 }
 
@@ -1989,7 +2000,7 @@ static void port_message(WORD *pmsg)
         app_share(msg[1], NULL);
         break;
     case MS_INSTALLED:
-        if (app_shared((INSTBLOCK *)MAKE_ULONG(msg[3], msg[4])))
+        if (app_shared((INSTBLOCK *)POINTER(msg[3], msg[4])))
         {
             win_bdall();                /* f_pa and f_isap of the FNODEs */
             win_shwall();
@@ -2001,13 +2012,13 @@ static void port_message(WORD *pmsg)
         appl_write(i, sizeof(msg), msg);
         break;
     case MS_SHORTCUT:                   /* the launcher puts something on the desktop */
-        app_shortcut((const void *)MAKE_ULONG(msg[3], msg[4]), msg[5], msg[6]);
+        app_shortcut((const void *)POINTER(msg[3], msg[4]), msg[5], msg[6]);
         break;
     case MS_DOCK:
         app_blddesk();
         break;
     case MS_INSTDONE:
-        dos_free((void *)MAKE_ULONG(msg[3], msg[4]));
+        dos_free(POINTER(msg[3], msg[4]));
         break;
     case RXS_HELLO:
         port_open();
@@ -2018,7 +2029,7 @@ static void port_message(WORD *pmsg)
     case RXS_FREE:
         for (i = 0; i < 4; i++)
         {
-            if (results[i] == (char *)MAKE_ULONG(msg[3], msg[4]))
+            if (results[i] == (char *)POINTER(msg[3], msg[4]))
             {
                 dos_free(results[i]);
                 results[i] = NULL;
@@ -2026,25 +2037,29 @@ static void port_message(WORD *pmsg)
         }
         break;
     case RXS_COMMAND:
-        m = (RXSMSG *)MAKE_ULONG(msg[3], msg[4]);
-        if (m->magic != RXS_MAGIC)
+        m = (RXSMSG *)POINTER(msg[3], msg[4]);
+        if (m->magic != BE32(RXS_MAGIC))
             break;
-        m->result = NULL;
+        m->result = 0;
         m->reslen = 0;
         buf = dos_alloc_anyram(RES_SIZE);
         if (!buf)
-            m->rc = RC_FATAL;
+            m->rc = BE32(RC_FATAL);
         else
         {
             buf[0] = '\0';
-            m->rc = port_command(m->cmd, buf, buf + RES_SIZE);
+            m->rc = BE32(port_command(m->cmd, buf, buf + RES_SIZE));
             i = strlen(buf);
             if (i && (buf[i-1] == '\n'))
                 buf[--i] = '\0';
-            if ((m->rc == 0) && (m->flags & RXS_WANTRES))
+            if ((m->rc == 0) && (BE16(m->flags) & RXS_WANTRES))
             {
+#ifdef __SPRINT64__
+                m->result = BE32(ADDRESS(buf));
+#else
                 m->result = buf;
-                m->reslen = i;
+#endif
+                m->reslen = BE32(i);
                 if (results[next])      /* its script has gone */
                     dos_free(results[next]);
                 results[next] = buf;
@@ -2053,7 +2068,7 @@ static void port_message(WORD *pmsg)
             else
                 dos_free(buf);
         }
-        port_msg(m->client, RXS_REPLY, m, NULL);
+        port_msg(BE16(m->client), RXS_REPLY, m, NULL);
         break;
     }
 }
@@ -2941,7 +2956,11 @@ BOOL deskmain(void)
     app_blddesk();
 
     /* Take over the desktop */
+#ifdef __SPRINT64__
+    d64_background(TRUE);
+#else
     wind_set(DESKWH, WF_NEWDESK, G.g_screen, 1, 0);
+#endif
 
     /* establish desktop's state from info found in app_start,
      * open windows
@@ -3090,7 +3109,11 @@ BOOL deskmain(void)
     menu_bar(NULL, 0);
 
     /* give up the desktop */
+#ifdef __SPRINT64__
+    d64_background(FALSE);
+#else
     wind_set(DESKWH, WF_NEWDESK, NULL, 0, 0);
+#endif
 
     /* exit the gem AES */
 #if CONF_DESK_STANDALONE

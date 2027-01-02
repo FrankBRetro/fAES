@@ -38,6 +38,7 @@
 #include "nls.h"
 #include "optimize.h"
 #include "deskclip.h"
+#include "deskext.h"
 #include "deskpro.h"
 
 #if CONF_WITH_WALLPAPER
@@ -62,6 +63,10 @@ static const char *const cpu_text[CPU_ITEMS] = { N_("  Open natively"), N_("  Op
 #define CPUITEM     (clip_first+CLIP_ITEMS)
 WORD cpu_items;                         /* CPU_ITEMS, or 0: only for tests, with "setenv DESKCPU 1" in SPRINT.CNF */
 
+#ifdef __SPRINT64__
+#define clip_nf_id      nf_id
+#define clip_nf_call    nf_call
+#else
 LONG clip_nf_id(const char *name);
 LONG clip_nf_call(LONG what, ...);
 __asm__(
@@ -74,6 +79,7 @@ __asm__(
     "       .word   0x7301\n"
     "       rts\n"
 );
+#endif
 
 /* the Mac's side.  0 also if there is none */
 static LONG host(LONG op, LONG a, LONG b)
@@ -89,7 +95,26 @@ static LONG host(LONG op, LONG a, LONG b)
                 nf = clip_nf_id("SPRINTTOMAC");
     }
 
+#ifdef __SPRINT64__
+    if (nf && ((op == F_ADD) || (op == F_NAME)))    /* a text: in the machine's memory */
+    {
+        static char *box;
+        LONG ret;
+
+        if (!box && !(box = dos_alloc_anyram(1024)))
+            return 0;
+        box[0] = '\0';
+        if (op == F_ADD)
+            strlcpy(box, (char *)a, 1024);
+        ret = nf_call(nf + NF_FILES, op, box, b);
+        if (op == F_NAME)
+            strlcpy((char *)a, box, LEN_NAME);
+        return ret;
+    }
+    return nf ? nf_call(nf + NF_FILES, op, NULL, b) : 0;
+#else
     return nf ? clip_nf_call(nf + NF_FILES, op, a, b) : 0;
+#endif
 }
 
 
@@ -321,15 +346,15 @@ static void paste(WNODE *pw)
 /* the handle, and the flags at the end of the file; or -1 */
 static WORD fat_open(const char *path, WORD mode, LONG *flags)
 {
-    LONG tail[3];
+    LONG32 tail[3];
     WORD h = dos_open((char *)path, mode);
 
     if (h < 0)
         return -1;
     if ((dos_lseek(h, 2, -FAT_FLAGS) > 28) && (dos_read(h, sizeof(tail), tail) == sizeof(tail))
-     && (tail[1] == 0x53505249L) && (tail[2] == 0x4e543634L) && (tail[0] & 2))      /* SPRINT64 */
+     && (tail[1] == BE32(0x53505249L)) && (tail[2] == BE32(0x4e543634L)) && (BE32(tail[0]) & 2))      /* SPRINT64 */
     {
-        *flags = tail[0];
+        *flags = BE32(tail[0]);
         return h;
     }
     dos_close(h);
@@ -360,7 +385,8 @@ void fat_set(const char *path, WORD cpu)
         return;
     flags = (cpu == CPU_68030) ? (flags | FAT_68030) : (flags & ~FAT_68030);
     dos_lseek(h, 2, -FAT_FLAGS);
-    dos_write(h, sizeof(flags), &flags);
+    flags = BE32(flags);
+    dos_write(h, 4, &flags);
     dos_close(h);
 }
 

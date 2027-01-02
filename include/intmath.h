@@ -43,6 +43,12 @@ ULONG Isqrt(ULONG x);
  * d1 = signed 16 bit integer
  */
 
+#ifdef __SPRINT64__                      /* not for a 68k */
+static __inline__ WORD mul_div(WORD m1, WORD m2, WORD d1) { return (WORD)((int)m1 * m2 / d1); }
+static __inline__ UWORD umul_shift(UWORD m1, UWORD m2) { return (UWORD)(((unsigned int)m1 * m2 + 32768) >> 16); }
+static __inline__ LONG muls(WORD m1, WORD m2) { return (LONG)m1 * m2; }
+static __inline__ UWORD divu(ULONG d1, UWORD d2) { return (UWORD)(d1 / d2); }
+#else
 /*
  * mul_div - signed integer multiply and divide
  * return ( m1 * m2 ) / d1
@@ -118,3 +124,4 @@ static __inline__ UWORD divu(ULONG d1, UWORD d2)
 
     return (UWORD)d1;
 }
+#endif

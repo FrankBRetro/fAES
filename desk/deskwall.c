@@ -33,6 +33,7 @@
 #include "deskrez.h"
 #include "desksupp.h"
 #include "deskwall.h"
+#include "deskext.h"
 #include "biosbind.h"
 #include "nls.h"
 #include "intmath.h"
@@ -64,6 +65,10 @@ static LONG is_n;                       /* 1 + number */
 
 static LONG feature;                    /* the native feature SPRINTTOMAC, -1: none */
 
+#ifdef __SPRINT64__
+#define wall_nfid       nf_id
+#define wall_nf         nf_call
+#else
 LONG wall_nfid(const char *name);
 LONG wall_nf(LONG what, ...);
 
@@ -76,6 +81,7 @@ __asm__(
     "       .word   0x7301\n"
     "       rts\n"
 );
+#endif
 
 
 BOOL wall_can(void)

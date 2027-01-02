@@ -31,6 +31,7 @@
 #include "deskwin.h"
 #include "aesbind.h"
 #include "deskobj.h"
+#include "deskext.h"
 
 
 static const OBJECT gl_sampob[2] =
@@ -95,6 +96,9 @@ static WORD sob_malloc(void)
 
     G.g_screen = (OBJECT *)p;
     G.g_screeninfo = (SCREENINFO *)(G.g_screen+num_obs);
+#ifdef __SPRINT64__
+    d64_screen(G.g_screen, num_obs, WOBS_START);
+#endif
 
     return num_obs;
 }

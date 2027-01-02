@@ -41,12 +41,18 @@
 #include "deskinf.h"
 #include "desksupp.h"
 #include "desklong.h"
+#include "deskext.h"
 
 
 #if CONF_DESK_LONGNAMES
 
 extern PD *desk_pd;                 /* see deskstart.S */
 
+#ifdef __SPRINT64__
+#define Dopendir(name, flag)     d64_opendir(name, flag)
+#define Dclosedir(h)             d64_closedir(h)
+#define Dpathconf(name, mode)    d64_pathconf(name, mode)
+#else
 /* MiNT bindings, inline as in the AES */
 static __inline__ LONG Dopendir(const char *name, WORD flag)
 {
@@ -133,6 +139,8 @@ static __inline__ LONG Dpathconf(const char *name, WORD mode)
         );
     return retval;
 }
+
+#endif
 
 #define DP_NAMEMAX  3
 #define DIR_ERROR(h)    (((h) & 0xff000000L) == 0xff000000L)
@@ -338,6 +346,21 @@ BOOL name_for(char *dst, const char *name, const char *path)
 /*
  *  Get the data of the file ds->path
  */
+#ifdef __SPRINT64__
+static LONG Fxattr(WORD flag, const char *name, XATTR *x)
+{
+    UWORD v[4];
+    LONG ret = d64_xattr(flag, name, v, &x->size);
+
+    x->mode = v[0];
+    x->attr = v[1];
+    x->mtime = v[2];
+    x->mdate = v[3];
+
+    return ret;
+}
+#endif
+
 static WORD get_xattr(DIRSCAN *ds)
 {
     XATTR x, link;
@@ -441,7 +464,11 @@ WORD dir_next(DIRSCAN *ds)
 
         while(ds->handle)
         {
+#ifdef __SPRINT64__
+            ret = d64_readdir(sizeof(ds->entry.name) + 4, ds->handle, ds->entry.name);
+#else
             ret = Dreaddir(sizeof(ds->entry), ds->handle, &ds->entry);
+#endif
             if (ret == ERANGE)              /* longer than any path */
                 continue;
             if (ret)
