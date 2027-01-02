@@ -42,6 +42,8 @@
 #include "desksupp.h"
 #include "deskinf.h"
 #include "deskwall.h"
+#include "deskrez.h"
+#include "deskclip.h"
 #include "deskext.h"
 #include "deskins.h"
 #include "deskfun.h"
@@ -523,8 +525,38 @@ static WORD count_ffs(char *path)
  *      1   continue
  *      -1  continue, and mark window for redraw
  */
+#if CONF_WITH_WALLPAPER
+/* the same dialog, with the question which version of the program shall run */
+#define FF_CPU      (FFCNCL + 1)
+#define FF_NATIVE   (FFCNCL + 2)
+#define FF_68030    (FFCNCL + 3)
+#define FF_OBJECTS  (FFCNCL + 4)
+
+static OBJECT *with_cpu(OBJECT *from, OBJECT *tree, WORD cpu)
+{
+    WORD i, row = 2 * gl_hchar;
+
+    memcpy(tree, from, (FFCNCL + 1) * sizeof(OBJECT));
+    tree[FFCNCL].ob_flags &= ~LASTOB;
+    tree[ROOT].ob_height += row;
+    for (i = FFOK; i <= FFCNCL; i++)
+        tree[i].ob_y += row;
+    mac_object(tree, FF_CPU, ROOT, G_IBOX, NONE, 0L, 2, 13, 36, 1);
+    mac_object(tree, FF_NATIVE, FF_CPU, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND, (LONG)_("Native"), 0, 0, 18, 1);
+    mac_object(tree, FF_68030, FF_CPU, G_BUTTON, SELECTABLE|RBUTTON|FL3DIND|LASTOB, (LONG)"68030", 19, 0, 17, 1);
+    tree[(cpu == CPU_68030) ? FF_68030 : FF_NATIVE].ob_state |= SELECTED;
+
+    return tree;
+}
+#endif
+
+
 WORD inf_file_folder(char *ppath, FNODE *pf)
 {
+#if CONF_WITH_WALLPAPER
+    OBJECT larger[FF_OBJECTS];
+    WORD cpu = 0;
+#endif
     OBJECT *tree;
     WORD nmidx, title, ret;
     BOOL more, changed = FALSE;
@@ -573,6 +605,16 @@ WORD inf_file_folder(char *ppath, FNODE *pf)
         inf_numset(tree,FFSIZE,pf->f_size);
     }
 
+#if CONF_WITH_WALLPAPER
+    if (!(pf->f_attr & FA_SUBDIR))
+    {
+        strcpy(srcpth+nmidx, pf->f_name);
+        cpu = fat_cpu(srcpth);
+        if (cpu)
+            tree = with_cpu(tree, larger, cpu);
+    }
+#endif
+
     name_begin(tree, FFNAME, 0, ppath);
     name_put(tree, FFNAME, pf->f_name);
     inf_dttm(tree, pf, FFDATE, FFTIME);
@@ -620,6 +662,14 @@ WORD inf_file_folder(char *ppath, FNODE *pf)
         name_get(tree, FFNAME, dstpth+nmidx);
         if (dstpth[nmidx] == '\0')      /* a name there must be */
             strcpy(dstpth+nmidx, pf->f_name);
+
+#if CONF_WITH_WALLPAPER
+        if (cpu && (((tree[FF_68030].ob_state & SELECTED) ? CPU_68030 : CPU_NATIVE) != cpu))
+        {
+            cpu = (cpu == CPU_68030) ? CPU_NATIVE : CPU_68030;
+            fat_set(srcpth, cpu);
+        }
+#endif
 
         /*
          * if user has changed the attributes, tell DOS to change them

@@ -33,6 +33,8 @@
 #include "deskact.h"
 #include "gsxdefs.h"
 #include "deskpro.h"
+#include "gemdos.h"
+#include "deskclip.h"
 #include "gembind.h"
 #include "desklong.h"
 #include "deskapp.h"
@@ -55,6 +57,10 @@ ANODE *pro_space;
 BOOL pro_coarse;
 BOOL pro_small;
 WORD pro_nice;
+#if CONF_WITH_WALLPAPER
+WORD pro_cpu;
+extern PD *desk_pd;                     /* see deskstart.S */
+#endif
 
 
 /*
@@ -161,6 +167,9 @@ char *text_viewer(void)
 static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
 {
     WORD ret;
+#if CONF_WITH_WALLPAPER
+    char *env = NULL, *old = NULL;
+#endif
 
     desk_busy_on();
 
@@ -192,13 +201,27 @@ static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
     pro_coarse = FALSE;
 #endif
 
+#if CONF_WITH_WALLPAPER
+    if (pro_cpu && desk_pd)             /* run_with_name() takes it from there, too */
+    {
+        old = desk_pd->p_env;
+        env = cpu_env(old, pro_cpu);
+        if (env)
+            desk_pd->p_env = env;
+    }
+    pro_cpu = 0;
+#endif
 #if CONF_DESK_LONGNAMES
     if (tail_name && isgraf && ((WORD)global[1] == -1) && strchr(tail_name, ' '))
         ret = run_with_name(isgraf, pcmd, ptail, tail_name);
     else
 #endif
 #if CONF_DESK_STANDALONE
+#if CONF_WITH_WALLPAPER
+    if (pro_nice && !env && has_workspaces(&ret))
+#else
     if (pro_nice && has_workspaces(&ret))
+#endif
     {
         LONG x[5];
 
@@ -209,7 +232,27 @@ static WORD pro_exec(WORD isgraf, WORD isover, char *pcmd, char *ptail)
     }
     else
 #endif
+#if CONF_WITH_WALLPAPER
+    if (env)
+    {
+        LONG x[5];
+
+        bzero(x, sizeof(x));
+        x[0] = (LONG)pcmd;
+        x[2] = pro_nice;
+        x[4] = (LONG)env;
+        ret = shel_write(SHW_EXEC|SHW_XENV|(pro_nice ? SHW_XNICE : 0), isgraf, isover, (char *)x, ptail);
+    }
+    else
+#endif
     ret = shel_write(SHW_EXEC, isgraf, isover, pcmd, ptail);
+#if CONF_WITH_WALLPAPER
+    if (env)
+    {
+        desk_pd->p_env = old;
+        dos_free(env);                  /* the program has its own copy */
+    }
+#endif
 #if CONF_DESK_STANDALONE
     pro_nice = 0;
 #endif

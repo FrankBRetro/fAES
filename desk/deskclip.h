@@ -24,5 +24,16 @@ WORD clip_shortcut(OBJECT *tree, WORD letter);  /* 'X': the item, or -1 */
 void clip_enable(OBJECT *tree, WORD selected, BOOL window);
 BOOL clip_item(WORD item, WNODE *pw);           /* FALSE: that is not one of ours */
 
+/*
+ * Programs that have a version for the computer's own processor behind the one for the 68030
+ * (SpriNTtoMac, native/mail.h): which one shall run?  The file itself says that
+ */
+#define CPU_ITEMS   2           /* "Open natively" and "Open as 68030", below "Open" */
+#define CPU_NATIVE  1
+#define CPU_68030   2
+WORD fat_cpu(const char *path);                 /* CPU_..., or 0: there is only one */
+void fat_set(const char *path, WORD cpu);
+char *cpu_env(const char *old, WORD cpu);       /* an environment that says it for one start.  dos_free() it; NULL: no memory */
+
 #endif
 #endif

@@ -38,6 +38,7 @@
 #include "nls.h"
 #include "optimize.h"
 #include "deskclip.h"
+#include "deskpro.h"
 
 #if CONF_WITH_WALLPAPER
 
@@ -57,6 +58,8 @@ WORD clip_first;
 static const char *const clip_text[CLIP_ITEMS] = { "-", "  Cut", "  Copy", "  Paste" };
 static const char clip_key[CLIP_ITEMS] = { 0, 'X', 'C', 'V' };
 static BOOL clip_has[CLIP_ITEMS];
+static const char *const cpu_text[CPU_ITEMS] = { N_("  Open natively"), N_("  Open as 68030") };
+#define CPUITEM     (clip_first+CLIP_ITEMS)
 
 LONG clip_nf_id(const char *name);
 LONG clip_nf_call(LONG what, ...);
@@ -101,7 +104,7 @@ OBJECT *clip_menu(OBJECT *tree)
     for (n = 0; !(tree[n].ob_flags & LASTOB); n++)
         ;
     n++;
-    menu = dos_alloc_anyram((n + CLIP_ITEMS) * sizeof(OBJECT));
+    menu = dos_alloc_anyram((n + CLIP_ITEMS + CPU_ITEMS) * sizeof(OBJECT));
     if (!menu)
         return tree;
     memcpy(menu, tree, n * sizeof(OBJECT));
@@ -127,7 +130,25 @@ OBJECT *clip_menu(OBJECT *tree)
         last = n + i;
     }
     menu[last].ob_next = next;
-    menu[last].ob_flags = LASTOB;
+
+    for (i = menu[OPENITEM].ob_next; i != box; i = menu[i].ob_next)
+        menu[i].ob_y += CPU_ITEMS;
+    menu[box].ob_height += CPU_ITEMS;
+    next = menu[OPENITEM].ob_next;
+    last = OPENITEM;
+    for (i = 0; i < CPU_ITEMS; i++)
+    {
+        obj = menu + CPUITEM + i;
+        *obj = menu[OPENITEM];
+        obj->ob_y += 1 + i;
+        obj->ob_flags = NONE;
+        obj->ob_state = DISABLED;
+        obj->ob_spec = (LONG)_(cpu_text[i]);
+        menu[last].ob_next = CPUITEM + i;
+        last = CPUITEM + i;
+    }
+    menu[last].ob_next = next;
+    menu[CPUITEM + CPU_ITEMS - 1].ob_flags = LASTOB;
 
     return menu;
 }
@@ -165,10 +186,31 @@ WORD clip_shortcut(OBJECT *tree, WORD letter)
 }
 
 
+/* the file that is selected, if it is one */
+static BOOL selected_file(char *path)
+{
+    WNODE *pw = win_find(G.g_cwin);
+    FNODE *fn = pw ? pn_selected(pw) : NULL;
+
+    if (!fn || (fn->f_attr & FA_SUBDIR))
+        return FALSE;
+    strcpy(path, pw->w_pnode.p_spec);
+    strcpy(filename_start(path), fn->f_name);
+
+    return TRUE;
+}
+
+
 void clip_enable(OBJECT *tree, WORD selected, BOOL window)
 {
+    char path[LEN_DPATH];
+    WORD i, two;
+
     if (!clip_first)
         return;
+    two = (selected == 1) && selected_file(path) && fat_cpu(path);
+    for (i = 0; i < CPU_ITEMS; i++)
+        menu_ienable(tree, CPUITEM + i, two);
     menu_ienable(tree, CUTITEM, selected > 0);
     menu_ienable(tree, COPYITEM, selected > 0);
     menu_ienable(tree, PASTITEM, window);
@@ -266,8 +308,100 @@ static void paste(WNODE *pw)
 }
 
 
+/* ---- programs with two versions ---- */
+
+#define FAT_FLAGS   12          /* so far from the end */
+#define FAT_68030   0x100L
+
+/* the handle, and the flags at the end of the file; or -1 */
+static WORD fat_open(const char *path, WORD mode, LONG *flags)
+{
+    LONG tail[3];
+    WORD h = dos_open((char *)path, mode);
+
+    if (h < 0)
+        return -1;
+    if ((dos_lseek(h, 2, -FAT_FLAGS) > 28) && (dos_read(h, sizeof(tail), tail) == sizeof(tail))
+     && (tail[1] == 0x53505249L) && (tail[2] == 0x4e543634L) && (tail[0] & 2))      /* SPRINT64 */
+    {
+        *flags = tail[0];
+        return h;
+    }
+    dos_close(h);
+
+    return -1;
+}
+
+
+WORD fat_cpu(const char *path)
+{
+    LONG flags;
+    WORD h = fat_open(path, 0, &flags);
+
+    if (h < 0)
+        return 0;
+    dos_close(h);
+
+    return (flags & FAT_68030) ? CPU_68030 : CPU_NATIVE;
+}
+
+
+void fat_set(const char *path, WORD cpu)
+{
+    LONG flags;
+    WORD h = fat_open(path, 2, &flags);
+
+    if (h < 0)
+        return;
+    flags = (cpu == CPU_68030) ? (flags | FAT_68030) : (flags & ~FAT_68030);
+    dos_lseek(h, 2, -FAT_FLAGS);
+    dos_write(h, sizeof(flags), &flags);
+    dos_close(h);
+}
+
+
+char *cpu_env(const char *old, WORD cpu)
+{
+    const char *p;
+    char *env, *q;
+    LONG n = 0;
+
+    if (old)
+    {
+        for (p = old; *p; p += strlen(p) + 1)
+            ;
+        n = p - old;
+    }
+    env = dos_alloc_anyram(n + 24);
+    if (!env)
+        return NULL;
+    q = env;
+    if (old)
+        for (p = old; *p; p += strlen(p) + 1)
+            if (strncmp(p, "SPRINT_CPU=", 11))
+            {
+                strcpy(q, p);
+                q += strlen(q) + 1;
+            }
+    strcpy(q, (cpu == CPU_68030) ? "SPRINT_CPU=68030" : "SPRINT_CPU=native");
+    q[strlen(q) + 1] = '\0';
+
+    return env;
+}
+
+
 BOOL clip_item(WORD item, WNODE *pw)
 {
+    if (clip_first && (item >= CPUITEM) && (item < CPUITEM + CPU_ITEMS))
+    {
+        if (pw)
+        {
+            pro_cpu = (item == CPUITEM) ? CPU_NATIVE : CPU_68030;
+            do_open(pw, win_isel(G.g_screen, G.g_croot, 0));
+            pro_cpu = 0;
+        }
+        return TRUE;
+    }
     if (!clip_first || (item < clip_first) || (item >= clip_first + CLIP_ITEMS))
         return FALSE;
     if (!pw)
