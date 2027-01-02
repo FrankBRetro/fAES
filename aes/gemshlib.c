@@ -1318,11 +1318,12 @@ static void set_default_desktop(SHELL *psh)
     psh->sh_nextapp = DESKTOP_APP;
     psh->sh_isgem = TRUE;
     strcpy(psh->sh_desk, DEF_DESKTOP);
+    strcpy(sh_desktop, DISK_DESKTOP);
     strcpy(psh->sh_cdir, D.s_cdir);
 }
 
 
-char sh_desktop[MAXPATHLEN+20] = DISK_DESKTOP;
+char sh_desktop[MAXPATHLEN+20];         /* it begins as DISK_DESKTOP, but not here: in a ROM it could not be changed */
 
 #if !WITH_DESK
 /*

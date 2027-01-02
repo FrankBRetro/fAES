@@ -761,8 +761,8 @@ static const ABOUT_LINE about[] =
 {
     { 2, "* S p r i N T t o M a c *" },
     { 3, "* S p r i N T *" },
-    { 1, "Version 1.0 \"Tyndrum\"" },
-    { 1, "\275 2026 Francis C Bullen" },
+    { 1, "Version 1.2 \"Whiteinch\"" },
+    { 1, "\275 2026-2027 Francis C Bullen" },
     { 1, "" },
     { 1, "It's not a marathon, it's a SpriNT" }
 };
@@ -941,7 +941,7 @@ static void about_sprint(WORD system)
     FDB photo;
 
     /* SpriNTtoMac has the photo itself, in colour */
-    mem = wall_named("Tyndrum", &photo, 288, 162);
+    mem = wall_named("Whiteinch", &photo, 288, 162);
     if (mem)
     {
         type = G_PICTURE;

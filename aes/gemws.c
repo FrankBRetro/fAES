@@ -4849,6 +4849,7 @@ static LONG do_expose(WORD argc, char arg[MAX_ARG][LEN_ARG])
  * shown has colours.  A script can see whether they are the same again when it comes back
  */
 static ULONG script_reg[16];
+extern BOOL gl_ste;
 
 static LONG read_regs(void)
 {

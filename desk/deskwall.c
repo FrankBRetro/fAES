@@ -54,7 +54,7 @@ enum { NONE_AT_ALL, ANY, THIS_ONE };
  */
 static WORD kind = THIS_ONE;            /* what the user wants; at first the picture of this release */
 static WORD how = FILL;
-static char wanted[LEN_NAME] = "Tyndrum";
+static char wanted[LEN_NAME] = "Whiteinch";
 static WORD solid = 70;                 /* our windows, in per cent */
 
 static FDB wall;                        /* fd_addr NULL: there is none */
