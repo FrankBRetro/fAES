@@ -48,6 +48,9 @@ extern Vwk phys_work;       /* attribute area for physical workstation */
 #if CONF_WITH_VDI_16BIT
 static VwkExt phys_work_ext;
 #endif
+#if CONF_WITH_MACVID
+static VDITAB mac_table;
+#endif
 
 /*
  * template for SIZ_TAB - Returns text, line and marker sizes in device
@@ -496,6 +499,36 @@ void vdi_v_clsvwk(Vwk * vwk)
 
 
 
+#if CONF_WITH_MACVID
+/*
+ * tell SpriNTtoMac where everything is: it does the calls itself
+ */
+extern const UWORD DITHER[], OEMPAT[], HATCH0[], HATCH1[];
+
+static void tell_mac(void)
+{
+    VDITAB *t = &mac_table;
+
+    t->line_a = line_a_vars;
+    t->vwk_ptr = vwk_ptr;
+    t->phys_work = &phys_work;
+    t->map_col = MAP_COL;
+    t->rev_map_col = REV_MAP_COL;
+    t->scratch = vdishare.deftxbuf;
+    t->mcs_ptr = &mcs_ptr;
+    t->dither = DITHER;
+    t->oempat = OEMPAT;
+    t->hatch0 = HATCH0;
+    t->hatch1 = HATCH1;
+    t->hollow = &HOLLOW;
+    t->solid = &SOLID;
+    t->fon6x6 = &fon6x6;
+    t->size = sizeof(Vwk);
+    macvid_vditab(t);
+}
+#endif
+
+
 /* OPEN_WORKSTATION: */
 void vdi_v_opnwk(Vwk * vwk)
 {
@@ -527,6 +560,10 @@ void vdi_v_opnwk(Vwk * vwk)
             Setscreen(0L, 0L, newrez, newvidel);
         }
     }
+#endif
+
+#if CONF_WITH_MACVID
+    tell_mac();
 #endif
 
     /* We need to copy some initial table data from the ROM */

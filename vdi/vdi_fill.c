@@ -56,7 +56,7 @@ const UWORD ROM_UD_PATRN[16] = {
 };
 
 static const UWORD OEMMSKPAT = 7;
-static const UWORD OEMPAT[128] = {
+const UWORD OEMPAT[128] = {
     /* Brick */
     0xFFFF, 0x8080, 0x8080, 0x8080, 0xFFFF, 0x0808, 0x0808, 0x0808,
     /* Diagonal Bricks */
@@ -92,7 +92,7 @@ static const UWORD OEMPAT[128] = {
 };
 
 static const UWORD DITHRMSK = 3;              /* mask off all but four scans */
-static const UWORD DITHER[32] = {
+const UWORD DITHER[32] = {
     0x0000, 0x4444, 0x0000, 0x1111,     /* intensity level 2 */
     0x0000, 0x5555, 0x0000, 0x5555,     /* intensity level 4 */
     0x8888, 0x5555, 0x2222, 0x5555,     /* intensity level 6 */
@@ -104,7 +104,7 @@ static const UWORD DITHER[32] = {
 };
 
 static const UWORD HAT_0_MSK = 7;
-static const UWORD HATCH0[48] = {
+const UWORD HATCH0[48] = {
     /* narrow spaced + 45 */
     0x0101, 0x0202, 0x0404, 0x0808, 0x1010, 0x2020, 0x4040, 0x8080,
     /* medium spaced thick 45 deg */
@@ -120,7 +120,7 @@ static const UWORD HATCH0[48] = {
 };
 
 static const UWORD HAT_1_MSK = 0xF;
-static const UWORD HATCH1[96] = {
+const UWORD HATCH1[96] = {
     /* wide +45 deg */
     0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0040, 0x0080,
     0x0100, 0x0200, 0x0400, 0x0800, 0x1000, 0x2000, 0x4000, 0x8000,

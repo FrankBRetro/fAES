@@ -1156,12 +1156,14 @@ static WORD clip_code(Vwk * vwk, WORD x, WORD y)
  */
 BOOL clip_line(Vwk * vwk, Line * line)
 {
+    WORD tries = 8;
     WORD deltax, deltay, x1y1_clip_flag, x2y2_clip_flag, line_clip_flag;
     WORD *x, *y;
 
     while ((x1y1_clip_flag = clip_code(vwk, line->x1, line->y1)) |
            (x2y2_clip_flag = clip_code(vwk, line->x2, line->y2))) {
-        if ((x1y1_clip_flag & x2y2_clip_flag))
+        /* each end is moved twice at most, but coordinates that are too large for a WORD never get there */
+        if ((x1y1_clip_flag & x2y2_clip_flag) || (--tries < 0))
             return (FALSE);
         if (x1y1_clip_flag) {
             line_clip_flag = x1y1_clip_flag;

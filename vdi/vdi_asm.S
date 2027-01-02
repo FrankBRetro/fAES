@@ -75,6 +75,25 @@ _GSX_ENTRY:
         movem.l d1/a0-a4,-(sp)          //Save the callers registers
 #endif
 
+#if CONF_WITH_MACVID
+/* SpriNTtoMac does nearly all of it itself: (parameter block), and it returns 0 if this one is ours */
+        move.l  _macvid_vdi,d0
+        jeq     not_mac
+        move.l  d1,-(sp)
+        move.l  d0,-(sp)
+        jsr     mac_call
+        addq.l  #8,sp
+        tst.l   d0
+        jeq     not_mac
+        movem.l (sp)+, d1/a0-a4
+        andi.l  #0xffff,d0      // flip_y
+        rts
+mac_call:
+        .dc.w   0x7301          // the native feature, see natfeat.S
+        rts
+not_mac:
+#endif
+
 /* Make a local copy of the array pointers in the user's parameter block. */
 
         movea.l d1,a2           // get address of user's parameter block

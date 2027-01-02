@@ -20,6 +20,8 @@
 WORD macvid_mode;
 BOOL macvid_there;
 
+LONG macvid_vdi;
+
 static LONG id;
 static WORD boot_mode;
 static MACINFO info;
@@ -28,6 +30,7 @@ static const void *phys;
 BOOL macvid_init(void)
 {
     macvid_mode = boot_mode = 0;
+    macvid_vdi = 0;
     phys = NULL;
     id = has_natfeats() ? NFID("SPRINTTOMAC") : 0;
     if (id)
@@ -170,6 +173,12 @@ const void *macvid_phys(void)
 void *macvid_vram(void)
 {
     return (UBYTE *)info.vram + GAP;
+}
+
+
+void macvid_vditab(const VDITAB *table)
+{
+    macvid_vdi = (macvid_there && NFCall(id | MV_VDITAB, table)) ? (id | MV_VDI) : 0;
 }
 
 

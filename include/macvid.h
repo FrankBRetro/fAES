@@ -43,6 +43,8 @@
 #define MV_TYPED        50          /* number: returns that character of what the Mac types, or 0 */
 #define MV_LETTER       102         /* a letter of the system font, finer; returns 0 if it was not done */
 #define MV_LINES        121         /* a polyline: aux, extra: its points; x1 to y2: the clipping, if sx; returns 0x10000 | line mask, or 0 if it was not done */
+#define MV_VDI          123         /* parameter block: a whole call of the VDI; returns 0 if it was not done, else 0x10000 | flip_y */
+#define MV_VDITAB       124         /* VDITAB *: where the VDI's variables are; returns 0 if it does not want them */
 #define MV_KEYUP        45          /* scan code: returns 1 if that key is not down any more */
 
 typedef struct {
@@ -66,6 +68,26 @@ typedef struct {
     WORD extra;                     /* 38  */
     const void *aux;                /* 40  */
 } MACOP;
+
+/*
+ * SpriNTtoMac has all of this VDI as native code (its host/vdi), made from the same
+ * sources: what is changed here in the drawing has to be changed there, too
+ */
+typedef struct {
+    void *line_a;
+    void *vwk_ptr;
+    void *phys_work;
+    void *map_col;
+    void *rev_map_col;
+    void *scratch;
+    void *mcs_ptr;
+    const void *dither, *oempat, *hatch0, *hatch1, *hollow, *solid;
+    const void *fon6x6;
+    LONG size;                      /* of a Vwk, to see that both mean the same */
+} VDITAB;
+
+extern LONG macvid_vdi;             /* what to ask for, or 0 */
+void macvid_vditab(const VDITAB *table);
 
 extern WORD macvid_mode;            /* the mode, or 0 if VIDEL has the screen */
 
