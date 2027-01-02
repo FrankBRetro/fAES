@@ -351,6 +351,9 @@ void ws_menudone(void);
 BOOL ws_button(WORD new);
 BOOL ws_long(void);
 LONG ws_freemem(void);
+#if CONF_WITH_LAYERS
+BOOL ws_twomems(LONG *old, LONG *own);   /* KB that are free for 32-bit and for 64-bit programs.  FALSE: they share it */
+#endif
 AESPD *ws_desktop(WSPACE *w);
 AESPD *ws_launcher(void);       /* or NULL */
 #define MS_COLOURS   0x5755     /* to a desktop: the user has other colours now */

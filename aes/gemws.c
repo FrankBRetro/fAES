@@ -2236,6 +2236,48 @@ LONG ws_freemem(void)
 }
 
 
+#if CONF_WITH_LAYERS
+/* the number behind a word of that file, or -1 */
+static LONG behind(const char *s, const char *word)
+{
+    WORD len = strlen(word);
+    LONG n = 0;
+
+    for ( ; *s; s++)
+        if (!strncmp(s, word, len))
+        {
+            for (s += len; *s == ' '; s++)
+                ;
+            for ( ; (*s >= '0') && (*s <= '9'); s++)
+                n = n * 10 + (*s - '0');
+            return n;
+        }
+
+    return -1;
+}
+
+
+BOOL ws_twomems(LONG *old, LONG *own)
+{
+    char buf[200];
+    LONG len;
+    WORD fd = (WORD)dos_open("U:\\KERN\\meminfo", 0);
+
+    if (fd < 0)
+        return FALSE;
+    len = dos_read(fd, sizeof(buf) - 1, buf);
+    dos_close(fd);
+    if (len <= 0)
+        return FALSE;
+    buf[len] = '\0';
+    *old = behind(buf, "MemFree:");
+    *own = behind(buf, "NativeFree:");
+
+    return (*old >= 0) && (*own >= 0);
+}
+#endif
+
+
 #if !CONF_WITH_LAYERS
 /* ---- all windows, side by side ----------------------------------------------- */
 

@@ -965,7 +965,11 @@ static WORD menu_pulldown(OBJECT *tree, WORD ititle, OBJECT **pmtree)
  *  is; there is one only, as the menu can be down in one workspace only.
  */
 #define WSM_LINES   40                  /* room for more is made when it is needed */
-#define WSM_WIDTH   22                  /* characters */
+#if CONF_WITH_LAYERS
+#define WSM_WIDTH   24                  /* characters */
+#else
+#define WSM_WIDTH   22
+#endif
 
 static OBJECT   *wsm_tree;              /* 1 + wsm_room + the arrows */
 static char     (*wsm_text)[WSM_WIDTH+1];
@@ -1665,7 +1669,25 @@ static void wsm_build(void)
     wsm_tree[i].ob_state |= DISABLED;
 
     strcpy(text, "  ");
+#if CONF_WITH_LAYERS
+    {
+        LONG old, own;
+
+        /* 64-bit programs have memory of their own: one number would be half of the truth */
+        if (ws_twomems(&old, &own))
+        {
+            strcpy(text + 2, "32-bit: ");
+            wsm_free(text + 10, old);
+            wsm_line(text, WSM_NONE, 0, NULL);
+            strcpy(text + 2, "64-bit: ");
+            wsm_free(text + 10, own);
+        }
+        else
+            wsm_free(text + 2, (ULONG)ws_freemem() / 1024);
+    }
+#else
     wsm_free(text + 2, (ULONG)ws_freemem() / 1024);
+#endif
     wsm_line(text, WSM_NONE, 0, NULL);
 
     roll_set(wsm_tree, wsm_n, 1, last, here, lines);
