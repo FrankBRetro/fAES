@@ -29,6 +29,7 @@ BOOL clip_item(WORD item, WNODE *pw);           /* FALSE: that is not one of our
  * (SpriNTtoMac, native/mail.h): which one shall run?  The file itself says that
  */
 #define CPU_ITEMS   2           /* "Open natively" and "Open as 68030", below "Open" */
+extern WORD cpu_items;      /* so many of them are in the menu: none, if it is not for tests */
 #define CPU_NATIVE  1
 #define CPU_68030   2
 WORD fat_cpu(const char *path);                 /* CPU_..., or 0: there is only one */

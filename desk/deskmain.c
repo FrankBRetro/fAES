@@ -2781,7 +2781,7 @@ static WORD desk_xlate_fix(void)
     }
 #if CONF_WITH_WALLPAPER
     if (clip_first)
-        for (i = 0; i < clip_first + CLIP_ITEMS + CPU_ITEMS; i++)
+        for (i = 0; i < clip_first + CLIP_ITEMS + cpu_items; i++)
             rsrc_obfix(desk_rs_trees[ADMENU], i);
 #endif
 

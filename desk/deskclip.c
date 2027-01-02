@@ -60,6 +60,7 @@ static const char clip_key[CLIP_ITEMS] = { 0, 'X', 'C', 'V' };
 static BOOL clip_has[CLIP_ITEMS];
 static const char *const cpu_text[CPU_ITEMS] = { N_("  Open natively"), N_("  Open as 68030") };
 #define CPUITEM     (clip_first+CLIP_ITEMS)
+WORD cpu_items;                         /* CPU_ITEMS, or 0: only for tests, with "setenv DESKCPU 1" in SPRINT.CNF */
 
 LONG clip_nf_id(const char *name);
 LONG clip_nf_call(LONG what, ...);
@@ -99,12 +100,16 @@ static LONG host(LONG op, LONG a, LONG b)
 OBJECT *clip_menu(OBJECT *tree)
 {
     OBJECT *menu, *obj;
+    char *p = NULL;
     WORD i, n, box, last = MASKITEM, next = tree[MASKITEM].ob_next;
+
+    shel_envrn((char *)&p, "DESKCPU=");
+    cpu_items = (p && (*p == '1')) ? CPU_ITEMS : 0;
 
     for (n = 0; !(tree[n].ob_flags & LASTOB); n++)
         ;
     n++;
-    menu = dos_alloc_anyram((n + CLIP_ITEMS + CPU_ITEMS) * sizeof(OBJECT));
+    menu = dos_alloc_anyram((n + CLIP_ITEMS + cpu_items) * sizeof(OBJECT));
     if (!menu)
         return tree;
     memcpy(menu, tree, n * sizeof(OBJECT));
@@ -132,11 +137,11 @@ OBJECT *clip_menu(OBJECT *tree)
     menu[last].ob_next = next;
 
     for (i = menu[OPENITEM].ob_next; i != box; i = menu[i].ob_next)
-        menu[i].ob_y += CPU_ITEMS;
-    menu[box].ob_height += CPU_ITEMS;
+        menu[i].ob_y += cpu_items;
+    menu[box].ob_height += cpu_items;
     next = menu[OPENITEM].ob_next;
     last = OPENITEM;
-    for (i = 0; i < CPU_ITEMS; i++)
+    for (i = 0; i < cpu_items; i++)
     {
         obj = menu + CPUITEM + i;
         *obj = menu[OPENITEM];
@@ -148,7 +153,7 @@ OBJECT *clip_menu(OBJECT *tree)
         last = CPUITEM + i;
     }
     menu[last].ob_next = next;
-    menu[CPUITEM + CPU_ITEMS - 1].ob_flags = LASTOB;
+    menu[CPUITEM + cpu_items - 1].ob_flags = LASTOB;
 
     return menu;
 }
@@ -208,8 +213,8 @@ void clip_enable(OBJECT *tree, WORD selected, BOOL window)
 
     if (!clip_first)
         return;
-    two = (selected == 1) && selected_file(path) && fat_cpu(path);
-    for (i = 0; i < CPU_ITEMS; i++)
+    two = cpu_items && (selected == 1) && selected_file(path) && fat_cpu(path);
+    for (i = 0; i < cpu_items; i++)
         menu_ienable(tree, CPUITEM + i, two);
     menu_ienable(tree, CUTITEM, selected > 0);
     menu_ienable(tree, COPYITEM, selected > 0);
@@ -392,7 +397,7 @@ char *cpu_env(const char *old, WORD cpu)
 
 BOOL clip_item(WORD item, WNODE *pw)
 {
-    if (clip_first && (item >= CPUITEM) && (item < CPUITEM + CPU_ITEMS))
+    if (clip_first && (item >= CPUITEM) && (item < CPUITEM + cpu_items))
     {
         if (pw)
         {
